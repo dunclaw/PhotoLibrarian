@@ -197,6 +197,15 @@
                         HorizontalAlignment="Left"
                         MinHeight="64"
                         Visibility="Collapsed">
+                <FlyoutBase.AttachedFlyout>
+                    <Flyout x:Name="VideoVolumeFlyout" Placement="BottomEdgeAlignedRight">
+                        <Slider x:Name="VideoVolumeSlider" x:Uid="VideoEditVolumeSlider"
+                                AutomationProperties.AutomationId="VideoEditVolumeSlider"
+                                MinWidth="224" Minimum="0" Maximum="100" Value="100"
+                                StepFrequency="1" SmallChange="1" LargeChange="10"
+                                IsThumbToolTipEnabled="False" ValueChanged="OnVideoEditSliderChanged" />
+                    </Flyout>
+                </FlyoutBase.AttachedFlyout>
                 <CommandBar.Content>
                     <StackPanel Orientation="Horizontal" Spacing="12" Margin="4,0,12,0"
                                 VerticalAlignment="Center">
@@ -264,8 +273,8 @@
                               Click="OnVideoRotateRightClick" Icon="Rotate"
                               AutomationProperties.AutomationId="VideoEditRotateRight" />
                 <AppBarToggleButton x:Name="RemoveAudioBox" x:Uid="VideoEditRemoveAudio"
-                                    Icon="Mute" Checked="OnVideoEditAudioChanged"
-                                    Unchecked="OnVideoEditAudioChanged"
+                                    Icon="Mute" Checked="OnVideoRemoveAudioChanged"
+                                    Unchecked="OnVideoRemoveAudioChanged"
                                     AutomationProperties.AutomationId="VideoEditRemoveAudio" />
                 <AppBarButton x:Name="VideoSoundtrackButton" x:Uid="VideoEditSoundtrack" Icon="Audio"
                               AutomationProperties.AutomationId="VideoEditSoundtrack">
@@ -298,6 +307,9 @@
                               Click="OnVideoEditCancelClick" Icon="Cancel"
                               AutomationProperties.AutomationId="VideoEditCancel" />
                 <CommandBar.SecondaryCommands>
+                    <AppBarButton x:Name="VideoVolumeButton" x:Uid="VideoEditVolume" Icon="Volume"
+                                  Click="OnVideoVolumeClick" IsEnabled="False"
+                                  AutomationProperties.AutomationId="VideoEditVolume" />
                     <AppBarButton x:Name="StabilizationSettingsButton" x:Uid="VideoStabilizationSettings"
                                   Icon="Setting"
                                   AutomationProperties.AutomationId="VideoStabilizationSettings">

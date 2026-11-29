@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using PhotoLibrarian.Controls;
@@ -339,7 +340,7 @@ public partial class App : Application
         layout.Children.Add(ribbon);
         if (preview)
             layout.RequestedTheme = Environment.GetCommandLineArgs().Contains("--dark") ? ElementTheme.Dark : ElementTheme.Light;
-        _window = new Window { Title = "Video soundtrack toolbar test", Content = layout };
+        _window = new Window { Title = "Video audio toolbar test", Content = layout };
         int width = preview && Environment.GetCommandLineArgs().Contains("--compact") ? 950 : 1400;
         _window.AppWindow.Resize(new SizeInt32(width, 360));
         ribbon.SetPhotoContext(hasPhoto: true, editorActive: false);
@@ -354,6 +355,9 @@ public partial class App : Application
         var music = (AppBarButton)FindVideoCommand("VideoEditSoundtrack");
         var remove = (AppBarToggleButton)FindVideoCommand("VideoEditRemoveAudio");
         var export = (AppBarButton)FindVideoCommand("VideoEditExport");
+        var volume = (AppBarButton)FindVideoCommand("VideoEditVolume");
+        var volumeFlyout = (Flyout)FlyoutBase.GetAttachedFlyout(toolbar);
+        var volumeSlider = (Slider)volumeFlyout.Content;
         var menu = (MenuFlyout)music.Flyout;
         var choose = (MenuFlyoutItem)menu.Items[0];
         var clear = (MenuFlyoutItem)menu.Items[1];
@@ -394,6 +398,61 @@ public partial class App : Application
                 ribbon.HasVideoEditChanges == removeAudio && changes == beforeClear + 1,
                 "Clearing music restores the prior audio mode and invalidates the prepared preview");
         }
+
+        remove.IsChecked = false;
+        var videoInfo = new VideoTrimInfo(TimeSpan.FromSeconds(2), FramesPerSecond: 24, HasAudio: true);
+        ribbon.SetVideoTrimInfo(videoInfo with { HasAudio = false });
+        Check(!volume.IsEnabled && !ribbon.HasVideoEditChanges, "Volume is unavailable for a video without audio");
+        ribbon.SetVideoTrimInfo(videoInfo);
+        Check(volume.IsEnabled && !ribbon.HasVideoEditChanges &&
+            ribbon.TryGetVideoEditOptions(out var initial) && initial.AudioVolumePercent == 100,
+            "Source audio enables volume at the unchanged default");
+
+        toolbar.IsOpen = true;
+        await Task.Delay(100);
+        var volumePeer = FrameworkElementAutomationPeer.CreatePeerForElement(volume);
+        Check(volumePeer.GetName() == "Volume" && volumePeer.GetPattern(PatternInterface.Invoke) is IInvokeProvider,
+            "The overflow offers a localized Volume command with Invoke");
+        ((IInvokeProvider)volumePeer.GetPattern(PatternInterface.Invoke)).Invoke();
+        await Task.Delay(100);
+        Check(ribbon.IsVideoVolumeFlyoutOpen && !toolbar.IsOpen,
+            "Invoking Volume replaces the overflow with the unobstructed slider flyout");
+        var sliderPeer = FrameworkElementAutomationPeer.CreatePeerForElement(volumeSlider);
+        var range = (IRangeValueProvider)sliderPeer.GetPattern(PatternInterface.RangeValue);
+        Check(sliderPeer.GetName() == "Export volume (percent)" &&
+            sliderPeer.GetAutomationId() == "VideoEditVolumeSlider" &&
+            range.Minimum == 0 && range.Maximum == 100 && !range.IsReadOnly,
+            "The volume slider exposes a named, attenuation-only UI Automation range");
+        ribbon.SetVideoEditState(false, preparing: false, hasPreview: true, progress: 100, status: "");
+        int beforeVolume = changes;
+        range.SetValue(40);
+        await Task.Delay(100);
+        Check(ribbon.TryGetVideoEditOptions(out var quieter) && quieter.AudioVolumePercent == 40 &&
+            ribbon.HasVideoEditChanges && !export.IsEnabled && changes == beforeVolume + 1 &&
+            volumeSlider.Header is string header && header.Contains("40", StringComparison.Ordinal),
+            "Changing volume updates the displayed level and immediately invalidates the prepared export");
+        volumeFlyout.Hide();
+        toolbar.IsOpen = false;
+
+        remove.IsChecked = true;
+        Check(!volume.IsEnabled && ribbon.TryGetVideoEditOptions(out var removed) &&
+            removed.RemoveAudio && removed.AudioVolumePercent == 100,
+            "Removing audio disables volume without sending the stored level to the encoder");
+        ribbon.SetVideoSoundtrackPath(@"C:\SyntheticPhotos\track.wav");
+        Check(volume.IsEnabled && ribbon.TryGetVideoEditOptions(out var musicVolume) &&
+            musicVolume.RemoveAudio && musicVolume.SoundtrackPath is not null && musicVolume.AudioVolumePercent == 40,
+            "Selected music uses the stored volume even when source audio was removed");
+        ribbon.SetVideoSoundtrackPath(null);
+        Check(!volume.IsEnabled, "Clearing music restores the previous removal setting and disables volume");
+        remove.IsChecked = false;
+        Check(volume.IsEnabled && ribbon.TryGetVideoEditOptions(out var restored) && restored.AudioVolumePercent == 40,
+            "Restoring source audio also restores the pending volume level");
+        ribbon.SetVideoTrimInfo(videoInfo with { HasAudio = false });
+        Check(!volume.IsEnabled && !ribbon.HasVideoEditChanges &&
+            ribbon.TryGetVideoEditOptions(out var silent) && silent.AudioVolumePercent == 100,
+            "A stored level does not count as an edit when no track will be exported");
+        ribbon.EnterVideoEditMode();
+        Check(volumeSlider.Value == 100 && !ribbon.HasVideoEditChanges, "Reset clears the volume edit");
 
         Control FindVideoCommand(string id) => toolbar.PrimaryCommands.OfType<Control>()
             .Concat(toolbar.SecondaryCommands.OfType<Control>())

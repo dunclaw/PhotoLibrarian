@@ -15,7 +15,8 @@ public sealed record VideoEditOptions(
     TimeSpan? TrimStart = null,
     TimeSpan? TrimEnd = null,
     int PlaybackSpeedPercent = 100,
-    string? SoundtrackPath = null);
+    string? SoundtrackPath = null,
+    int AudioVolumePercent = 100);
 
 public enum VideoPreviewPreparationResult
 {
@@ -65,6 +66,8 @@ public sealed class VideoEditingService : IDisposable
         if (options.PlaybackSpeedPercent is not (50 or 75 or 100))
             throw new ArgumentOutOfRangeException(nameof(options),
                 "Playback speed must be 50, 75, or 100 percent.");
+        if (options.AudioVolumePercent is < 0 or > 100)
+            throw new ArgumentOutOfRangeException(nameof(options), "Audio volume must be between 0 and 100 percent.");
         token.ThrowIfCancellationRequested();
         var source = await StorageFile.GetFileFromPathAsync(sourcePath).AsTask(token);
         var input = await MediaEncodingProfile.CreateFromFileAsync(source).AsTask(token);
@@ -135,7 +138,7 @@ public sealed class VideoEditingService : IDisposable
                        _source.Path, _profile, _sourceDuration, stabilizer, corrections, token,
                        _options.Brightness, _options.Contrast,
                        _options.TrimStart ?? TimeSpan.Zero, _options.TrimEnd,
-                       _options.PlaybackSpeedPercent, soundtrack))
+                       _options.PlaybackSpeedPercent, soundtrack, _options.AudioVolumePercent))
             using (var fileStream = new FileStream(_stagingPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
             {
                 _ownsStagingFile = true;

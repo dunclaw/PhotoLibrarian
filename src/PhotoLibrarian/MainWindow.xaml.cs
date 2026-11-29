@@ -796,6 +796,8 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private async void OnAppRootPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        // Let the volume slider handle its keys and Escape dismiss the flyout, not the edits.
+        if (TopRibbon.IsVideoVolumeFlyoutOpen) return;
         if (_videoEditSourcePath is not null && e.Key == Windows.System.VirtualKey.Escape)
         {
             e.Handled = true;

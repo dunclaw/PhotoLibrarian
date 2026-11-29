@@ -1,4 +1,5 @@
 // Copyright (c) Duncan Lawler. All Rights Reserved.
+using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Vortice.MediaFoundation;
 using Windows.Media.Core;
@@ -26,6 +27,7 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
     private readonly long _trimEnd;
     private readonly bool _isTrimming;
     private readonly double _playbackTimeScale;
+    private readonly int _audioVolumePercent;
     private int _frameIndex;
     private bool _disposed;
 
@@ -37,12 +39,13 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
         VideoFrameStabilizer? stabilizer, IReadOnlyList<VideoFrameStabilizer.Correction> corrections,
         CancellationToken cancellationToken, int brightness = 0, int contrast = 100,
         TimeSpan trimStart = default, TimeSpan? trimEnd = null, int playbackSpeedPercent = 100,
-        VideoSoundtrackSource? soundtrack = null)
+        VideoSoundtrackSource? soundtrack = null, int audioVolumePercent = 100)
     {
         if (playbackSpeedPercent is not (50 or 75 or 100))
             throw new ArgumentOutOfRangeException(nameof(playbackSpeedPercent));
         _cancellationToken = cancellationToken;
         _soundtrack = soundtrack;
+        _audioVolumePercent = audioVolumePercent;
         _playbackTimeScale = 100d / playbackSpeedPercent;
         _stabilizer = stabilizer;
         _corrections = corrections;
@@ -110,7 +113,7 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
                 if (!isVideo && _soundtrack is { } soundtrack)
                 {
                     if (soundtrack.Read(_cancellationToken) is { } audio)
-                        args.Request.Sample = CreateSample(audio.Data, audio);
+                        args.Request.Sample = CreateAudioSample(audio);
                     return;
                 }
                 DecodedSample sample;
@@ -162,12 +165,16 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
                     Timestamp = ScaleTicks(sample.Timestamp),
                     Duration = ScaleTicks(sample.Duration)
                 };
-                byte[] data = sample.Data;
-                if (isVideo && _stabilizer is not null)
+                if (!isVideo)
                 {
-                    data = _stabilizer.Render(data, correction, _cancellationToken);
+                    args.Request.Sample = CreateAudioSample(sample);
+                    return;
                 }
-                if (isVideo && (_brightness != 0 || _contrast != 100))
+
+                byte[] data = sample.Data;
+                if (_stabilizer is not null)
+                    data = _stabilizer.Render(data, correction, _cancellationToken);
+                if (_brightness != 0 || _contrast != 100)
                     VideoToneAdjustment.ApplyBrightnessContrastNv12(
                         data, _width, _height, _reader.VideoNominalRange, _brightness, _contrast);
                 args.Request.Sample = CreateSample(data, sample);
@@ -177,6 +184,30 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
                 Failure = ex;
                 sender.NotifyError(MediaStreamSourceErrorStatus.Other);
             }
+        }
+    }
+
+    private MediaStreamSample CreateAudioSample(DecodedSample sample)
+    {
+        ApplyAudioVolume(sample.Data, _audioVolumePercent);
+        return CreateSample(sample.Data, sample);
+    }
+
+    internal static void ApplyAudioVolume(Span<byte> pcm, int volumePercent)
+    {
+        if (volumePercent == 100) return;
+        if (volumePercent == 0)
+        {
+            pcm.Clear();
+            return;
+        }
+
+        // Windows supplies interleaved signed 16-bit PCM. The product fits in an int,
+        // and rounding both signs to nearest keeps the result within the input range.
+        foreach (ref short sample in MemoryMarshal.Cast<byte, short>(pcm))
+        {
+            int scaled = sample * volumePercent;
+            sample = (short)((scaled + (scaled < 0 ? -50 : 50)) / 100);
         }
     }
 

@@ -633,6 +633,11 @@ Backup: {3}
   <data name="VideoEditClearSoundtrack.Text" xml:space="preserve"><value>Clear music</value></data>
   <data name="VideoEditSoundtrackPickerFailed" xml:space="preserve"><value>Could not open the music picker: {0}</value></data>
   <data name="VideoEditUnsupportedSoundtrack" xml:space="preserve"><value>This music file cannot be used. Choose a mono or stereo MP3 or 16-bit PCM WAV at 44.1 or 48 kHz, or clear music.</value></data>
+  <data name="VideoEditVolume.Label" xml:space="preserve"><value>Volume</value></data>
+  <data name="VideoEditVolume.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Reduce the volume of the audio included in the exported copy.</value></data>
+  <data name="VideoEditVolumeValue" xml:space="preserve"><value>Export volume: {0}</value></data>
+  <data name="VideoEditVolumeSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Export volume (percent)</value></data>
+  <data name="VideoEditVolumeSlider.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>100% leaves the level unchanged. At 0%, the audio track is silent.</value></data>
   <data name="VideoEditBrightnessLabel.Text" xml:space="preserve"><value>Brightness</value></data>
   <data name="VideoEditBrightnessSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Video brightness</value></data>
   <data name="VideoEditContrastLabel.Text" xml:space="preserve"><value>Contrast</value></data>

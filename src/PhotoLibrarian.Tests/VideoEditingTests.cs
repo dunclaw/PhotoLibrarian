@@ -46,7 +46,8 @@ public sealed class VideoEditingTests : IDisposable
             </rdf:RDF></x:xmpmeta>
             """;
         await File.WriteAllTextAsync(sidecar, metadata, Token);
-        using var editing = await VideoEditingService.CreateAsync(Source, new(turns, removeAudio), Token);
+        using var editing = await VideoEditingService.CreateAsync(Source,
+            new(turns, removeAudio, AudioVolumePercent: removeAudio ? 35 : 100), Token);
         int totalTurns = (orientation / 90 + turns) % 4;
         uint width = totalTurns % 2 == 0 ? 192u : 128u;
         uint height = totalTurns % 2 == 0 ? 128u : 192u;
@@ -93,7 +94,7 @@ public sealed class VideoEditingTests : IDisposable
     public async Task SilentInputRemainsSilentAndNamingSkipsBothKindsOfCollision()
     {
         await CreateFixtureAsync(0, withAudio: false);
-        using var editing = await VideoEditingService.CreateAsync(Source, new(1), Token);
+        using var editing = await VideoEditingService.CreateAsync(Source, new(1, AudioVolumePercent: 35), Token);
         await editing.PreparePreviewAsync(token: Token);
         await editing.ExportAsync(Output, token: Token);
         var profile = await MediaEncodingProfile.CreateFromFileAsync(await StorageFile.GetFileFromPathAsync(Output));
@@ -106,17 +107,40 @@ public sealed class VideoEditingTests : IDisposable
         Assert.NotEqual(second, VideoEditingService.GetAvailableOutputPath(Source));
     }
 
+    [Fact]
+    public async Task ZeroVolumeKeepsASilentAudioTrackAndExportsThePreparedPreview()
+    {
+        await CreateFixtureAsync(0, withAudio: true);
+        byte[] sourceBytes = await File.ReadAllBytesAsync(Source, Token);
+        using var editing = await VideoEditingService.CreateAsync(Source, new(AudioVolumePercent: 0), Token);
+        Assert.Equal(VideoPreviewPreparationResult.Ready, await editing.PreparePreviewAsync(token: Token));
+        byte[] previewBytes = await File.ReadAllBytesAsync(editing.PreviewPath!, Token);
+        await editing.ExportAsync(Output, Token);
+
+        Assert.Equal(previewBytes, await File.ReadAllBytesAsync(Output, Token));
+        Assert.Equal(sourceBytes, await File.ReadAllBytesAsync(Source, Token));
+        using var reader = new MediaFoundationFrameReader(Output, 192, 128, includeAudio: true);
+        var samples = new List<short>();
+        while (reader.Read(video: false, Token) is { } audio)
+        {
+            for (int offset = 0; offset < audio.Data.Length; offset += sizeof(short))
+                samples.Add(BitConverter.ToInt16(audio.Data, offset));
+        }
+        Assert.InRange(samples.Count / (double)(reader.AudioRate * reader.AudioChannels), 1.9, 2.1);
+        Assert.InRange(Rms(samples), 0, 5);
+    }
+
     [Theory]
-    [InlineData(50, 2.0, 220)]
-    [InlineData(75, 4.0 / 3.0, 330)]
+    [InlineData(50, 2.0, 220, 100)]
+    [InlineData(75, 4.0 / 3.0, 330, 50)]
     public async Task SlowMotionKeepsAudioSynchronizedAndExportsThePreparedPreview(
-        int playbackSpeedPercent, double expectedDurationSeconds, int expectedToneFrequency)
+        int playbackSpeedPercent, double expectedDurationSeconds, int expectedToneFrequency, int volumePercent)
     {
         await CreateFixtureAsync(0, withAudio: true);
         byte[] sourceHash = SHA256.HashData(await File.ReadAllBytesAsync(Source, Token));
         using var editing = await VideoEditingService.CreateAsync(Source,
             new(TrimStart: TimeSpan.FromSeconds(0.5), TrimEnd: TimeSpan.FromSeconds(1.5),
-                PlaybackSpeedPercent: playbackSpeedPercent), Token);
+                PlaybackSpeedPercent: playbackSpeedPercent, AudioVolumePercent: volumePercent), Token);
 
         Assert.InRange(editing.Duration.TotalSeconds, expectedDurationSeconds - 0.01, expectedDurationSeconds + 0.01);
         await editing.PreparePreviewAsync(token: Token);
@@ -165,7 +189,8 @@ public sealed class VideoEditingTests : IDisposable
             Assert.InRange(TimeSpan.FromTicks(lastAudioEnd).TotalSeconds,
                 expectedDurationSeconds - 0.1, expectedDurationSeconds + 0.1);
             Assert.InRange(Math.Abs(TimeSpan.FromTicks(lastVideoEnd - lastAudioEnd).TotalSeconds), 0, 0.1);
-            Assert.InRange(Math.Sqrt(energy / (double)samples), 1500, 4000);
+            double rmsAtFullLevel = Math.Sqrt(energy / (double)samples) / (volumePercent / 100d);
+            Assert.InRange(rmsAtFullLevel, 2_000, 3_600);
             double audioDuration = samples / (double)reader.AudioRate;
             Assert.InRange(crossings / audioDuration, expectedToneFrequency - 25, expectedToneFrequency + 25);
         }
@@ -283,12 +308,12 @@ public sealed class VideoEditingTests : IDisposable
     }
 
     [Theory]
-    [InlineData(".wav", 3.0, 44_100, 2, 50, true, false)]
-    [InlineData(".wav", 0.6, 48_000, 1, 100, false, false)]
-    [InlineData(".mp3", 0.6, 44_100, 2, 75, true, true)]
+    [InlineData(".wav", 3.0, 44_100, 2, 50, true, false, 50)]
+    [InlineData(".wav", 0.6, 48_000, 1, 100, false, false, 100)]
+    [InlineData(".mp3", 0.6, 44_100, 2, 75, true, true, 50)]
     public async Task SoundtrackStartsAtZeroAndKeepsItsSpeedWithoutChangingVideoEdits(
         string extension, double trackSeconds, int rate, int channels, int playbackSpeed,
-        bool sourceHasAudio, bool removeAudio)
+        bool sourceHasAudio, bool removeAudio, int volumePercent)
     {
         await CreateFixtureAsync(90, sourceHasAudio);
         string wave = CreateSoundtrackWave(trackSeconds, rate, channels);
@@ -299,7 +324,7 @@ public sealed class VideoEditingTests : IDisposable
             new(ClockwiseQuarterTurns: 1, RemoveAudio: removeAudio, Brightness: 20,
                 Stabilization: StabilizationOptions.Default,
                 TrimStart: TimeSpan.FromSeconds(0.5), TrimEnd: TimeSpan.FromSeconds(1.5),
-                PlaybackSpeedPercent: playbackSpeed, SoundtrackPath: music), Token);
+                PlaybackSpeedPercent: playbackSpeed, SoundtrackPath: music, AudioVolumePercent: volumePercent), Token);
 
         Assert.Equal(VideoPreviewPreparationResult.Ready, await editing.PreparePreviewAsync(token: Token));
         byte[] previewBytes = await File.ReadAllBytesAsync(editing.PreviewPath!, Token);
@@ -340,9 +365,9 @@ public sealed class VideoEditingTests : IDisposable
             }
             Assert.InRange(TimeSpan.FromTicks(audioStart).TotalMilliseconds, -30, 30);
             Assert.InRange(TimeSpan.FromTicks(audioEnd - videoEnd).TotalMilliseconds, -65, 65);
-            AssertTone(startTone, reader.AudioRate);
+            AssertTone(startTone, reader.AudioRate, volumePercent);
             if (trackSeconds > duration)
-                AssertTone(endAudio, reader.AudioRate);
+                AssertTone(endAudio, reader.AudioRate, volumePercent);
             else
                 Assert.InRange(Rms(endAudio), 0, 50);
         }
@@ -356,7 +381,8 @@ public sealed class VideoEditingTests : IDisposable
     {
         await CreateFixtureAsync(0, withAudio: true);
         string music = CreateSoundtrackWave(1, 32_000, 1);
-        using var editing = await VideoEditingService.CreateAsync(Source, new(SoundtrackPath: music), Token);
+        using var editing = await VideoEditingService.CreateAsync(Source,
+            new(SoundtrackPath: music, AudioVolumePercent: 50), Token);
 
         Assert.Equal(VideoPreviewPreparationResult.UnsupportedSoundtrack,
             await editing.PreparePreviewAsync(token: Token));
@@ -373,7 +399,8 @@ public sealed class VideoEditingTests : IDisposable
         string music = CreateSoundtrackWave(0.6, 48_000, 1);
         byte[] sourceBefore = await File.ReadAllBytesAsync(Source, Token);
         byte[] musicBefore = await File.ReadAllBytesAsync(music, Token);
-        using var editing = await VideoEditingService.CreateAsync(Source, new(SoundtrackPath: music), Token);
+        using var editing = await VideoEditingService.CreateAsync(Source,
+            new(SoundtrackPath: music, AudioVolumePercent: 50), Token);
         using var canceled = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         Task? cancelTask = null;
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
@@ -438,15 +465,30 @@ public sealed class VideoEditingTests : IDisposable
         return Math.Sqrt(samples.Average(sample => (double)sample * sample));
     }
 
-    private static void AssertTone(List<short> samples, uint rate)
+    private static void AssertTone(List<short> samples, uint rate, int volumePercent)
     {
-        Assert.InRange(Rms(samples), 3_000, 5_000);
+        Assert.InRange(Rms(samples) / (volumePercent / 100d), 3_000, 5_000);
         int crossings = 0;
         for (int index = 1; index < samples.Count; index++)
         {
             if (samples[index - 1] < 0 && samples[index] >= 0) crossings++;
         }
         Assert.InRange(crossings * (double)rate / samples.Count, 705, 755);
+    }
+
+    [Fact]
+    public void VolumeScalesSignedPcmWithoutWrapping()
+    {
+        short[] samples = [short.MinValue, short.MaxValue, -1, 1, -3, 3, 0];
+        var pcm = System.Runtime.InteropServices.MemoryMarshal.AsBytes(samples.AsSpan());
+        WindowsStabilizedVideoSource.ApplyAudioVolume(pcm, 100);
+        Assert.Equal<short>([short.MinValue, short.MaxValue, -1, 1, -3, 3, 0], samples);
+
+        WindowsStabilizedVideoSource.ApplyAudioVolume(pcm, 50);
+        Assert.Equal<short>([-16_384, 16_384, -1, 1, -2, 2, 0], samples);
+
+        WindowsStabilizedVideoSource.ApplyAudioVolume(pcm, 0);
+        Assert.All(samples, sample => Assert.Equal(0, sample));
     }
 
     [Fact]
