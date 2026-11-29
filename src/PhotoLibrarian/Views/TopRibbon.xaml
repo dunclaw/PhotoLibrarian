@@ -198,12 +198,22 @@
                         MinHeight="64"
                         Visibility="Collapsed">
                 <FlyoutBase.AttachedFlyout>
-                    <Flyout x:Name="VideoVolumeFlyout" Placement="BottomEdgeAlignedRight">
-                        <Slider x:Name="VideoVolumeSlider" x:Uid="VideoEditVolumeSlider"
-                                AutomationProperties.AutomationId="VideoEditVolumeSlider"
-                                MinWidth="224" Minimum="0" Maximum="100" Value="100"
-                                StepFrequency="1" SmallChange="1" LargeChange="10"
-                                IsThumbToolTipEnabled="False" ValueChanged="OnVideoEditSliderChanged" />
+                    <Flyout x:Name="VideoAudioFlyout" Placement="BottomEdgeAlignedRight">
+                        <StackPanel Spacing="8">
+                            <Slider x:Name="VideoVolumeSlider" x:Uid="VideoEditVolumeSlider"
+                                    AutomationProperties.AutomationId="VideoEditVolumeSlider"
+                                    MinWidth="224" Minimum="0" Maximum="100" Value="100"
+                                    StepFrequency="1" SmallChange="1" LargeChange="10"
+                                    IsThumbToolTipEnabled="False" ValueChanged="OnVideoEditSliderChanged" />
+                            <CheckBox x:Name="VideoReduceWindBox" x:Uid="VideoEditReduceWindNoise"
+                                      AutomationProperties.AutomationId="VideoEditReduceWindNoise"
+                                      Checked="OnVideoEditAudioChanged" Unchecked="OnVideoEditAudioChanged"
+                                      IsEnabled="False" />
+                            <CheckBox x:Name="VideoEnhanceSpeechBox" x:Uid="VideoEditEnhanceSpeech"
+                                      AutomationProperties.AutomationId="VideoEditEnhanceSpeech"
+                                      Checked="OnVideoEditAudioChanged" Unchecked="OnVideoEditAudioChanged"
+                                      IsEnabled="False" />
+                        </StackPanel>
                     </Flyout>
                 </FlyoutBase.AttachedFlyout>
                 <CommandBar.Content>
@@ -307,9 +317,9 @@
                               Click="OnVideoEditCancelClick" Icon="Cancel"
                               AutomationProperties.AutomationId="VideoEditCancel" />
                 <CommandBar.SecondaryCommands>
-                    <AppBarButton x:Name="VideoVolumeButton" x:Uid="VideoEditVolume" Icon="Volume"
-                                  Click="OnVideoVolumeClick" IsEnabled="False"
-                                  AutomationProperties.AutomationId="VideoEditVolume" />
+                    <AppBarButton x:Name="VideoAudioButton" x:Uid="VideoEditAudio" Icon="Volume"
+                                  Click="OnVideoAudioClick" IsEnabled="False"
+                                  AutomationProperties.AutomationId="VideoEditAudio" />
                     <AppBarButton x:Name="StabilizationSettingsButton" x:Uid="VideoStabilizationSettings"
                                   Icon="Setting"
                                   AutomationProperties.AutomationId="VideoStabilizationSettings">

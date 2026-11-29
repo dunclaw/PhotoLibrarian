@@ -15,6 +15,7 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
 {
     private readonly MediaFoundationFrameReader _reader;
     private readonly VideoSoundtrackSource? _soundtrack;
+    private readonly IEnumerator<DecodedSample>? _cleanedAudio;
     private readonly object _gate = new();
     private readonly CancellationToken _cancellationToken;
     private readonly VideoFrameStabilizer? _stabilizer;
@@ -39,7 +40,8 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
         VideoFrameStabilizer? stabilizer, IReadOnlyList<VideoFrameStabilizer.Correction> corrections,
         CancellationToken cancellationToken, int brightness = 0, int contrast = 100,
         TimeSpan trimStart = default, TimeSpan? trimEnd = null, int playbackSpeedPercent = 100,
-        VideoSoundtrackSource? soundtrack = null, int audioVolumePercent = 100)
+        VideoSoundtrackSource? soundtrack = null, int audioVolumePercent = 100,
+        bool reduceWindNoise = false, bool enhanceSpeech = false)
     {
         if (playbackSpeedPercent is not (50 or 75 or 100))
             throw new ArgumentOutOfRangeException(nameof(playbackSpeedPercent));
@@ -80,6 +82,12 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
                     throw new NotSupportedException("The selected playback speed is not supported by this audio track.");
                 var audio = AudioEncodingProperties.CreatePcm(rate, soundtrack?.Channels ?? _reader.AudioChannels, 16);
                 StreamSource = new MediaStreamSource(videoDescriptor, new AudioStreamDescriptor(audio));
+                if (soundtrack is null && (reduceWindNoise || enhanceSpeech))
+                {
+                    var cleanup = new VideoAudioCleanup(_reader.AudioRate, checked((int)_reader.AudioChannels),
+                        reduceWindNoise, enhanceSpeech);
+                    _cleanedAudio = cleanup.Process(ReadSourceAudioPackets(), cancellationToken).GetEnumerator();
+                }
             }
             else
             {
@@ -109,10 +117,9 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
             try
             {
                 _cancellationToken.ThrowIfCancellationRequested();
-                bool isVideo = args.Request.StreamDescriptor is VideoStreamDescriptor;
-                if (!isVideo && _soundtrack is { } soundtrack)
+                if (args.Request.StreamDescriptor is not VideoStreamDescriptor)
                 {
-                    if (soundtrack.Read(_cancellationToken) is { } audio)
+                    if (ReadAudio() is { } audio)
                         args.Request.Sample = CreateAudioSample(audio);
                     return;
                 }
@@ -120,56 +127,25 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
                 VideoFrameStabilizer.Correction correction = default;
                 while (true)
                 {
-                    if (_reader.Read(isVideo, _cancellationToken) is not { } decoded) return;
-                    if (isVideo)
-                    {
-                        if (_corrections.Count > 0)
-                            correction = _corrections[Math.Min(_frameIndex, _corrections.Count - 1)];
-                        _frameIndex++;
-                    }
+                    if (_reader.Read(video: true, _cancellationToken) is not { } decoded) return;
+                    if (_corrections.Count > 0)
+                        correction = _corrections[Math.Min(_frameIndex, _corrections.Count - 1)];
+                    _frameIndex++;
                     if (!_isTrimming)
                     {
                         sample = decoded;
                         break;
                     }
                     if (decoded.Timestamp >= _trimEnd) return;
-                    if (isVideo)
+                    if (decoded.Timestamp < _trimStart) continue;
+                    sample = decoded with
                     {
-                        if (decoded.Timestamp < _trimStart) continue;
-                        sample = decoded with
-                        {
-                            Timestamp = decoded.Timestamp - _trimStart,
-                            Duration = Math.Min(decoded.Duration, _trimEnd - decoded.Timestamp)
-                        };
-                    }
-                    else
-                    {
-                        int blockSize = checked((int)_reader.AudioChannels * 2);
-                        int sampleCount = decoded.Data.Length / blockSize;
-                        double ticksPerSample = (double)TimeSpan.TicksPerSecond / _reader.AudioRate;
-                        int first = (int)Math.Clamp(Math.Ceiling((_trimStart - decoded.Timestamp) / ticksPerSample),
-                            0, sampleCount);
-                        int last = (int)Math.Clamp(Math.Ceiling((_trimEnd - decoded.Timestamp) / ticksPerSample),
-                            0, sampleCount);
-                        if (last <= first) continue;
-                        byte[] audio = first == 0 && last == sampleCount
-                            ? decoded.Data : decoded.Data.AsSpan(first * blockSize, (last - first) * blockSize).ToArray();
-                        sample = new DecodedSample(audio,
-                            Math.Max(0, decoded.Timestamp + (long)Math.Round(first * ticksPerSample) - _trimStart),
-                            (long)Math.Round((last - first) * ticksPerSample));
-                    }
+                        Timestamp = decoded.Timestamp - _trimStart,
+                        Duration = Math.Min(decoded.Duration, _trimEnd - decoded.Timestamp)
+                    };
                     break;
                 }
-                sample = sample with
-                {
-                    Timestamp = ScaleTicks(sample.Timestamp),
-                    Duration = ScaleTicks(sample.Duration)
-                };
-                if (!isVideo)
-                {
-                    args.Request.Sample = CreateAudioSample(sample);
-                    return;
-                }
+                sample = Retime(sample);
 
                 byte[] data = sample.Data;
                 if (_stabilizer is not null)
@@ -186,6 +162,51 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
             }
         }
     }
+
+    private DecodedSample? ReadAudio()
+    {
+        if (_soundtrack is { } soundtrack)
+            return soundtrack.Read(_cancellationToken);
+        DecodedSample? pcm = _cleanedAudio is { } cleaned
+            ? (cleaned.MoveNext() ? cleaned.Current : null)
+            : ReadSourceAudio();
+        return pcm is { } audio ? Retime(audio) : null;
+    }
+
+    private IEnumerable<DecodedSample> ReadSourceAudioPackets()
+    {
+        while (ReadSourceAudio() is { } packet)
+            yield return packet;
+    }
+
+    private DecodedSample? ReadSourceAudio()
+    {
+        while (_reader.Read(video: false, _cancellationToken) is { } decoded)
+        {
+            if (!_isTrimming) return decoded;
+            if (decoded.Timestamp >= _trimEnd) return null;
+            int blockSize = checked((int)_reader.AudioChannels * sizeof(short));
+            int sampleCount = decoded.Data.Length / blockSize;
+            double ticksPerSample = (double)TimeSpan.TicksPerSecond / _reader.AudioRate;
+            int first = (int)Math.Clamp(Math.Ceiling((_trimStart - decoded.Timestamp) / ticksPerSample),
+                0, sampleCount);
+            int last = (int)Math.Clamp(Math.Ceiling((_trimEnd - decoded.Timestamp) / ticksPerSample),
+                0, sampleCount);
+            if (last <= first) continue;
+            byte[] audio = first == 0 && last == sampleCount
+                ? decoded.Data : decoded.Data.AsSpan(first * blockSize, (last - first) * blockSize).ToArray();
+            return new DecodedSample(audio,
+                Math.Max(0, decoded.Timestamp + (long)Math.Round(first * ticksPerSample) - _trimStart),
+                (long)Math.Round((last - first) * ticksPerSample));
+        }
+        return null;
+    }
+
+    private DecodedSample Retime(DecodedSample sample) => sample with
+    {
+        Timestamp = ScaleTicks(sample.Timestamp),
+        Duration = ScaleTicks(sample.Duration)
+    };
 
     private MediaStreamSample CreateAudioSample(DecodedSample sample)
     {
@@ -234,6 +255,7 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
             _disposed = true;
             StreamSource.SampleRequested -= OnSampleRequested;
             StreamSource.Starting -= OnStarting;
+            _cleanedAudio?.Dispose();
             _reader.Dispose();
         }
     }

@@ -345,19 +345,29 @@ public partial class App : Application
         _window.AppWindow.Resize(new SizeInt32(width, 360));
         ribbon.SetPhotoContext(hasPhoto: true, editorActive: false);
         ribbon.SetVideoMode(true);
-        if (preview)
-            ribbon.SetVideoSoundtrackPath(@"C:\SyntheticPhotos\track.wav");
+        var videoInfo = new VideoTrimInfo(TimeSpan.FromSeconds(2), FramesPerSecond: 24, HasAudio: true);
         _window.Activate();
-        if (preview) return;
         await Task.Delay(150);
-
         var toolbar = (CommandBar)FindControl(ribbon, "VideoEditToolbar");
+        var audioFlyout = (Flyout)FlyoutBase.GetAttachedFlyout(toolbar);
+        if (preview)
+        {
+            ribbon.SetVideoTrimInfo(videoInfo);
+            if (Environment.GetCommandLineArgs().Contains("--music"))
+                ribbon.SetVideoSoundtrackPath(@"C:\SyntheticPhotos\track.wav");
+            audioFlyout.ShowAt(toolbar);
+            return;
+        }
+
         var music = (AppBarButton)FindVideoCommand("VideoEditSoundtrack");
         var remove = (AppBarToggleButton)FindVideoCommand("VideoEditRemoveAudio");
         var export = (AppBarButton)FindVideoCommand("VideoEditExport");
-        var volume = (AppBarButton)FindVideoCommand("VideoEditVolume");
-        var volumeFlyout = (Flyout)FlyoutBase.GetAttachedFlyout(toolbar);
-        var volumeSlider = (Slider)volumeFlyout.Content;
+        var audio = (AppBarButton)FindVideoCommand("VideoEditAudio");
+        var audioControls = ((StackPanel)audioFlyout.Content).Children.OfType<Control>()
+            .ToDictionary(control => AutomationProperties.GetAutomationId(control));
+        var volumeSlider = (Slider)audioControls["VideoEditVolumeSlider"];
+        var wind = (CheckBox)audioControls["VideoEditReduceWindNoise"];
+        var speech = (CheckBox)audioControls["VideoEditEnhanceSpeech"];
         var menu = (MenuFlyout)music.Flyout;
         var choose = (MenuFlyoutItem)menu.Items[0];
         var clear = (MenuFlyoutItem)menu.Items[1];
@@ -400,23 +410,23 @@ public partial class App : Application
         }
 
         remove.IsChecked = false;
-        var videoInfo = new VideoTrimInfo(TimeSpan.FromSeconds(2), FramesPerSecond: 24, HasAudio: true);
         ribbon.SetVideoTrimInfo(videoInfo with { HasAudio = false });
-        Check(!volume.IsEnabled && !ribbon.HasVideoEditChanges, "Volume is unavailable for a video without audio");
+        Check(!audio.IsEnabled && !wind.IsEnabled && !speech.IsEnabled && !ribbon.HasVideoEditChanges,
+            "Audio options are unavailable for a video without audio");
         ribbon.SetVideoTrimInfo(videoInfo);
-        Check(volume.IsEnabled && !ribbon.HasVideoEditChanges &&
-            ribbon.TryGetVideoEditOptions(out var initial) && initial.AudioVolumePercent == 100,
-            "Source audio enables volume at the unchanged default");
+        Check(audio.IsEnabled && wind.IsEnabled && speech.IsEnabled && !ribbon.HasVideoEditChanges &&
+            ribbon.TryGetVideoEditOptions(out var initial) && initial.AudioVolumePercent == 100 &&
+            !initial.ReduceWindNoise && !initial.EnhanceSpeech, "Source audio enables neutral-by-default audio options");
 
         toolbar.IsOpen = true;
         await Task.Delay(100);
-        var volumePeer = FrameworkElementAutomationPeer.CreatePeerForElement(volume);
-        Check(volumePeer.GetName() == "Volume" && volumePeer.GetPattern(PatternInterface.Invoke) is IInvokeProvider,
-            "The overflow offers a localized Volume command with Invoke");
-        ((IInvokeProvider)volumePeer.GetPattern(PatternInterface.Invoke)).Invoke();
+        var audioPeer = FrameworkElementAutomationPeer.CreatePeerForElement(audio);
+        Check(audioPeer.GetName() == "Audio" && audioPeer.GetPattern(PatternInterface.Invoke) is IInvokeProvider,
+            "The overflow offers a localized Audio command with Invoke");
+        ((IInvokeProvider)audioPeer.GetPattern(PatternInterface.Invoke)).Invoke();
         await Task.Delay(100);
-        Check(ribbon.IsVideoVolumeFlyoutOpen && !toolbar.IsOpen,
-            "Invoking Volume replaces the overflow with the unobstructed slider flyout");
+        Check(ribbon.IsVideoAudioFlyoutOpen && !toolbar.IsOpen,
+            "Invoking Audio replaces the overflow with the unobstructed audio flyout");
         var sliderPeer = FrameworkElementAutomationPeer.CreatePeerForElement(volumeSlider);
         var range = (IRangeValueProvider)sliderPeer.GetPattern(PatternInterface.RangeValue);
         Check(sliderPeer.GetName() == "Export volume (percent)" &&
@@ -431,28 +441,60 @@ public partial class App : Application
             ribbon.HasVideoEditChanges && !export.IsEnabled && changes == beforeVolume + 1 &&
             volumeSlider.Header is string header && header.Contains("40", StringComparison.Ordinal),
             "Changing volume updates the displayed level and immediately invalidates the prepared export");
-        volumeFlyout.Hide();
+        var windPeer = FrameworkElementAutomationPeer.CreatePeerForElement(wind);
+        var speechPeer = FrameworkElementAutomationPeer.CreatePeerForElement(speech);
+        var toggleWind = (IToggleProvider)windPeer.GetPattern(PatternInterface.Toggle);
+        var toggleSpeech = (IToggleProvider)speechPeer.GetPattern(PatternInterface.Toggle);
+        Check(windPeer.GetName() == "Reduce wind noise" && speechPeer.GetName() == "Enhance speech" &&
+            toggleWind.ToggleState == ToggleState.Off && toggleSpeech.ToggleState == ToggleState.Off &&
+            ToolTipService.GetToolTip(wind) is string { Length: > 0 } &&
+            ToolTipService.GetToolTip(speech) is string { Length: > 0 },
+            "Cleanup controls expose localized names, contextual help, and unchecked toggle states");
+        ribbon.SetVideoEditState(false, preparing: false, hasPreview: true, progress: 100, status: "");
+        int beforeCleanup = changes;
+        toggleWind.Toggle();
+        await Task.Delay(100);
+        Check(ribbon.TryGetVideoEditOptions(out var windOnly) && windOnly.ReduceWindNoise && !windOnly.EnhanceSpeech &&
+            !export.IsEnabled && changes == beforeCleanup + 1, "Wind cleanup independently invalidates the preview");
+        toggleSpeech.Toggle();
+        toggleWind.Toggle();
+        await Task.Delay(100);
+        Check(ribbon.TryGetVideoEditOptions(out var speechOnly) && !speechOnly.ReduceWindNoise && speechOnly.EnhanceSpeech,
+            "Speech cleanup can remain on by itself");
+        toggleWind.Toggle();
+        await Task.Delay(100);
+        ribbon.SetVideoEditState(true, preparing: true, hasPreview: false, progress: 0, status: "");
+        Check(wind.IsEnabled && speech.IsEnabled, "Cleanup can be changed while an obsolete preview is preparing");
+        ribbon.SetVideoEditState(true, preparing: false, hasPreview: true, progress: 0, status: "");
+        Check(!wind.IsEnabled && !speech.IsEnabled && !ribbon.IsVideoAudioFlyoutOpen,
+            "Export locks and dismisses audio controls");
+        ribbon.SetVideoEditState(false, preparing: false, hasPreview: false, progress: 0, status: "");
         toolbar.IsOpen = false;
 
         remove.IsChecked = true;
-        Check(!volume.IsEnabled && ribbon.TryGetVideoEditOptions(out var removed) &&
-            removed.RemoveAudio && removed.AudioVolumePercent == 100,
-            "Removing audio disables volume without sending the stored level to the encoder");
+        Check(!audio.IsEnabled && !wind.IsEnabled && !speech.IsEnabled &&
+            ribbon.TryGetVideoEditOptions(out var removed) && removed.RemoveAudio && removed.AudioVolumePercent == 100 &&
+            !removed.ReduceWindNoise && !removed.EnhanceSpeech,
+            "Removing audio never sends the pending volume or cleanup settings to the encoder");
         ribbon.SetVideoSoundtrackPath(@"C:\SyntheticPhotos\track.wav");
-        Check(volume.IsEnabled && ribbon.TryGetVideoEditOptions(out var musicVolume) &&
-            musicVolume.RemoveAudio && musicVolume.SoundtrackPath is not null && musicVolume.AudioVolumePercent == 40,
-            "Selected music uses the stored volume even when source audio was removed");
+        Check(audio.IsEnabled && !wind.IsEnabled && !speech.IsEnabled &&
+            ribbon.TryGetVideoEditOptions(out var musicVolume) && musicVolume.RemoveAudio &&
+            musicVolume.SoundtrackPath is not null && musicVolume.AudioVolumePercent == 40 &&
+            !musicVolume.ReduceWindNoise && !musicVolume.EnhanceSpeech,
+            "Selected music uses the stored volume but never uses source cleanup");
         ribbon.SetVideoSoundtrackPath(null);
-        Check(!volume.IsEnabled, "Clearing music restores the previous removal setting and disables volume");
+        Check(!audio.IsEnabled, "Clearing music restores the previous removal setting and disables audio controls");
         remove.IsChecked = false;
-        Check(volume.IsEnabled && ribbon.TryGetVideoEditOptions(out var restored) && restored.AudioVolumePercent == 40,
-            "Restoring source audio also restores the pending volume level");
+        Check(audio.IsEnabled && wind.IsEnabled && speech.IsEnabled && ribbon.TryGetVideoEditOptions(out var restored) &&
+            restored.AudioVolumePercent == 40 && restored.ReduceWindNoise && restored.EnhanceSpeech,
+            "Restoring source audio restores the pending volume and cleanup choices");
         ribbon.SetVideoTrimInfo(videoInfo with { HasAudio = false });
-        Check(!volume.IsEnabled && !ribbon.HasVideoEditChanges &&
-            ribbon.TryGetVideoEditOptions(out var silent) && silent.AudioVolumePercent == 100,
-            "A stored level does not count as an edit when no track will be exported");
+        Check(!audio.IsEnabled && !ribbon.HasVideoEditChanges && ribbon.TryGetVideoEditOptions(out var silent) &&
+            silent.AudioVolumePercent == 100 && !silent.ReduceWindNoise && !silent.EnhanceSpeech,
+            "Stored audio settings do not count as an edit when no track will be exported");
         ribbon.EnterVideoEditMode();
-        Check(volumeSlider.Value == 100 && !ribbon.HasVideoEditChanges, "Reset clears the volume edit");
+        Check(volumeSlider.Value == 100 && wind.IsChecked == false && speech.IsChecked == false &&
+            !ribbon.HasVideoEditChanges, "Reset clears volume and both cleanup choices");
 
         Control FindVideoCommand(string id) => toolbar.PrimaryCommands.OfType<Control>()
             .Concat(toolbar.SecondaryCommands.OfType<Control>())
