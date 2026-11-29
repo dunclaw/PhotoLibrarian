@@ -5,9 +5,10 @@ namespace PhotoLibrarian.Core.Services;
 
 internal static class PhotoFuseSubjectComposer
 {
-    internal sealed record Patch(PhotoFuseRegion Region, PhotoFuseTransform Transform, byte[] Alpha);
+    internal sealed record Patch(PhotoFuseRegion Region, PhotoFuseTransform Transform, byte[] Alpha, bool MatchFacialPixels);
     internal sealed record Preparation(Patch? Patch, string? Rejection);
-    internal sealed record Rendering(byte[]? Pixels, PhotoFuseRegion[] Regions, string? Rejection);
+    internal sealed record Rendering(byte[]? Pixels, PhotoFuseRegion[] Regions, string? Rejection,
+        bool[]? MatchFacialPixels = null);
 
     internal static Preparation BuildPatch(IReadOnlyList<byte[]> frames, int width, int height,
         PhotoFuseFaceSelection selection, PhotoFuseTransform? searchHint,
@@ -34,7 +35,7 @@ internal static class PhotoFuseSubjectComposer
             if (alignment.Transform is not { } transform) { rejection = alignment.Rejection; continue; }
             var seam = PhotoFuseSeamFinder.Find(frames[selection.Frame], frames[0], transform, width, height,
                 region, selection, originalFaces, token);
-            if (seam.Alpha is { } alpha) return new(new(region, transform, alpha), null);
+            if (seam.Alpha is { } alpha) return new(new(region, transform, alpha, matchFace), null);
             rejection = seam.Rejection;
         }
         return new(null, rejection);
@@ -47,6 +48,7 @@ internal static class PhotoFuseSubjectComposer
         var output = (byte[])frames[0].Clone();
         var occupied = new byte[width * height];
         var regions = new List<PhotoFuseRegion>();
+        var matchFacialPixels = new List<bool>();
         long maskCharacters = 0;
         foreach (var selection in selections)
         {
@@ -85,7 +87,8 @@ internal static class PhotoFuseSubjectComposer
                 return new(null, [], "The replacement masks exceed the portable metadata budget. Restore some faces to their originals.");
             regions.Add(region with { SubjectTransform = patch.Transform,
                 CompressedMask = Convert.ToBase64String(compressed.ToArray()) });
+            matchFacialPixels.Add(patch.MatchFacialPixels);
         }
-        return new(output, regions.ToArray(), null);
+        return new(output, regions.ToArray(), null, matchFacialPixels.ToArray());
     }
 }

@@ -3,6 +3,7 @@
   <PropertyGroup>
     <RootNamespace>PhotoLibrarian.Core</RootNamespace>
     <Platforms>x64;ARM64;x86</Platforms>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>

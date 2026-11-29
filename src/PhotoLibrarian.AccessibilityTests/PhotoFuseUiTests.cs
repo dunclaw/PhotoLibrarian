@@ -56,7 +56,11 @@ internal static class PhotoFuseUiTests
             if (previewOnly)
             {
                 var exited = new TaskCompletionSource();
-                ribbon.PhotoFuseClicked += async (_, _) => { await workspace.FinishAsync(); exited.TrySetResult(); };
+                ribbon.PhotoFuseClicked += async (_, _) =>
+                {
+                    await workspace.FinishAsync();
+                    if (!workspace.IsActive) exited.TrySetResult();
+                };
                 viewer.PhotoFuseDiscardRequested += async (_, _) => { await workspace.DiscardAsync(); exited.TrySetResult(); };
                 await exited.Task;
                 return;
@@ -94,9 +98,24 @@ internal static class PhotoFuseUiTests
                 await workspace.SelectAsync(workspace.Faces[0], null);
                 Check(!workspace.HasChanges, "Original face can be restored", passed);
                 await workspace.SelectAsync(workspace.Faces[0], workspace.GetReplacements(workspace.Faces[0])[0]);
+                var firstSave = workspace.FinishAsync();
+                var action = (Button)((InfoBar)viewer.FindName("FuseStatusBar")).ActionButton;
+                Check(workspace.IsSaving && (string)action.Content == "Cancel save",
+                    "Native save exposes a contextual Cancel save command", passed);
+                Invoke(action);
+                Check(await firstSave is null && workspace.IsActive && workspace.HasChanges &&
+                    (string)action.Content == "Discard and exit" && !Directory.GetFiles(folder, "*Fused*").Any(),
+                    "Cancel preserves the accepted choices without publishing a copy", passed);
                 string? saved = await workspace.FinishAsync();
                 Check(saved is not null && File.Exists(saved) && !workspace.IsActive,
-                    "Exit saves a new copy and ends Fuse mode", passed);
+                    "Retry saves a new copy and ends Fuse mode", passed);
+                await using (var file = File.OpenRead(saved!))
+                using (var stream = file.AsRandomAccessStream())
+                {
+                    var decoder = await BitmapDecoder.CreateAsync(stream);
+                    Check(decoder.OrientedPixelWidth == SourceSize && decoder.OrientedPixelHeight == SourceSize,
+                        "The viewer saves at the original dimensions", passed);
+                }
                 ribbon.SetPhotoFuseMode(false);
                 viewer.SetPhotoFuseWorkspace(null);
                 Check(((Button)ribbon.FindName("EffectsButton")).IsEnabled &&
@@ -145,17 +164,19 @@ internal static class PhotoFuseUiTests
         passed.Add(message);
     }
 
+    private const int SourceSize = 1920;
+
     private static async Task WriteFixtureAsync(string path, int frame)
     {
-        const int size = 384;
-        var pixels = new byte[size * size * 4];
-        for (int y = 0; y < size; y++)
-        for (int x = 0; x < size; x++)
+        var pixels = new byte[SourceSize * SourceSize * 4];
+        for (int y = 0; y < SourceSize; y++)
+        for (int x = 0; x < SourceSize; x++)
         {
-            double value = 125 + 28 * Math.Sin(x * 0.18 + Math.Sin(y * 0.044) * 4) +
-                24 * Math.Cos(y * 0.23 + Math.Cos(x * 0.021) * 3);
-            int index = (y * size + x) * 4;
-            bool patch = frame == 1 && x is >= 90 and < 96 && y is >= 90 and < 94;
+            double px = x * 384.0 / SourceSize, py = y * 384.0 / SourceSize;
+            double value = 125 + 28 * Math.Sin(px * 0.18 + Math.Sin(py * 0.044) * 4) +
+                24 * Math.Cos(py * 0.23 + Math.Cos(px * 0.021) * 3);
+            int index = (y * SourceSize + x) * 4;
+            bool patch = frame == 1 && px is >= 90 and < 96 && py is >= 90 and < 94;
             pixels[index] = (byte)(value + (patch ? 55 : -12));
             pixels[index + 1] = (byte)(value + (patch ? -35 : 8));
             pixels[index + 2] = (byte)(value + (patch ? 40 : 16));
@@ -163,7 +184,7 @@ internal static class PhotoFuseUiTests
         }
         await using var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite);
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, file.AsRandomAccessStream());
-        encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, size, size, 96, 96, pixels);
+        encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, SourceSize, SourceSize, 96, 96, pixels);
         await encoder.FlushAsync();
     }
 }

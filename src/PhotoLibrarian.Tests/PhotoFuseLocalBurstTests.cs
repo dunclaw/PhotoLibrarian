@@ -132,7 +132,7 @@ public sealed class PhotoFuseLocalBurstTests(ITestOutputHelper output)
                         System.IO.Directory.CreateDirectory(folder);
                         try
                         {
-                            string outputPath = await pair.ExportAsync(preview.Preview, folder, true, token);
+                            string outputPath = PhotoFuseTests.SavedPath(await pair.ExportAsync(preview.Preview, folder, true, token));
                             await using var stream = File.OpenRead(outputPath);
                             var decoder = await BitmapDecoder.CreateAsync(stream.AsRandomAccessStream()).AsTask(token);
                             var saved = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8,

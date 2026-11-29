@@ -27,12 +27,14 @@ unchanged. Ordinary registration, seam, unsupported-format and pending-recipe
 rejections are explicit results, not exceptions used to control discovery.
 
 Use the viewer's normal zoom/1:1/pan controls to inspect eyes and seams. Click
-**Photo Fuse again** (the button reads **Save and exit Fuse**) to save the accepted
-preview as a new copy in the **base photo's format** beside that photo and leave
-Fuse mode: JPEG stays JPEG (including `.jpg`/`.jpeg`), and PNG stays PNG. The original is
-never overwritten. With no replacements, exiting writes nothing. A failed save
-keeps the workspace and choices available for retry. Escape/Close in the viewer
-also finish Fuse rather than silently discarding changes.
+**Photo Fuse again** (the button reads **Save and exit Fuse**) to check and save
+the composite at the base photo's upright source dimensions, in its original
+format, beside that photo. JPEG stays JPEG (including `.jpg`/`.jpeg`), and PNG
+stays PNG. The original is never overwritten. With no replacements, exiting
+writes nothing. **Cancel save** stops an in-progress export without discarding
+your choices. If a blend passes in the preview but fails at source size, choose
+a different replacement (or **Original**) and retry; no smaller copy is saved.
+Escape/Close in the viewer also finish Fuse rather than silently discarding changes.
 **Discard and exit** is an explicit recovery option if a source changes or you
 decide not to keep the replacements; it never writes a composite.
 
@@ -57,7 +59,7 @@ decide not to keep the replacements; it never writes a composite.
   must be at least 24 preview pixels across both dimensions. Similarity scale is
   bounded to 0.75-1.33; correction motion is bounded to 35% of the smaller face
   dimension and 15 degrees around its initializer. At least 80 textured samples
-  and 80% robust inliers are needed. Independent full-resolution RGB checks require
+  and 80% robust inliers are needed. Independent RGB checks require
   at least 400 samples and 70% agreement within 24/255 in every channel, on the
   facial detail or surrounding context used by that mode. Competing local fits
   with average clipped RGB errors within 0.5/255 but face-corner mappings more than
@@ -72,21 +74,24 @@ decide not to keep the replacements; it never writes a composite.
   that person. The **actual** 2-8-pixel feather band must still have 90% agreement
   within 24/255 in every channel, with measured coverage proportional to face size.
   Overlapping crop rectangles are allowed; overlapping nonzero masks are not.
-- Output is **at most 1600 pixels on the longest edge**, never enlarged, opaque
-  8-bit sRGB in the base photo's format. JPEG uses the app's existing **95% quality,
-  4:4:4 (no chroma subsampling)** export settings; PNG is lossless.
-  The base is not globally cropped or warped. Donor samples are
-  inverse-mapped into the base, bilinearly interpolated, and feathered in linear
-  light over 2-8 pixels. Pixels outside the actual nonzero masks are unchanged.
-  Uncovered donor pixels cannot be included in a replacement region.
-- Compressed sources are limited to 100 MiB and source dimensions to 100
-  megapixels. Discovery holds only one base/donor pair at once, regardless of burst
-  size. Each selected-donor session has a 192 MiB decoded-memory budget. Changing a
-  selection retains the previous accepted session until the new one passes, so
-  at most two sessions' decoded snapshots coexist (384 MiB), plus
-  analysis planes, preview/export buffers, codec memory and UI bitmaps. This is a
-  memory safety bound, not a four-photo or eight-face cap. WIC may need
-  source-resolution decode memory depending on the codec.
+- The preview is at most 1,600 pixels on the longest edge. When saving a larger
+  photo, Fuse reuses the reviewed alignment in native pixel coordinates and
+  smoothly expands the approved alpha values without adding pixels beyond the
+  approved mask support. It checks the original detail and every feather pixel
+  again, preserves opaque face cores and neighboring faces, and rejects blends
+  that reach uncovered donor pixels or image edges. No alternate donor or seam
+  is chosen automatically. The base is not cropped or warped. Pixels outside
+  the nonzero masks stay unchanged before encoding. Output is opaque 8-bit
+  sRGB: PNG is lossless; JPEG uses **95% quality, 4:4:4 (no chroma subsampling)**.
+- Discovery holds only one base/donor pair at once. Each selection session has
+  a 192 MiB preview bitmap budget; replacing a choice temporarily holds the
+  previous accepted session too. Save keeps one native base bitmap, edited in
+  place, and at most one native donor bitmap. It uses preview-sized mask work
+  buffers and compresses the native alpha in chunks. There is no source-size
+  cutoff. Windows codec memory is additional and can grow with source area
+  (including for interlaced PNG); codec or allocation failures are reported.
+  Cancellation is checked between codec calls and during processing; it cannot
+  interrupt a Windows codec call already in progress.
 
 No new model is required: Fuse uses the app's existing detector/embedder. It never
 downloads models or contacts a service. If models are not already available, a
@@ -110,8 +115,9 @@ PhotoLibrarian edit properties and Adobe metadata explicitly marked as pending
 settings/crop are rejected with actionable wording, not the vague “has an edit
 recipe” error. No metadata is rewritten merely to clear that error.
 
-The saved copy encodes the **accepted preview pixel buffer**, not a second render.
-PNG preserves those pixels exactly; JPEG introduces normal lossy compression.
+Photos that fit the preview already encode the reviewed buffer. Larger photos
+render from the original files, not from an enlarged preview. The selected files
+are hashed again before decoding and must match the reviewed sources.
 JPEG/PNG encoding and ICC/XMP tagging finish in uniquely named temporary files in the
 destination folder before a no-overwrite rename publishes the image. Existing
 same-stem files, other image extensions, and metadata sidecars cause a numbered
@@ -120,15 +126,16 @@ Cancellation after the publish commit is a successful save, not a false canceled
 result. An indexing failure reports the saved path; it does not delete the copy.
 
 The new copy contains its own sRGB ICC profile and embedded PhotoLibrarian XMP
-(`https://photolibrarian.app/ns/photo-fuse/1.0/`, payload version 2): ordered source
-basenames and SHA-256 digests, actual per-face donor-to-base similarity transforms,
-chosen crop coordinates/frame indices (zero is the base), dimensions, normalized
-orientation and a baked-composite marker. Each crop includes its zlib/base64
-row-major alpha8 mask. Transforms are centered on `((width-1)/2,(height-1)/2)`;
-translation uses preview pixels, rotation radians, and scale is `1+ScaleDelta`.
-Source-level motion estimates are explicitly labeled search hints, separate from
-the measured rendering transforms. Complete UTF-8 lineage is limited to 4 MiB
-before a preview can be accepted; no arbitrary face-count cap replaces that
+(`https://photolibrarian.app/ns/photo-fuse/1.0/`): ordered source basenames and
+SHA-256 digests, actual per-face transforms, crop coordinates/frame indices
+(zero is the base), output dimensions, normalized orientation and a baked
+composite marker. Each crop includes its zlib/base64 row-major alpha8 mask.
+Version 3 describes the actual native output grid, with a base-to-donor affine
+map (`sx=XX*x+XY*y+X`, `sy=YX*x+YY*y+Y`) in oriented pixel centers. Version 2
+continues to describe preview-sized originals using the donor-to-base centered
+similarity transform; its source-level motion estimates are labeled search hints.
+Complete UTF-8 lineage is checked against the 4 MiB portable metadata budget
+before accepting the preview and again before native publication; no face-count cap replaces that
 portable-metadata budget. JPEG packets larger than a single APP1 segment use
 standard Adobe Extended XMP chunks so masks/lineage remain embedded, not truncated
 or moved to a separate sidecar. No absolute source paths are stored.
@@ -150,7 +157,7 @@ temporary directories. They do not touch a live library, user photos, or network
 services. No proprietary Photo Gallery code, UI assets, or algorithms are used.
 
 ```powershell
-dotnet run --project src\PhotoLibrarian.Tests\PhotoLibrarian.Tests.csproj -p:Platform=x64 -- -class PhotoLibrarian.Tests.PhotoFuseTests -class PhotoLibrarian.Tests.PhotoFuseSubjectTests -class PhotoLibrarian.Tests.FaceLibraryProcessorTests -class PhotoLibrarian.Tests.ImageViewerNavigationTests -class PhotoLibrarian.Tests.StabilizedVideoLibraryTests -parallelMode none -reporter verbose -showliveoutput
+dotnet run --project src\PhotoLibrarian.Tests\PhotoLibrarian.Tests.csproj -p:Platform=x64 -- -class PhotoLibrarian.Tests.PhotoFuseNativeTests -class PhotoLibrarian.Tests.PhotoFuseTests -class PhotoLibrarian.Tests.PhotoFuseSubjectTests -class PhotoLibrarian.Tests.FaceLibraryProcessorTests -class PhotoLibrarian.Tests.ImageViewerNavigationTests -parallelMode none -reporter verbose -showliveoutput
 ```
 
 Fixtures cover independent subject translation/subpixel rotation/scale despite
@@ -199,6 +206,25 @@ Light/Dark/High Contrast, keyboard face selection, manual face drawing, scrollin
 and filesystem permissions. No identity-matching or
 photometric quality metric can prove a natural-looking composite; do not approve
 an output with visible seams or geometry errors.
+
+### Full-resolution export feasibility
+
+A generated 3,200 x 2,400 pair with a one-pixel alternating texture in the donor
+passes review at 1,600 x 1,200 but must not publish: downsampling hides the
+mismatch. The native tests also round-trip an Adam7 donor, exact PNG output
+pixels and version 3 lineage, and an EXIF-rotated 24 MP JPEG with 4:4:4 sampling.
+On the development x64 Windows machine, the 24 MP baseline-JPEG export took
+about 0.46 s and added about 184 MiB to peak process private memory after
+preview. A separate generated 24 MP progressive-JPEG pair exported in 1.21 s
+with about 333 MiB of peak private growth. These are sampled measurements for
+two specific pairs, not limits or guarantees for other images.
+
+The [test-only WIC strip probe](TILED-CODEC-FEASIBILITY.md) measured about
+97 MiB of decoder-process private growth for a 50 MP Adam7 PNG even with a
+256 KiB caller buffer. The same test with an ordinary PNG or baseline JPEG
+used less than 1 MiB. These are codec-only observations, not whole-save memory
+estimates or size limits; using small caller buffers does not guarantee small
+Windows codec allocations.
 
 ### Real-burst reproduction
 
