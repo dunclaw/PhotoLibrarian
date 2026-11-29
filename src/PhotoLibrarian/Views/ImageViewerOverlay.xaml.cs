@@ -175,6 +175,7 @@ public sealed partial class ImageViewerOverlay : UserControl
                 _fuse.Status = PhotoFuseStrings.Get("FuseWaitForSearch");
                 return;
             }
+            EndFuseRegionDrawing();
             _fuse.ReleaseForManualFace();
             FuseFaceOverlay.Visibility = Visibility.Collapsed;
         }
@@ -193,6 +194,7 @@ public sealed partial class ImageViewerOverlay : UserControl
 
         _pendingManualFaceTagging = false;
         _isManualFaceTagging = true;
+        UpdateFuseRegionButton();
         ManualFaceOverlay.Visibility = Visibility.Visible;
         ManualFaceTagHelpText.Visibility = Visibility.Visible;
         CancelManualFaceTaggingButton.Visibility = Visibility.Visible;
@@ -222,6 +224,7 @@ public sealed partial class ImageViewerOverlay : UserControl
         SetZoomControlsEnabled(true);
         ProtectedCursor = null;
         ManualFaceTagFlyout.Hide();
+        UpdateFuseRegionButton();
         if (IsPhotoFusing)
         {
             PreviousButton.Visibility = Visibility.Collapsed;
@@ -963,8 +966,12 @@ public sealed partial class ImageViewerOverlay : UserControl
         {
             if (key == Windows.System.VirtualKey.Escape)
             {
-                if (IsManualFaceTagging) ExitManualFaceTagging();
-                else PhotoFuseExitRequested?.Invoke(this, EventArgs.Empty);
+                if (_isDrawingFuseRegion) EndFuseRegionDrawing(restoreFocus: true);
+                else if (!_fuse!.CancelAreaSearch())
+                {
+                    if (IsManualFaceTagging) ExitManualFaceTagging();
+                    else PhotoFuseExitRequested?.Invoke(this, EventArgs.Empty);
+                }
             }
             return true;
         }
@@ -1241,7 +1248,8 @@ public sealed partial class ImageViewerOverlay : UserControl
 
     private void OnManualFacePointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (!_isManualFaceTagging || !e.GetCurrentPoint(ManualFaceOverlay).Properties.IsLeftButtonPressed)
+        if ((!_isManualFaceTagging && !_isDrawingFuseRegion) ||
+            !e.GetCurrentPoint(ManualFaceOverlay).Properties.IsLeftButtonPressed)
             return;
 
         _isDrawingManualFace = true;
@@ -1270,6 +1278,16 @@ public sealed partial class ImageViewerOverlay : UserControl
         SetManualFaceRectangle(
             _manualFaceStart,
             e.GetCurrentPoint(ManualFaceOverlay).Position);
+        if (_isDrawingFuseRegion)
+        {
+            e.Handled = true;
+            var area = ReadSelectionArea();
+            if (area.Width > 0 && area.Height > 0)
+                await CompleteFuseRegionDrawingAsync(area);
+            else
+                DrawFuseRegionDraft();
+            return;
+        }
         if (ManualFaceRectangle.Width < 8 || ManualFaceRectangle.Height < 8)
         {
             ManualFaceRectangle.Visibility = Visibility.Collapsed;
@@ -1313,9 +1331,10 @@ public sealed partial class ImageViewerOverlay : UserControl
     private void OnManualFacePointerCanceled(object sender, PointerRoutedEventArgs e)
     {
         if (!_isDrawingManualFace) return;
-        ManualFaceOverlay.ReleasePointerCapture(e.Pointer);
         _isDrawingManualFace = false;
-        ManualFaceRectangle.Visibility = Visibility.Collapsed;
+        ManualFaceOverlay.ReleasePointerCapture(e.Pointer);
+        if (_isDrawingFuseRegion) DrawFuseRegionDraft();
+        else ManualFaceRectangle.Visibility = Visibility.Collapsed;
         e.Handled = true;
     }
 
@@ -1353,6 +1372,14 @@ public sealed partial class ImageViewerOverlay : UserControl
         ManualFaceRectangle.Height = bottom - top;
     }
 
+    private PhotoFuseArea ReadSelectionArea() =>
+        ManualFaceOverlay.ActualWidth > 0 && ManualFaceOverlay.ActualHeight > 0
+            ? new(Canvas.GetLeft(ManualFaceRectangle) / ManualFaceOverlay.ActualWidth,
+                Canvas.GetTop(ManualFaceRectangle) / ManualFaceOverlay.ActualHeight,
+                ManualFaceRectangle.Width / ManualFaceOverlay.ActualWidth,
+                ManualFaceRectangle.Height / ManualFaceOverlay.ActualHeight)
+            : default;
+
     private async void OnSaveManualFaceTagClick(object sender, RoutedEventArgs e)
     {
         var entry = ViewModel?.CurrentEntry;
@@ -1370,13 +1397,8 @@ public sealed partial class ImageViewerOverlay : UserControl
         SaveManualFaceTagButton.IsEnabled = false;
         try
         {
-            var region = new FaceRegion
-            {
-                X = Canvas.GetLeft(ManualFaceRectangle) / ManualFaceOverlay.ActualWidth,
-                Y = Canvas.GetTop(ManualFaceRectangle) / ManualFaceOverlay.ActualHeight,
-                Width = ManualFaceRectangle.Width / ManualFaceOverlay.ActualWidth,
-                Height = ManualFaceRectangle.Height / ManualFaceOverlay.ActualHeight
-            };
+            var area = ReadSelectionArea();
+            var region = new FaceRegion { X = area.X, Y = area.Y, Width = area.Width, Height = area.Height };
             var personName = existingPerson?.Name ?? name;
             await App.ViewModel.AddManualFaceAsync(
                 entry,

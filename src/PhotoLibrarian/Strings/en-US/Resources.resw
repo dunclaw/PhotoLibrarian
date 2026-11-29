@@ -577,18 +577,18 @@ Backup: {3}
     <value>Could not update library folders: {0}</value>
   </data>
   <data name="FuseViewerLaunch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Photo Fuse</value></data>
-  <data name="FuseViewerLaunch.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Replace a face from a nearby group photo. Click again to save a new copy and exit.</value></data>
+  <data name="FuseViewerLaunch.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Replace a face or region from a nearby photo. Click again to save a new copy and exit.</value></data>
   <data name="FuseSaved" xml:space="preserve"><value>Saved Photo Fuse copy: {0}</value></data>
   <data name="FuseTitle" xml:space="preserve"><value>Photo Fuse</value></data>
   <data name="FuseStatusBar.Title" xml:space="preserve"><value>Photo Fuse</value></data>
   <data name="FuseFindingFaces" xml:space="preserve"><value>Finding faces in this photo...</value></data>
   <data name="FuseSearching" xml:space="preserve"><value>Looking for replacements... {0}/{1} nearby photos</value></data>
-  <data name="FuseNoFaces" xml:space="preserve"><value>No faces found. Use Add people tags in the details rail to draw a missed face.</value></data>
+  <data name="FuseNoFaces" xml:space="preserve"><value>No faces found. Use Select region, or Add people tags in the details rail to mark a missed face.</value></data>
   <data name="FuseDiscoveryComplete" xml:space="preserve"><value>Select a face: {0} similar photos found; {1} incompatible photos skipped. Click Fuse again to save a full-resolution copy in the original format.</value></data>
   <data name="FuseLastSkip" xml:space="preserve"><value>Last skip: {0}</value></data>
   <data name="FusePreparingFailed" xml:space="preserve"><value>Photo Fuse could not prepare this photo: {0}</value></data>
-  <data name="FuseReplacementPreviewed" xml:space="preserve"><value>Replacement previewed. Inspect the face and its edges; choose Original to undo. Saving checks the blend at full resolution and creates a new copy without source tags, GPS or people identities.</value></data>
-  <data name="FuseOriginalRestored" xml:space="preserve"><value>Original restored. Click another face to choose a replacement.</value></data>
+  <data name="FuseReplacementPreviewed" xml:space="preserve"><value>Replacement previewed. Inspect its edges; choose Original to undo. Saving checks the blend at full resolution and creates a copy without source tags, GPS or people identities.</value></data>
+  <data name="FuseOriginalRestored" xml:space="preserve"><value>Original restored.</value></data>
   <data name="FuseReplacementFailed" xml:space="preserve"><value>Replacement not applied: {0}</value></data>
   <data name="FuseWaitForSearch" xml:space="preserve"><value>Wait for Photo Fuse to finish searching before adding a face.</value></data>
   <data name="FuseNoOptions" xml:space="preserve"><value>No aligned nearby faces found for this position.</value></data>
@@ -599,10 +599,24 @@ Backup: {3}
   <data name="FuseUnnamedFace" xml:space="preserve"><value>unnamed face</value></data>
   <data name="FuseChooseFace" xml:space="preserve"><value>Choose a face replacement</value></data>
   <data name="FuseSaveExit" xml:space="preserve"><value>Save and exit Fuse</value></data>
-  <data name="FuseHint" xml:space="preserve"><value>Select a face in the photo. Click Photo Fuse again to save a new copy.</value></data>
+  <data name="FuseHint" xml:space="preserve"><value>Choose a face or use Select region. Review, then save a new copy.</value></data>
   <data name="FuseClosed" xml:space="preserve"><value>Photo Fuse closed. No changes were saved.</value></data>
   <data name="FuseDiscard.Content" xml:space="preserve"><value>Discard and exit</value></data>
   <data name="FuseCancelSave" xml:space="preserve"><value>Cancel save</value></data>
+  <data name="FuseRegionButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Select an area to replace from a nearby shot</value></data>
+  <data name="FuseRegionButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Draw a box, or use arrow keys to move it and Shift plus arrow keys to resize. Press Enter to find shots or Escape to cancel.</value></data>
+  <data name="FuseRegionSelect" xml:space="preserve"><value>Select region</value></data>
+  <data name="FuseRegionFind" xml:space="preserve"><value>Find shots</value></data>
+  <data name="FuseRegionDrawing" xml:space="preserve"><value>Drag around the area. With the keyboard: arrows move, Shift+arrows resize, Enter finds shots, Escape cancels.</value></data>
+  <data name="FuseRegionFinding" xml:space="preserve"><value>Checking nearby shots for this region...</value></data>
+  <data name="FuseRegionSearchComplete" xml:space="preserve"><value>Compatible shots: {0}. Skipped: {1}.</value></data>
+  <data name="FuseRegionSearchCanceled" xml:space="preserve"><value>Region search canceled.</value></data>
+  <data name="FuseRegionOptions" xml:space="preserve"><value>Change the shot or restore the original region</value></data>
+  <data name="FuseRegionAccessible" xml:space="preserve"><value>Replacement region {0}</value></data>
+  <data name="FuseRegionDonorsName" xml:space="preserve"><value>Compatible shots for this region</value></data>
+  <data name="FuseRegionBaseChanged" xml:space="preserve"><value>The original changed. Exit Photo Fuse and refresh the library.</value></data>
+  <data name="FuseRegionDonorChanged" xml:space="preserve"><value>A replacement photo changed. Search for compatible shots again.</value></data>
+  <data name="FuseManualFaceCanvasName" xml:space="preserve"><value>Draw a box around a face</value></data>
   <data name="FuseSaving" xml:space="preserve"><value>Checking the blend and saving a full-resolution copy...</value></data>
   <data name="FuseSaveCanceled" xml:space="preserve"><value>Save canceled. Your replacements are still selected.</value></data>
   <data name="FuseSaveRejected" xml:space="preserve"><value>No copy was saved. {0} Your replacements are still selected.</value></data>

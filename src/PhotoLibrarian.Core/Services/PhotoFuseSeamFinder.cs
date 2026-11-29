@@ -8,10 +8,11 @@ internal static class PhotoFuseSeamFinder
     internal sealed record Result(byte[]? Alpha, string? Rejection);
 
     internal static Result Find(byte[] donor, byte[] basis, PhotoFuseTransform transform,
-        int width, int height, PhotoFuseRegion region, PhotoFuseFaceSelection selection,
+        int width, int height, PhotoFuseRegion region, PhotoFusePatchSelection selection,
         IReadOnlyList<PhotoFuseFaceBounds> originalFaces, CancellationToken token)
     {
         var face = selection.Target;
+        string subject = selection.IsArea ? "region" : "face";
         int scale = Math.Max(1, (int)Math.Ceiling(Math.Max(region.Width, region.Height) / 192.0));
         int gw = (region.Width + scale - 1) / scale, gh = (region.Height + scale - 1) / scale;
         int nodes = gw * gh;
@@ -19,7 +20,8 @@ internal static class PhotoFuseSeamFinder
         var protectedFace = new bool[nodes];
         var original = new bool[nodes];
         int feather = Math.Clamp((int)Math.Min(face.Width * width, face.Height * height) / 16, 2, 8);
-        var others = originalFaces.Where(other => other != face).ToArray();
+        var others = originalFaces.Where(other => selection.IsArea || other != face).ToArray();
+        int coreMargin = feather + scale + 2;
         for (int y = 0; y < gh; y++)
         {
             token.ThrowIfCancellationRequested();
@@ -29,8 +31,11 @@ internal static class PhotoFuseSeamFinder
                 int bx = Math.Min(region.Left + region.Width - 1, region.Left + x * scale + scale / 2);
                 int by = Math.Min(region.Top + region.Height - 1, region.Top + y * scale + scale / 2);
                 var p = transform.SourceAt(bx, by, width, height);
-                protectedFace[index] = WithinEllipse(bx, by, face, width, height, 0.90) ||
-                    WithinEllipse(p.X, p.Y, selection.Donor, width, height, 0.90);
+                protectedFace[index] = selection.DonorFace is { } sourceFace
+                    ? WithinEllipse(bx, by, face, width, height, 0.90) ||
+                      WithinEllipse(p.X, p.Y, sourceFace, width, height, 0.90)
+                    : bx >= face.X * width - coreMargin && bx <= (face.X + face.Width) * width + coreMargin &&
+                      by >= face.Y * height - coreMargin && by <= (face.Y + face.Height) * height + coreMargin;
                 original[index] = x == 0 || y == 0 || x == gw - 1 || y == gh - 1;
                 if (others.Any(other => region.Left + (x + 1) * scale > other.X * width &&
                     region.Left + x * scale < (other.X + other.Width) * width &&
@@ -42,13 +47,16 @@ internal static class PhotoFuseSeamFinder
                     region.Left + region.Width - 1); cx += Math.Max(1, scale - 1))
                 {
                     var point = transform.SourceAt(cx, cy, width, height);
-                    if (!PhotoFuseRegistration.Inside(point.X, point.Y, width, height)) original[index] = true;
+                    if (!PhotoFuseRegistration.Inside(point.X, point.Y, width, height) ||
+                        selection.HitsDonorFace(point.X, point.Y, width, height))
+                        original[index] = true;
                 }
                 if (original[index] && protectedFace[index])
                 {
-                    if (WithinEllipse(bx, by, face, width, height, 0.65) ||
-                        WithinEllipse(p.X, p.Y, selection.Donor, width, height, 0.65))
-                        return new(null, "A neighboring face or image edge prevents a safe seam around this face.");
+                    if (selection.DonorFace is not { } conflictFace ||
+                        WithinEllipse(bx, by, face, width, height, 0.65) ||
+                        WithinEllipse(p.X, p.Y, conflictFace, width, height, 0.65))
+                        return new(null, $"A neighboring face or image edge prevents a safe seam around this {subject}.");
                     protectedFace[index] = false;
                 }
                 if (!PhotoFuseRegistration.Inside(p.X, p.Y, width, height)) { errors[index] = 255; continue; }
@@ -136,15 +144,16 @@ internal static class PhotoFuseSeamFinder
                     alpha[i] = (byte)(255 * Math.Clamp((distance[i] - 1) / (double)band, 0, 1));
                     int bx = region.Left + x, by = region.Top + y;
                     var p = transform.SourceAt(bx, by, width, height);
-                    if (alpha[i] != 255 && (WithinEllipse(bx, by, face, width, height, 0.60) ||
-                        WithinEllipse(p.X, p.Y, selection.Donor, width, height, 0.60)))
+                    if (alpha[i] != 255 && selection.InCore(bx, by, p.X, p.Y, width, height))
                     {
                         coreOpaque = false;
                         break;
                     }
                     if (alpha[i] == 0) continue;
-                    if (!PhotoFuseRegistration.Inside(p.X, p.Y, width, height))
-                        return new(null, "The selected face extends outside its replacement photo.");
+                    if (!PhotoFuseRegistration.Inside(p.X, p.Y, width, height) ||
+                        selection.IsArea && (selection.HitsBaseFace(bx, by, others, width, height) ||
+                                             selection.HitsDonorFace(p.X, p.Y, width, height)))
+                        return new(null, $"The selected {subject} crosses a protected face or the donor's edge.");
                     if (alpha[i] == 255) continue;
                     count++;
                     double error = 0;
@@ -157,7 +166,7 @@ internal static class PhotoFuseSeamFinder
             }
             if (coreOpaque && HasCleanFeather(count, inliers, face, width, height)) return new(alpha, null);
         }
-        return new(null, "No clean seam was found around this face. Choose a different shot.");
+        return new(null, $"No clean seam was found around this {subject}. Choose a different shot.");
     }
 
     internal static bool HasCleanFeather(long count, long inliers, PhotoFuseFaceBounds face, int width, int height) =>

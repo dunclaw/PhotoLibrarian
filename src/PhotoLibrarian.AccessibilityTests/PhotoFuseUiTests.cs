@@ -1,6 +1,7 @@
 // Copyright (c) Duncan Lawler. All Rights Reserved.
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
@@ -11,7 +12,7 @@ using Windows.Graphics.Imaging;
 
 namespace PhotoLibrarian.AccessibilityTests;
 
-/// <summary>Exercises the real viewer workspace with synthetic faces; no live library or models.</summary>
+/// <summary>Exercises the real viewer workspace with synthetic faces and regions; no live library or models.</summary>
 internal static class PhotoFuseUiTests
 {
     internal static async Task RunAsync(Grid root, List<string> passed, bool previewOnly)
@@ -24,8 +25,12 @@ internal static class PhotoFuseUiTests
         Directory.CreateDirectory(folder);
         try
         {
-            string[] paths = [Path.Combine(folder, "base.png"), Path.Combine(folder, "donor.png")];
-            for (int frame = 0; frame < 2; frame++) await WriteFixtureAsync(paths[frame], frame);
+            string[] paths = ["base.png", "donor.png", "decoy.png", "incompatible.png"];
+            for (int frame = 0; frame < paths.Length; frame++)
+            {
+                paths[frame] = Path.Combine(folder, paths[frame]);
+                await WriteFixtureAsync(paths[frame], frame);
+            }
             var photos = paths.Select((path, i) => new ImageEntry
             {
                 Id = i + 1, FilePath = path, FileName = Path.GetFileName(path),
@@ -36,18 +41,26 @@ internal static class PhotoFuseUiTests
                 new() { Id = photo.Id, ImageId = photo.Id, X = 80.0 / 384, Y = 80.0 / 384,
                     Width = 24.0 / 384, Height = 24.0 / 384 }
             });
+            var nearby = new List<ImageEntry> { photos[1] };
+            bool pauseSearch = false;
             using var workspace = new PhotoFuseViewModel(
-                (_, _) => Task.FromResult(new List<ImageEntry> { photos[1] }),
+                async (_, token) =>
+                {
+                    if (pauseSearch) await Task.Delay(Timeout.Infinite, token);
+                    return nearby.ToList();
+                },
                 (photo, _) => Task.FromResult<IReadOnlyList<FaceRegion>>(faces[photo.Id]),
                 photo => Task.FromResult(faces[photo.Id]));
             var viewer = new ImageViewerOverlay();
             var ribbon = new TopRibbon();
             ribbon.SetPhotoContext(hasPhoto: true, editorActive: false);
-            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            root.Children.Add(ribbon);
+            var layout = new Grid();
+            layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(64) });
+            layout.RowDefinitions.Add(new RowDefinition());
+            layout.Children.Add(ribbon);
             Grid.SetRow(viewer, 1);
-            root.Children.Add(viewer);
+            layout.Children.Add(viewer);
+            root.Children.Add(layout);
             viewer.SetPhotoFuseWorkspace(workspace);
             ribbon.SetHistoryAvailability(true, true);
             ribbon.SetPhotoFuseMode(true);
@@ -70,6 +83,10 @@ internal static class PhotoFuseUiTests
                 Check(workspace.IsActive && !workspace.IsBusy && !workspace.HasChanges,
                     "Single-photo entry discovers a nearby donor without preselection", passed);
                 var overlay = (Canvas)viewer.FindName("FuseFaceOverlay");
+                var viewerLocation = viewer.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point());
+                Check(viewer.ActualHeight > 0 && viewerLocation.Y + viewer.ActualHeight <= root.ActualHeight + 1 &&
+                    overlay.ActualWidth > 0 && overlay.ActualHeight > 0,
+                    $"The image fits in the visible viewer ({viewerLocation.Y:F0}+{viewer.ActualHeight:F0}/{root.ActualHeight:F0})", passed);
                 Check(overlay.Children.Count == 1, "Detected face is highlighted in the full viewer", passed);
                 Check(((Button)viewer.FindName("NextButton")).Visibility == Visibility.Collapsed,
                     "Navigation does not discard active Fuse changes", passed);
@@ -88,8 +105,7 @@ internal static class PhotoFuseUiTests
                     "Motion playback cannot hide the Fuse still preview", passed);
                 Invoke((Button)overlay.Children[0]);
                 await Task.Delay(150);
-                var options = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot)
-                    .Select(popup => TryFindList(popup.Child, "FuseReplacements")).FirstOrDefault(list => list is not null);
+                var options = FindInFlyout<ListView>(root, "FuseReplacements");
                 Check(options?.Items.Count == 1, "Face click opens a nearby replacement thumbnail flyout", passed);
                 options!.SelectedIndex = 0;
                 await WaitAsync(() => !workspace.IsBusy && workspace.HasChanges);
@@ -97,9 +113,57 @@ internal static class PhotoFuseUiTests
                     "Face selection updates the full-view composite", passed);
                 await workspace.SelectAsync(workspace.Faces[0], null);
                 Check(!workspace.HasChanges, "Original face can be restored", passed);
+
+                nearby.AddRange([photos[2], photos[3]]);
+                var selectRegion = (Button)viewer.FindName("FuseRegionButton");
+                var selectionBox = (Microsoft.UI.Xaml.Shapes.Rectangle)viewer.FindName("ManualFaceRectangle");
+                Invoke(selectRegion);
+                await WaitAsync(() => selectionBox.Visibility == Visibility.Visible);
+                viewer.HandleViewerKey(Windows.System.VirtualKey.Escape);
+                Check(selectionBox.Visibility == Visibility.Collapsed && !workspace.HasChanges &&
+                    !Directory.GetFiles(folder, "*Fused*").Any(), "Escape cancels the draft without saving", passed);
+                pauseSearch = true;
+                Invoke(selectRegion);
+                await WaitAsync(() => selectionBox.Visibility == Visibility.Visible);
+                Invoke(selectRegion);
+                await WaitAsync(() => workspace.IsBusy);
+                viewer.HandleViewerKey(Windows.System.VirtualKey.Escape);
+                await WaitAsync(() => !workspace.IsBusy);
+                Check(workspace.IsActive && !workspace.HasChanges && !Directory.GetFiles(folder, "*Fused*").Any(),
+                    "Escape cancels a region search without exiting or publishing", passed);
+                pauseSearch = false;
+
+                async Task ChooseCleanShotAsync()
+                {
+                    Invoke(selectRegion);
+                    await WaitAsync(() => selectionBox.Visibility == Visibility.Visible);
+                    Invoke(selectRegion);
+                    await WaitAsync(() => FindInFlyout<ListView>(root, "FuseRegionDonors") is not null);
+                    var donors = FindInFlyout<ListView>(root, "FuseRegionDonors")!;
+                    Check(donors.Items.OfType<PhotoFuseAreaDonor>().Select(donor => donor.FileName)
+                        .SequenceEqual(new[] { "donor.png", "decoy.png" }),
+                        "Region picker only offers locally aligned, seam-checked shots", passed);
+                    donors.SelectedIndex = 0;
+                    await WaitAsync(() => workspace.SelectedAreas.Count == 1 && !workspace.IsBusy);
+                }
+
+                var initial = workspace.DisplayPixels!;
+                int center = (workspace.Height / 2 * workspace.Width + workspace.Width / 2) * 4;
+                await ChooseCleanShotAsync();
+                Check(initial[center] - workspace.DisplayPixels![center] > 45,
+                    "Choosing the clean shot fixes the generated non-face defect in the viewer", passed);
+                Invoke(overlay.Children.OfType<Button>().Single(button => AutomationProperties.GetAutomationId(button) == "FuseRegion_1"));
+                await WaitAsync(() => FindInFlyout<Button>(root, "FuseRegionOriginal") is not null);
+                Invoke(FindInFlyout<Button>(root, "FuseRegionOriginal")!);
+                await WaitAsync(() => !workspace.HasChanges && !workspace.IsBusy);
+                Check(workspace.DisplayPixels!.AsSpan().SequenceEqual(initial) && !Directory.GetFiles(folder, "*Fused*").Any(),
+                    "Original clears just the region without writing a copy", passed);
+                await ChooseCleanShotAsync();
                 await workspace.SelectAsync(workspace.Faces[0], workspace.GetReplacements(workspace.Faces[0])[0]);
+                Check(workspace.SelectedAreas.Count == 1 && workspace.DisplayPixels![center] < initial[center] - 45,
+                    "The manual region and a face replacement can be reviewed together", passed);
                 var firstSave = workspace.FinishAsync();
-                var action = (Button)((InfoBar)viewer.FindName("FuseStatusBar")).ActionButton;
+                var action = (Button)viewer.FindName("FuseDiscardButton");
                 Check(workspace.IsSaving && (string)action.Content == "Cancel save",
                     "Native save exposes a contextual Cancel save command", passed);
                 Invoke(action);
@@ -126,19 +190,24 @@ internal static class PhotoFuseUiTests
                     ((Button)viewer.FindName("MotionPhotoButton")).IsEnabled,
                     "Exit restores newer viewer commands and current history availability", passed);
             }
-            finally { viewer.SetPhotoFuseWorkspace(null); root.Children.Clear(); root.RowDefinitions.Clear(); }
+            finally { viewer.SetPhotoFuseWorkspace(null); root.Children.Remove(layout); }
         }
         finally { Directory.Delete(folder, recursive: true); }
     }
 
-    private static ListView? TryFindList(DependencyObject parent, string name)
+    private static T? FindInFlyout<T>(Grid root, string id) where T : FrameworkElement =>
+        Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot)
+            .Select(popup => FindElement<T>(popup.Child, id)).FirstOrDefault(element => element is not null);
+
+    private static T? FindElement<T>(DependencyObject? parent, string id) where T : FrameworkElement
     {
-        if (parent is ListView list && Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(list) == name)
-            return list;
+        if (parent is null) return null;
+        if (parent is T element && AutomationProperties.GetAutomationId(element) == id)
+            return element;
         int count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(parent);
         for (int i = 0; i < count; i++)
         {
-            var found = TryFindList(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(parent, i), name);
+            var found = FindElement<T>(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(parent, i), id);
             if (found is not null) return found;
         }
         return null;
@@ -174,9 +243,11 @@ internal static class PhotoFuseUiTests
         {
             double px = x * 384.0 / SourceSize, py = y * 384.0 / SourceSize;
             double value = 125 + 28 * Math.Sin(px * 0.18 + Math.Sin(py * 0.044) * 4) +
-                24 * Math.Cos(py * 0.23 + Math.Cos(px * 0.021) * 3);
+                24 * Math.Cos(py * 0.23 + Math.Cos(px * 0.021) * 3) + 10 * Math.Sin(px * py * 0.003);
             int index = (y * SourceSize + x) * 4;
             bool patch = frame == 1 && px is >= 90 and < 96 && py is >= 90 and < 94;
+            patch |= (frame == 0 || frame == 2) && px is >= 187 and < 197 && py is >= 187 and < 197;
+            if (frame == 3) value = 226;
             pixels[index] = (byte)(value + (patch ? 55 : -12));
             pixels[index + 1] = (byte)(value + (patch ? -35 : 8));
             pixels[index + 2] = (byte)(value + (patch ? 40 : 16));

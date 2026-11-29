@@ -139,7 +139,7 @@
                         Style="{StaticResource RibbonCommandStyle}"
                         AutomationProperties.AutomationId="RibbonPhotoFuse"
                         AutomationProperties.Name="Photo Fuse"
-                        ToolTipService.ToolTip="Replace a face from a nearby group photo">
+                        ToolTipService.ToolTip="Replace a face or region from a nearby photo">
                     <StackPanel Spacing="4">
                         <FontIcon Glyph="&#xE8D4;" Style="{StaticResource RibbonIconStyle}" />
                         <TextBlock x:Name="PhotoFuseCaption" Text="Photo Fuse" Style="{StaticResource RibbonCaptionStyle}" />
