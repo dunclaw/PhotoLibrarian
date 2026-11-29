@@ -16,6 +16,9 @@ public sealed record PhotoFuseFaceSelection(int Frame, PhotoFuseFaceBounds Targe
 internal static class PhotoFuseSubjectAlignment
 {
     private const int MaximumFitSamples = 4096;
+    internal const int MinimumAgreementSamples = 400;
+    internal const double ContextAgreement = 0.70;
+    internal const int RgbTolerance = 24;
     internal sealed record Result(PhotoFuseTransform? Transform, string? Rejection);
     private readonly record struct Fit(double X, double Y, double Angle, double Scale, double Inliers);
 
@@ -71,8 +74,8 @@ internal static class PhotoFuseSubjectAlignment
             valid[index + 1] && valid[index - aw] && valid[index + aw]).ToArray();
         if (samples.Length < 80)
             return new(null, "There is not enough surrounding detail to align this replacement reliably.");
-        // Bound the normal-equation work, not photo/face counts. RGB and seam validation
-        // still examine the complete independent full-resolution holdout and feather band.
+        // Bound the fit work, not photo/face counts. The RGB holdout and feather are checked
+        // across the working grid, then checked against the native source pixels before export.
         int sampleStride = Math.Max(1, (samples.Length + MaximumFitSamples - 1) / MaximumFitSamples);
         if (sampleStride > 1) samples = samples.Where((_, index) => index % sampleStride == 0).ToArray();
         double step = Math.Min(faceWidth, faceHeight) * 0.12 / analysisScale;
@@ -220,17 +223,18 @@ internal static class PhotoFuseSubjectAlignment
                         basis[(y * width + x) * 4 + c]));
                 total += Math.Min(40, error);
                 count++;
-                if (error <= 24) inliers++;
+                if (error <= RgbTolerance) inliers++;
             }
         }
-        return (count >= 400 && inliers >= count * 0.70, count == 0 ? double.MaxValue : total / count);
+        return (count >= MinimumAgreementSamples && inliers >= count * ContextAgreement,
+            count == 0 ? double.MaxValue : total / count);
     }
 
     internal static bool WithinFace(double x, double y, PhotoFuseFaceBounds face, int width, int height) =>
         x >= face.X * width && x <= (face.X + face.Width) * width &&
         y >= face.Y * height && y <= (face.Y + face.Height) * height;
 
-    private static bool WithinOtherFace(double x, double y, IReadOnlyList<PhotoFuseFaceBounds> faces,
+    internal static bool WithinOtherFace(double x, double y, IReadOnlyList<PhotoFuseFaceBounds> faces,
         PhotoFuseFaceBounds selected, int width, int height)
     {
         foreach (var face in faces)

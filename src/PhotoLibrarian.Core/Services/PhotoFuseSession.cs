@@ -12,18 +12,21 @@ using XmpCore.Options;
 using System.Globalization;
 using System.Xml.Linq;
 using Windows.Foundation;
+using Windows.Storage.Streams;
 
 namespace PhotoLibrarian.Core.Services;
 
-/// <summary>Immutable accepted pixels: the export is exactly this preview, never a second render.</summary>
+/// <summary>Immutable review pixels and the accepted face choices used for native-size export.</summary>
 public sealed class PhotoFusePreview
 {
     internal PhotoFuseSession Owner { get; }
     internal byte[] Pixels { get; }
     internal PhotoFuseRegion[] Regions { get; }
     internal string Provenance { get; }
-    internal PhotoFusePreview(PhotoFuseSession owner, byte[] pixels, PhotoFuseRegion[] regions, string provenance) =>
-        (Owner, Pixels, Regions, Provenance) = (owner, pixels, regions, provenance);
+    internal PhotoFuseFaceReview? FaceReview { get; }
+    internal PhotoFusePreview(PhotoFuseSession owner, byte[] pixels, PhotoFuseRegion[] regions, string provenance,
+        PhotoFuseFaceReview? faceReview) =>
+        (Owner, Pixels, Regions, Provenance, FaceReview) = (owner, pixels, regions, provenance, faceReview);
     public byte[] CopyPixels() => (byte[])Pixels.Clone();
 }
 
@@ -35,22 +38,27 @@ public sealed class PhotoFuseSession : IDisposable
 {
     public sealed record Preparation(PhotoFuseSession? Session, string? Rejection);
     public sealed record Rendering(PhotoFusePreview? Preview, string? Rejection);
+    public sealed record ExportResult(string? FilePath, string? Rejection);
     public const int MaximumDimension = 1600;
     // Frame count is determined by decoded memory, not the number of nearby photos searched.
     public const long MaximumFrameBytes = 192L * 1024 * 1024;
     internal const int MaximumLineageBytes = 4 * 1024 * 1024;
     internal const string ProvenanceNamespace = "https://photolibrarian.app/ns/photo-fuse/1.0/";
     private readonly List<FileStream> _leases = [];
+    private readonly List<IRandomAccessStream> _previewStreams = [];
     private readonly List<string> _absentSidecars = [];
     private readonly List<byte[]> _frames = [];
     private readonly List<PhotoFuseTransform> _transforms = [];
     private readonly List<PhotoFuseTransform?> _searchHints = [];
+    private readonly List<string> _sourcePaths = [];
     private readonly List<string> _names = [];
     private readonly List<string> _hashes = [];
     private bool _disposed;
     private readonly bool _subjectMode;
     public int Width { get; private set; }
     public int Height { get; private set; }
+    private uint SourceWidth { get; set; }
+    private uint SourceHeight { get; set; }
     public IReadOnlyList<string> SourceNames => _names.AsReadOnly();
     public IReadOnlyList<string> SourceHashes => _hashes.AsReadOnly();
     private string OutputExtension => Path.GetExtension(_names[0]);
@@ -80,7 +88,6 @@ public sealed class PhotoFuseSession : IDisposable
             snapshot.Distinct(StringComparer.OrdinalIgnoreCase).Count() != snapshot.Length)
             throw new ArgumentException("Choose distinct source photos.");
         var session = new PhotoFuseSession(subjectMode);
-        uint originalWidth = 0, originalHeight = 0;
         try
         {
             foreach (var path in snapshot)
@@ -90,8 +97,6 @@ public sealed class PhotoFuseSession : IDisposable
                     return session.Reject("Photo Fuse supports only opaque JPEG and 8-bit PNG stills.");
                 var lease = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
                 session._leases.Add(lease);
-                if (lease.Length > 100 * 1024 * 1024)
-                    return session.Reject("Each compressed source must be at most 100 MiB.");
                 if (Path.GetExtension(path).Equals(".png", StringComparison.OrdinalIgnoreCase))
                 {
                     if (IsAnimatedPng(lease)) return session.Reject("Animated PNG sources are not supported.");
@@ -127,15 +132,16 @@ public sealed class PhotoFuseSession : IDisposable
                 // Decode with the same lease used for hashing; replacement races cannot change the image.
                 session._hashes.Add(Convert.ToHexString(await SHA256.HashDataAsync(lease, token)));
                 lease.Position = 0;
-                var decoder = await BitmapDecoder.CreateAsync(lease.AsRandomAccessStream()).AsTask(token);
+                var stream = lease.AsRandomAccessStream();
+                session._previewStreams.Add(stream);
+                var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(token);
                 if (decoder.FrameCount != 1 || decoder.OrientedPixelWidth < 192 || decoder.OrientedPixelHeight < 192 ||
-                    (long)decoder.PixelWidth * decoder.PixelHeight > 100_000_000 ||
                     decoder.BitmapPixelFormat is not (BitmapPixelFormat.Bgra8 or BitmapPixelFormat.Rgba8 or
                         BitmapPixelFormat.Gray8))
-                    return session.Reject("Use single-frame 8-bit stills between 192 pixels and 100 megapixels.");
-                if (originalWidth == 0)
-                    (originalWidth, originalHeight) = (decoder.OrientedPixelWidth, decoder.OrientedPixelHeight);
-                else if (originalWidth != decoder.OrientedPixelWidth || originalHeight != decoder.OrientedPixelHeight)
+                    return session.Reject("Use single-frame 8-bit stills at least 192 pixels wide and tall.");
+                if (session.SourceWidth == 0)
+                    (session.SourceWidth, session.SourceHeight) = (decoder.OrientedPixelWidth, decoder.OrientedPixelHeight);
+                else if (session.SourceWidth != decoder.OrientedPixelWidth || session.SourceHeight != decoder.OrientedPixelHeight)
                     return session.Reject("All shots must have identical oriented source dimensions.");
                 double scale = Math.Min(1, MaximumDimension / (double)Math.Max(
                     decoder.OrientedPixelWidth, decoder.OrientedPixelHeight));
@@ -187,6 +193,7 @@ public sealed class PhotoFuseSession : IDisposable
                 session._transforms.Add(registration);
                 session._searchHints.Add(searchHint);
                 session._frames.Add(pixels);
+                session._sourcePaths.Add(path);
                 session._names.Add(Path.GetFileName(path));
             }
             token.ThrowIfCancellationRequested();
@@ -327,11 +334,13 @@ public sealed class PhotoFuseSession : IDisposable
         return Task.Run(() =>
         {
             var result = PhotoFuseSubjectComposer.TryRender(_frames, Width, Height, snapshot, _searchHints, faces, token);
-            return result.Pixels is { } pixels ? AcceptPreview(pixels, result.Regions) : new Rendering(null, result.Rejection);
+            return result.Pixels is { } pixels
+                ? AcceptPreview(pixels, result.Regions, new(snapshot, faces, result.MatchFacialPixels!))
+                : new Rendering(null, result.Rejection);
         }, token);
     }
 
-    public async Task<string> ExportAsync(PhotoFusePreview preview, string folder, bool confirmed,
+    public async Task<ExportResult> ExportAsync(PhotoFusePreview preview, string folder, bool confirmed,
         CancellationToken token = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -340,41 +349,37 @@ public sealed class PhotoFuseSession : IDisposable
         if (!Path.IsPathFullyQualified(folder) || !System.IO.Directory.Exists(folder))
             throw new DirectoryNotFoundException("Choose an existing destination folder.");
         token.ThrowIfCancellationRequested();
+        const string changedMetadata = "Source metadata changed during review. Close Photo Fuse and select the shots again.";
+        if (_absentSidecars.Any(File.Exists)) return new(null, changedMetadata);
         var encoded = Path.Combine(folder, $".photolibrarian-fuse-{Guid.NewGuid():N}.tmp");
         var tagged = Path.Combine(folder, $".photolibrarian-fuse-{Guid.NewGuid():N}.tmp");
         bool encodedCreated = false, taggedCreated = false;
         try
         {
-            await using (var file = new FileStream(encoded, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+            string provenance = preview.Provenance;
+            using (var file = new FileStream(encoded, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
             {
                 encodedCreated = true;
-                var options = new BitmapPropertySet();
-                if (OutputFormat == RawDerivativeFormat.Jpeg)
+                if (_subjectMode && (Width != SourceWidth || Height != SourceHeight))
                 {
-                    options["ImageQuality"] = new BitmapTypedValue(RawDerivativeExportService.JpegQuality / 100f, PropertyType.Single);
-                    options["JpegYCrCbSubsampling"] = new BitmapTypedValue((byte)3, PropertyType.UInt8);
+                    var rendered = await Task.Run(() => EncodeNativeAsync(preview, file, token), token);
+                    if (rendered.Provenance is null) return new(null, rendered.Rejection);
+                    provenance = rendered.Provenance;
                 }
-                var encoder = await BitmapEncoder.CreateAsync(
-                    OutputFormat == RawDerivativeFormat.Png ? BitmapEncoder.PngEncoderId : BitmapEncoder.JpegEncoderId,
-                    file.AsRandomAccessStream(), options).AsTask(token);
-                encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, (uint)Width,
-                    (uint)Height, 96, 96, preview.Pixels);
-                await encoder.FlushAsync().AsTask(token);
-                await file.FlushAsync(token);
-                file.Flush(true);
+                else
+                    await EncodeAsync(file, preview.Pixels, null, token);
             }
             await using (var input = File.OpenRead(encoded))
             await using (var output = new FileStream(tagged, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 taggedCreated = true;
                 await SdrDerivativeMetadata.TagAsync(input, output, OutputFormat,
-                    preview.Provenance, token, allowExtendedXmp: true);
+                    provenance, token, allowExtendedXmp: true);
             }
             File.Delete(encoded);
             encodedCreated = false;
             // Existing files are still leased. A newly appearing edit sidecar invalidates review.
-            if (_absentSidecars.Any(File.Exists))
-                throw new IOException("Source metadata changed during review. Close Photo Fuse and select the shots again.");
+            if (_absentSidecars.Any(File.Exists)) return new(null, changedMetadata);
             for (int number = 1; number <= 10000; number++)
             {
                 token.ThrowIfCancellationRequested();
@@ -387,7 +392,7 @@ public sealed class PhotoFuseSession : IDisposable
                 {
                     File.Move(tagged, destination, overwrite: false);
                     taggedCreated = false;
-                    return destination; // Commit point; cancellation after this must report a saved copy.
+                    return new(destination, null); // Cancellation after the commit is a successful save.
                 }
                 catch (IOException) when (File.Exists(destination) || System.IO.Directory.Exists(destination)) { }
             }
@@ -400,28 +405,125 @@ public sealed class PhotoFuseSession : IDisposable
         }
     }
 
-    internal Rendering AcceptPreview(byte[] pixels, PhotoFuseRegion[] regions)
+    private sealed record NativeEncoding(string? Provenance, string? Rejection);
+    private sealed record NativeSource(SoftwareBitmap? Bitmap, string? Rejection);
+
+    private async Task<NativeEncoding> EncodeNativeAsync(PhotoFusePreview preview, FileStream output, CancellationToken token)
+    {
+        var review = preview.FaceReview ?? throw new InvalidOperationException("The selected faces were not reviewed.");
+        var decoded = await DecodeNativeAsync(0, token);
+        using var basis = decoded.Bitmap;
+        if (basis is null) return new(null, decoded.Rejection);
+        var regions = new PhotoFuseNativeComposer.NativeRegion[preview.Regions.Length];
+        using (var basePixels = new BgraBitmapLock(basis, BitmapBufferAccessMode.ReadWrite))
+        {
+            if (!PhotoFuseNativeComposer.IsOpaque(basePixels, basis.PixelHeight, token))
+                return new(null, "The original contains transparent pixels at full resolution.");
+            var index = PhotoFuseNativeComposer.IndexMasks(preview.Regions, Width, Height, token);
+            long remainingMaskCharacters = MaximumLineageBytes;
+            var bySource = Enumerable.Range(0, regions.Length).GroupBy(i => preview.Regions[i].Frame);
+            foreach (var group in bySource)
+            {
+                token.ThrowIfCancellationRequested();
+                var replacement = await DecodeNativeAsync(group.Key, token);
+                using var donor = replacement.Bitmap;
+                if (donor is null) return new(null, replacement.Rejection);
+                using var donorPixels = new BgraBitmapLock(donor, BitmapBufferAccessMode.Read);
+                if (!PhotoFuseNativeComposer.IsOpaque(donorPixels, donor.PixelHeight, token))
+                    return new(null, $"'{_names[group.Key]}' contains transparent pixels at full resolution.");
+                foreach (int i in group)
+                {
+                    var applied = PhotoFuseNativeComposer.Apply(basePixels, donorPixels, basis.PixelWidth, basis.PixelHeight,
+                        Width, Height, preview.Regions[i], review, i, index, remainingMaskCharacters, token);
+                    if (applied.Region is not { } native) return new(null, $"'{_names[group.Key]}': {applied.Rejection}");
+                    regions[i] = native;
+                    remainingMaskCharacters -= native.Mask.Length;
+                }
+            }
+        }
+        string provenance = CreateXmp([], regions);
+        if (Encoding.UTF8.GetByteCount(provenance) > MaximumLineageBytes)
+            return new(null, "The full-resolution composite exceeds the portable metadata budget. Restore some faces to their originals.");
+        basis.DpiX = basis.DpiY = 96;
+        await EncodeAsync(output, null, basis, token);
+        return new(provenance, null);
+    }
+
+    private async Task<NativeSource> DecodeNativeAsync(int frame, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        await using var file = File.OpenRead(_sourcePaths[frame]);
+        if (Convert.ToHexString(await SHA256.HashDataAsync(file, token)) != _hashes[frame])
+            return new(null, "A selected photo changed during review. Exit Photo Fuse and search again.");
+        file.Position = 0;
+        using var stream = file.AsRandomAccessStream();
+        var decoder = await BitmapDecoder.CreateAsync(stream);
+        token.ThrowIfCancellationRequested();
+        if (decoder.OrientedPixelWidth != SourceWidth || decoder.OrientedPixelHeight != SourceHeight)
+            throw new InvalidDataException("A selected photo has different full-resolution dimensions.");
+        var bitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+            new BitmapTransform(), ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb);
+        if (token.IsCancellationRequested || bitmap.PixelWidth != SourceWidth || bitmap.PixelHeight != SourceHeight)
+        {
+            bitmap.Dispose();
+            token.ThrowIfCancellationRequested();
+            throw new InvalidDataException("The full-resolution decoder returned inconsistent dimensions.");
+        }
+        return new(bitmap, null);
+    }
+
+    private async Task EncodeAsync(FileStream file, byte[]? pixels, SoftwareBitmap? bitmap, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var options = new BitmapPropertySet();
+        if (OutputFormat == RawDerivativeFormat.Jpeg)
+        {
+            options["ImageQuality"] = new BitmapTypedValue(RawDerivativeExportService.JpegQuality / 100f, PropertyType.Single);
+            options["JpegYCrCbSubsampling"] = new BitmapTypedValue((byte)3, PropertyType.UInt8);
+        }
+        using var stream = file.AsRandomAccessStream();
+        var encoder = await BitmapEncoder.CreateAsync(
+            OutputFormat == RawDerivativeFormat.Png ? BitmapEncoder.PngEncoderId : BitmapEncoder.JpegEncoderId,
+            stream, options);
+        if (bitmap is not null)
+            encoder.SetSoftwareBitmap(bitmap);
+        else
+            encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, (uint)Width, (uint)Height, 96, 96, pixels);
+        await encoder.FlushAsync();
+        await file.FlushAsync(token);
+        file.Flush(true);
+    }
+
+    internal Rendering AcceptPreview(byte[] pixels, PhotoFuseRegion[] regions, PhotoFuseFaceReview? review = null)
     {
         string provenance = CreateXmp(regions);
         if (Encoding.UTF8.GetByteCount(provenance) > MaximumLineageBytes)
             return new(null, "The composite exceeds the portable metadata budget. Restore some faces to their originals.");
-        return new(new PhotoFusePreview(this, pixels, regions, provenance), null);
+        return new(new PhotoFusePreview(this, pixels, regions, provenance, review), null);
     }
 
-    private string CreateXmp(IReadOnlyList<PhotoFuseRegion> regions)
+    private string CreateXmp(IReadOnlyList<PhotoFuseRegion> regions,
+        IReadOnlyList<PhotoFuseNativeComposer.NativeRegion>? nativeRegions = null)
     {
         var xmp = XmpMetaFactory.Create();
         XmpMetaFactory.SchemaRegistry.RegisterNamespace(ProvenanceNamespace, "plfuse");
-        xmp.SetProperty(ProvenanceNamespace, "Version", _subjectMode ? "2" : "1");
+        xmp.SetProperty(ProvenanceNamespace, "Version", nativeRegions is not null ? "3" : _subjectMode ? "2" : "1");
         xmp.SetProperty(ProvenanceNamespace, "State", _subjectMode
             ? "Baked composite; manually selected independently aligned faces" : "Baked composite; manually selected regions");
-        xmp.SetProperty(ProvenanceNamespace, "TransformConvention",
-            "Donor-to-base similarity around ((width-1)/2,(height-1)/2); X/Y pixels; Angle radians; Scale=1+ScaleDelta");
+        xmp.SetProperty(ProvenanceNamespace, "TransformConvention", nativeRegions is null
+            ? "Donor-to-base similarity around ((width-1)/2,(height-1)/2); X/Y pixels; Angle radians; Scale=1+ScaleDelta"
+            : "Base-to-donor affine in oriented native pixel centers; sx=XX*x+XY*y+X; sy=YX*x+YY*y+Y");
         xmp.SetProperty(ProvenanceNamespace, "Sources", JsonSerializer.Serialize(
+            nativeRegions is not null ? _names.Select((name, i) => (object)new { Name = name, Sha256 = _hashes[i] }) :
             _names.Select((name, i) => new { Name = name, Sha256 = _hashes[i],
                 Transform = _subjectMode ? _searchHints[i] : _transforms[i],
                 TransformPurpose = _subjectMode ? "Search coordinate hint only" : "Frame alignment" })));
-        xmp.SetProperty(ProvenanceNamespace, "Regions", JsonSerializer.Serialize(regions.Select(region => new
+        xmp.SetProperty(ProvenanceNamespace, "Regions", nativeRegions is not null ?
+            JsonSerializer.Serialize(nativeRegions.Select(region => new
+            {
+                region.Frame, region.Left, region.Top, region.Width, region.Height, region.Transform,
+                MaskEncoding = "zlib/base64 alpha8 row-major", region.Mask
+            })) : JsonSerializer.Serialize(regions.Select(region => new
         {
             region.Frame, region.Left, region.Top, region.Width, region.Height,
             Transform = region.SubjectTransform,
@@ -430,8 +532,8 @@ public sealed class PhotoFuseSession : IDisposable
         })));
         xmp.SetProperty(ProvenanceNamespace, "ColorPolicy", "Opaque 8-bit sRGB; source metadata and face identities not copied");
         xmp.SetPropertyInteger("http://ns.adobe.com/tiff/1.0/", "Orientation", 1);
-        xmp.SetPropertyInteger("http://ns.adobe.com/tiff/1.0/", "ImageWidth", Width);
-        xmp.SetPropertyInteger("http://ns.adobe.com/tiff/1.0/", "ImageLength", Height);
+        xmp.SetPropertyInteger("http://ns.adobe.com/tiff/1.0/", "ImageWidth", nativeRegions is not null ? checked((int)SourceWidth) : Width);
+        xmp.SetPropertyInteger("http://ns.adobe.com/tiff/1.0/", "ImageLength", nativeRegions is not null ? checked((int)SourceHeight) : Height);
         xmp.SetPropertyInteger("http://ns.adobe.com/exif/1.0/", "ColorSpace", 1);
         return XmpMetaFactory.SerializeToString(xmp, new SerializeOptions { OmitPacketWrapper = true });
     }
@@ -440,6 +542,8 @@ public sealed class PhotoFuseSession : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        foreach (var stream in _previewStreams) stream.Dispose();
+        _previewStreams.Clear();
         foreach (var lease in _leases) lease.Dispose();
         _leases.Clear();
         _frames.Clear();

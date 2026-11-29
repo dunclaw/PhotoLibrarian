@@ -20,9 +20,15 @@ public sealed partial class ImageViewerOverlay
     public bool IsPhotoFusing => _fuse is { IsActive: true };
     public event EventHandler? PhotoFuseExitRequested;
     public event EventHandler? PhotoFuseDiscardRequested;
+    private object? _fuseDiscardCaption;
 
-    private void OnFuseDiscardClick(object sender, RoutedEventArgs args) =>
-        PhotoFuseDiscardRequested?.Invoke(this, EventArgs.Empty);
+    private void OnFuseDiscardClick(object sender, RoutedEventArgs args)
+    {
+        if (_fuse is { IsSaving: true })
+            _fuse.CancelSave();
+        else
+            PhotoFuseDiscardRequested?.Invoke(this, EventArgs.Empty);
+    }
 
     public void SetPhotoFuseWorkspace(PhotoFuseViewModel? workspace)
     {
@@ -36,6 +42,7 @@ public sealed partial class ImageViewerOverlay
         _fuse = workspace;
         if (workspace is not null)
         {
+            _fuseDiscardCaption ??= FuseStatusBar.ActionButton.Content;
             EffectsFlyout.Hide();
             StopMotionPlayback();
             MotionPhotoButton.IsEnabled = false;
@@ -73,6 +80,8 @@ public sealed partial class ImageViewerOverlay
     {
         if (_fuse is null) return;
         FuseStatusBar.Message = _fuse.Status;
+        if (args.PropertyName == nameof(PhotoFuseViewModel.IsSaving))
+            FuseStatusBar.ActionButton.Content = _fuse.IsSaving ? PhotoFuseStrings.Get("FuseCancelSave") : _fuseDiscardCaption;
         FuseFaceOverlay.IsHitTestVisible = !_fuse.IsBusy;
         if (_fuse.IsBusy) _replacementFlyout?.Hide();
     }

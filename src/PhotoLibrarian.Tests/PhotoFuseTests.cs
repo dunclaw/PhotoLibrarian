@@ -319,7 +319,7 @@ public sealed class PhotoFuseTests : IDisposable
             await Assert.ThrowsAsync<InvalidOperationException>(() => session.ExportAsync(preview, _folder, false, Token));
             string collision = Path.Combine(_folder, "base - Fused.xmp");
             File.WriteAllText(collision, "keep metadata");
-            string output = await session.ExportAsync(preview, _folder, true, Token);
+            string output = SavedPath(await session.ExportAsync(preview, _folder, true, Token));
             Assert.EndsWith("base - Fused (2).png", output);
             await using var saved = File.OpenRead(output);
             var decoder = await BitmapDecoder.CreateAsync(saved.AsRandomAccessStream());
@@ -359,7 +359,7 @@ public sealed class PhotoFuseTests : IDisposable
         var preview = await PreviewAsync(session, [new(1, 56, 56, 72, 72)], Token);
         // A caller cannot alter the accepted preview through the public copy accessor.
         Array.Fill(preview.CopyPixels(), (byte)0);
-        var output = await session.ExportAsync(preview, _folder, true, Token);
+        var output = SavedPath(await session.ExportAsync(preview, _folder, true, Token));
         var xmp = ImageMetadataReader.ReadMetadata(output).OfType<XmpDirectory>().Single().XmpMeta!;
         Assert.False(xmp.DoesPropertyExist("http://www.metadataworkinggroup.com/schemas/regions/", "Regions"));
         Assert.Equal(packet, File.ReadAllText(sidecar));
@@ -386,7 +386,7 @@ public sealed class PhotoFuseTests : IDisposable
         var saves = await Task.WhenAll(session.ExportAsync(preview, _folder, true, Token),
             session.ExportAsync(preview, _folder, true, Token));
         Assert.NotEqual(saves[0], saves[1]);
-        Assert.All(saves, path => Assert.True(File.Exists(path)));
+        Assert.All(saves, save => Assert.True(File.Exists(SavedPath(save))));
         Assert.Empty(System.IO.Directory.GetFiles(_folder, "*.tmp"));
     }
 
@@ -402,7 +402,9 @@ public sealed class PhotoFuseTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             session.ExportAsync(preview, _folder, true, canceled.Token));
         File.WriteAllText(first + ".xmp", "<changed/>");
-        await Assert.ThrowsAsync<IOException>(() => session.ExportAsync(preview, _folder, true, Token));
+        var result = await session.ExportAsync(preview, _folder, true, Token);
+        Assert.Null(result.FilePath);
+        Assert.Contains("metadata changed", result.Rejection);
         Assert.Empty(System.IO.Directory.GetFiles(_folder, "*Fused*"));
         Assert.Empty(System.IO.Directory.GetFiles(_folder, "*.tmp"));
     }
@@ -460,7 +462,7 @@ public sealed class PhotoFuseTests : IDisposable
             SubjectTransform = default(PhotoFuseTransform), CompressedMask = mask
         }]);
         var preview = Assert.IsType<PhotoFusePreview>(rendering.Preview);
-        string saved = await session.ExportAsync(preview, _folder, true, Token);
+        string saved = SavedPath(await session.ExportAsync(preview, _folder, true, Token));
         var metadata = ImageMetadataReader.ReadMetadata(saved).OfType<XmpDirectory>().ToArray();
         Assert.All(metadata, item => Assert.False(item.HasError));
         var lineage = Assert.Single(metadata.Where(item => item.XmpMeta?.DoesPropertyExist(
@@ -487,7 +489,7 @@ public sealed class PhotoFuseTests : IDisposable
         var face = PhotoFuseFaceBounds.From(Face(1, 1, 80));
         var preview = Assert.IsType<PhotoFusePreview>((await session.TryPreviewFacesAsync([new(1, face, face)], Token, [face])).Preview);
         File.WriteAllText(Path.Combine(_folder, "base - Fused.xmp"), "Existing sidecar");
-        string saved = await session.ExportAsync(preview, _folder, true, Token);
+        string saved = SavedPath(await session.ExportAsync(preview, _folder, true, Token));
         Assert.EndsWith("base - Fused (2)" + extension, saved, StringComparison.Ordinal);
         byte[] encoded = await File.ReadAllBytesAsync(saved, Token);
         byte[] decoded = await ReadPixelsAsync(saved);
@@ -539,7 +541,7 @@ public sealed class PhotoFuseTests : IDisposable
             Assert.NotNull(await generic.CheckFaceAsync(new(1, face, face), Token));
             Assert.Null((await generic.TryPreviewFacesAsync([new(1, face, face)], Token)).Preview);
         }
-        string saved = await session.ExportAsync(preview, _folder, true, Token);
+        string saved = SavedPath(await session.ExportAsync(preview, _folder, true, Token));
         Assert.Equal(preview.CopyPixels(), await ReadPixelsAsync(saved));
         var xmp = ImageMetadataReader.ReadMetadata(saved).OfType<XmpDirectory>().Single().XmpMeta!;
         Assert.Equal("2", xmp.GetPropertyString(PhotoFuseSession.ProvenanceNamespace, "Version"));
@@ -817,9 +819,15 @@ public sealed class PhotoFuseTests : IDisposable
             int i = (y * Size + x) * 4;
             pixels[i] = (byte)Math.Min(255, pixels[i] + 60);
             pixels[i + 1] = (byte)Math.Max(0, pixels[i + 1] - 40);
-            pixels[i + 2] = (byte)Math.Min(255, pixels[i + 2] + 30);
+                pixels[i + 2] = (byte)Math.Min(255, pixels[i + 2] + 30);
+            }
+            return pixels;
         }
-        return pixels;
+
+        internal static string SavedPath(PhotoFuseSession.ExportResult result)
+        {
+            Assert.True(result.FilePath is not null, result.Rejection);
+            return result.FilePath;
     }
 
     // Original, deterministic synthetic scenery, evaluated continuously so the expected transform

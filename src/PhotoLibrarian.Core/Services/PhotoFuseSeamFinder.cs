@@ -4,6 +4,7 @@ namespace PhotoLibrarian.Core.Services;
 /// <summary>Bounded minimum-cut seam: keep facial cores opaque and crop boundaries/neighbors original.</summary>
 internal static class PhotoFuseSeamFinder
 {
+    internal const double FeatherAgreement = 0.90;
     internal sealed record Result(byte[]? Alpha, string? Rejection);
 
     internal static Result Find(byte[] donor, byte[] basis, PhotoFuseTransform transform,
@@ -150,17 +151,20 @@ internal static class PhotoFuseSeamFinder
                     for (int c = 0; c < 3; c++)
                         error = Math.Max(error, Math.Abs(PhotoFuseRegistration.Sample(donor, width, p.X, p.Y, c) -
                             basis[(by * width + bx) * 4 + c]));
-                    if (error <= 24) inliers++;
+                    if (error <= PhotoFuseSubjectAlignment.RgbTolerance) inliers++;
                 }
                 if (!coreOpaque) break;
             }
-            double minimumBandSamples = Math.Ceiling(Math.PI * Math.Min(face.Width * width, face.Height * height) / 2);
-            if (coreOpaque && count >= minimumBandSamples && inliers >= count * 0.90) return new(alpha, null);
+            if (coreOpaque && HasCleanFeather(count, inliers, face, width, height)) return new(alpha, null);
         }
         return new(null, "No clean seam was found around this face. Choose a different shot.");
     }
 
-    private static bool WithinEllipse(double x, double y, PhotoFuseFaceBounds face, int width, int height, double radius)
+    internal static bool HasCleanFeather(long count, long inliers, PhotoFuseFaceBounds face, int width, int height) =>
+        count >= Math.Ceiling(Math.PI * Math.Min(face.Width * width, face.Height * height) / 2) &&
+        inliers >= count * FeatherAgreement;
+
+    internal static bool WithinEllipse(double x, double y, PhotoFuseFaceBounds face, int width, int height, double radius)
     {
         double dx = (x / width - face.X - face.Width / 2) / (face.Width / 2);
         double dy = (y / height - face.Y - face.Height / 2) / (face.Height / 2);

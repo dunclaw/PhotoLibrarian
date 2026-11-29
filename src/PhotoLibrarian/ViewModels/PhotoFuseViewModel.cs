@@ -22,6 +22,7 @@ public partial class PhotoFuseViewModel : ObservableObject, IDisposable
     private readonly Dictionary<long, List<PhotoFuseReplacement>> _replacements = [];
     private readonly Dictionary<long, PhotoFuseReplacement> _selected = [];
     private CancellationTokenSource? _cancellation;
+    private CancellationTokenSource? _saveCancellation;
     private PhotoFuseSession? _session;
     private PhotoFusePreview? _preview;
     private ImageEntry? _basis;
@@ -39,6 +40,8 @@ public partial class PhotoFuseViewModel : ObservableObject, IDisposable
     public partial bool IsActive { get; set; }
     [ObservableProperty]
     public partial bool IsBusy { get; set; }
+    [ObservableProperty]
+    public partial bool IsSaving { get; set; }
     [ObservableProperty]
     public partial string Status { get; set; } = "";
 
@@ -275,10 +278,13 @@ public partial class PhotoFuseViewModel : ObservableObject, IDisposable
 
     public async Task<string?> FinishAsync()
     {
+        if (IsSaving) return null;
         if (IsBusy)
         {
             _cancellation?.Cancel();
             await _operation;
+            _cancellation?.Dispose();
+            _cancellation = new CancellationTokenSource();
         }
         // Failed replacements / manual tagging may have released leases. Rebuild accepted choices
         // so save can never silently discard changes or publish a stale preview.
@@ -291,19 +297,41 @@ public partial class PhotoFuseViewModel : ObservableObject, IDisposable
             if (_preview is null) throw new IOException(Status);
         }
         if (_preview is null) { Dispose(); return null; }
+        using var saving = new CancellationTokenSource();
+        _saveCancellation = saving;
         IsBusy = true;
+        IsSaving = true;
+        Status = PhotoFuseStrings.Get("FuseSaving");
         try
         {
-            var saved = await _session!.ExportAsync(_preview, Path.GetDirectoryName(_basis!.FilePath)!,
-                confirmed: true);
+            var result = await _session!.ExportAsync(_preview, Path.GetDirectoryName(_basis!.FilePath)!,
+                confirmed: true, saving.Token);
+            if (result.FilePath is not { } saved)
+            {
+                Status = PhotoFuseStrings.Format("FuseSaveRejected", result.Rejection);
+                return null;
+            }
             Dispose();
             return saved;
         }
-        finally { IsBusy = false; }
+        catch (OperationCanceledException) when (saving.IsCancellationRequested)
+        {
+            Status = PhotoFuseStrings.Get("FuseSaveCanceled");
+            return null;
+        }
+        finally
+        {
+            _saveCancellation = null;
+            IsSaving = false;
+            IsBusy = false;
+        }
     }
+
+    public void CancelSave() => _saveCancellation?.Cancel();
 
     public async Task DiscardAsync()
     {
+        if (IsSaving) { CancelSave(); return; }
         _cancellation?.Cancel();
         await _operation;
         Dispose();

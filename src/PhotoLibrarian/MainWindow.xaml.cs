@@ -78,6 +78,11 @@ public sealed partial class MainWindow : Window
         {
             if (discard) await ViewModel.PhotoFuse.DiscardAsync();
             else saved = await ViewModel.PhotoFuse.FinishAsync();
+            if (ViewModel.PhotoFuse.IsActive)
+            {
+                ViewModel.StatusText = ViewModel.PhotoFuse.Status;
+                return;
+            }
             ViewModel.ImageViewer.IsPhotoFuseActive = false;
             ViewerOverlay.SetPhotoFuseWorkspace(null);
             TopRibbon.SetPhotoFuseMode(false);
