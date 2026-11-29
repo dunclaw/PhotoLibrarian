@@ -148,6 +148,7 @@ public sealed partial class TopRibbon : UserControl
         VideoEditSpeedBox.SelectedIndex = 2;
         RemoveAudioBox.IsChecked = false;
         _videoSoundtrackPath = null;
+        VideoVolumeSlider.Value = 100;
         StabilizeVideoButton.IsChecked = false;
         TrimVideoButton.IsChecked = false;
         VideoTrimControls.Visibility = Visibility.Collapsed;
@@ -164,6 +165,7 @@ public sealed partial class TopRibbon : UserControl
 
     public void ExitVideoEditMode()
     {
+        VideoVolumeFlyout.Hide();
         _videoEditActive = false;
         _videoEditBusy = false;
         _videoEditPreviewReady = false;
@@ -172,6 +174,7 @@ public sealed partial class TopRibbon : UserControl
 
     public void SetVideoTrimInfo(VideoTrimInfo? info)
     {
+        int previousVolume = EffectiveVideoVolume;
         _syncingVideoEditOptions = true;
         _videoTrimInfo = info;
         TrimVideoButton.IsEnabled = info is not null;
@@ -180,6 +183,9 @@ public sealed partial class TopRibbon : UserControl
             ResetVideoTrimRange(video);
         }
         _syncingVideoEditOptions = false;
+        UpdateVideoVolumeAvailability();
+        if (info is not null && previousVolume != EffectiveVideoVolume)
+            NotifyVideoEditOptionsChanged();
     }
 
     public bool TryGetVideoEditOptions(out VideoEditOptions options)
@@ -198,7 +204,8 @@ public sealed partial class TopRibbon : UserControl
             : null;
         options = new(_videoRotationQuarterTurns, RemoveAudioBox.IsChecked == true,
             (int)BrightnessSlider.Value, (int)ContrastSlider.Value, stabilization,
-            PlaybackSpeedPercent: playbackSpeedPercent, SoundtrackPath: _videoSoundtrackPath);
+            PlaybackSpeedPercent: playbackSpeedPercent, SoundtrackPath: _videoSoundtrackPath,
+            AudioVolumePercent: EffectiveVideoVolume);
         if (TrimVideoButton.IsChecked != true) return true;
         if (_videoTrimInfo is not { } info) return false;
         double start = VideoTrimRange.RangeStart / info.FramesPerSecond;
@@ -232,7 +239,7 @@ public sealed partial class TopRibbon : UserControl
         RotateVideoLeftButton.IsEnabled = editable;
         ResetRotationButton.IsEnabled = editable;
         RotateVideoRightButton.IsEnabled = editable;
-        UpdateVideoSoundtrackControls(editable);
+        UpdateVideoAudioControls(editable);
         PrepareVideoEditButton.IsEnabled = !busy && HasVideoEditChanges && TryGetVideoEditOptions(out _);
         ExportVideoEditButton.IsEnabled = !busy && hasPreview;
         CancelVideoEditButton.IsEnabled = true;
@@ -253,6 +260,8 @@ public sealed partial class TopRibbon : UserControl
 
     public bool HasVideoEditPreview => _videoEditPreviewReady;
 
+    internal bool IsVideoVolumeFlyoutOpen => VideoVolumeFlyout.IsOpen;
+
     public void SetVideoEditProgress(double progress)
     {
         string value = (Math.Clamp(progress, 0, 100) / 100).ToString("P0", CultureInfo.CurrentCulture);
@@ -262,10 +271,17 @@ public sealed partial class TopRibbon : UserControl
 
     public bool HasVideoEditChanges =>
         _videoRotationQuarterTurns != 0 || RemoveAudioBox.IsChecked == true ||
-        _videoSoundtrackPath is not null ||
+        _videoSoundtrackPath is not null || EffectiveVideoVolume != 100 ||
         BrightnessSlider.Value != 0 || ContrastSlider.Value != 100 ||
         VideoEditSpeedBox.SelectedIndex != 2 ||
         StabilizeVideoButton.IsChecked == true || TrimVideoButton.IsChecked == true;
+
+    private bool HasVideoEditAudio => _videoSoundtrackPath is not null ||
+        (RemoveAudioBox.IsChecked != true && _videoTrimInfo is { HasAudio: true });
+
+    private int VideoVolumePercent => (int)Math.Round(VideoVolumeSlider.Value);
+
+    private int EffectiveVideoVolume => HasVideoEditAudio ? VideoVolumePercent : 100;
 
     private void OnVideoTrimChanged(object sender, RoutedEventArgs args)
     {
@@ -315,6 +331,13 @@ public sealed partial class TopRibbon : UserControl
     private void OnVideoEditAudioChanged(object sender, RoutedEventArgs args) =>
         NotifyVideoEditOptionsChanged();
 
+    private void OnVideoRemoveAudioChanged(object sender, RoutedEventArgs args)
+    {
+        if (!_videoEditActive || _syncingVideoEditOptions) return;
+        UpdateVideoVolumeAvailability();
+        NotifyVideoEditOptionsChanged();
+    }
+
     private void OnChooseVideoSoundtrackClick(object sender, RoutedEventArgs args) =>
         VideoSoundtrackPickerClicked?.Invoke(this, EventArgs.Empty);
 
@@ -325,16 +348,17 @@ public sealed partial class TopRibbon : UserControl
     {
         if (!_videoEditActive) return;
         _videoSoundtrackPath = path;
-        UpdateVideoSoundtrackControls(editable: true);
+        UpdateVideoAudioControls(VideoSoundtrackButton.IsEnabled);
         NotifyVideoEditOptionsChanged();
     }
 
-    private void UpdateVideoSoundtrackControls(bool editable)
+    private void UpdateVideoAudioControls(bool editable)
     {
         bool hasMusic = _videoSoundtrackPath is not null;
         RemoveAudioBox.IsEnabled = editable && !hasMusic;
         VideoSoundtrackButton.IsEnabled = editable;
         ClearVideoSoundtrackItem.IsEnabled = editable && hasMusic;
+        UpdateVideoVolumeAvailability();
         string label = hasMusic ? VideoEditStrings.Get("VideoEditSoundtrackSelected") : _addSoundtrackLabel;
         VideoSoundtrackButton.Label = label;
         string name = hasMusic
@@ -342,6 +366,22 @@ public sealed partial class TopRibbon : UserControl
             : label;
         AutomationProperties.SetName(VideoSoundtrackButton, name);
         ToolTipService.SetToolTip(VideoSoundtrackButton, hasMusic ? name : _addSoundtrackToolTip);
+    }
+
+    private void UpdateVideoVolumeAvailability()
+    {
+        bool enabled = VideoSoundtrackButton.IsEnabled && HasVideoEditAudio;
+        VideoVolumeButton.IsEnabled = enabled;
+        VideoVolumeSlider.IsEnabled = enabled;
+        if (!enabled && IsVideoVolumeFlyoutOpen)
+            VideoVolumeFlyout.Hide();
+    }
+
+    private void OnVideoVolumeClick(object sender, RoutedEventArgs args)
+    {
+        // Anchor to the toolbar, not to the overflow popup that is closing.
+        VideoEditTools.IsOpen = false;
+        VideoVolumeFlyout.ShowAt(VideoEditTools);
     }
 
     private void OnVideoRotateLeftClick(object sender, RoutedEventArgs args) =>
@@ -371,6 +411,8 @@ public sealed partial class TopRibbon : UserControl
         BrightnessValue.Text = ((int)BrightnessSlider.Value).ToString("+0;-0;0", culture);
         ContrastValue.Text = ((int)ContrastSlider.Value).ToString("0", culture) +
             culture.NumberFormat.PercentSymbol;
+        VideoVolumeSlider.Header = VideoEditStrings.Format(
+            "VideoEditVolumeValue", (VideoVolumePercent / 100d).ToString("P0", culture));
         int rotationDegrees = _videoRotationQuarterTurns * 90;
         UpdateVideoTrimLabels();
         ResetRotationButton.Label = rotationDegrees.ToString(culture) + "°";
