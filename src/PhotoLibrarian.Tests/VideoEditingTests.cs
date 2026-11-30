@@ -47,7 +47,8 @@ public sealed class VideoEditingTests : IDisposable
             """;
         await File.WriteAllTextAsync(sidecar, metadata, Token);
         using var editing = await VideoEditingService.CreateAsync(Source,
-            new(turns, removeAudio, AudioVolumePercent: removeAudio ? 35 : 100), Token);
+            new(turns, removeAudio, AudioVolumePercent: removeAudio ? 35 : 100,
+                ReduceWindNoise: removeAudio, EnhanceSpeech: removeAudio), Token);
         int totalTurns = (orientation / 90 + turns) % 4;
         uint width = totalTurns % 2 == 0 ? 192u : 128u;
         uint height = totalTurns % 2 == 0 ? 128u : 192u;
@@ -94,7 +95,8 @@ public sealed class VideoEditingTests : IDisposable
     public async Task SilentInputRemainsSilentAndNamingSkipsBothKindsOfCollision()
     {
         await CreateFixtureAsync(0, withAudio: false);
-        using var editing = await VideoEditingService.CreateAsync(Source, new(1, AudioVolumePercent: 35), Token);
+        using var editing = await VideoEditingService.CreateAsync(Source,
+            new(1, AudioVolumePercent: 35, ReduceWindNoise: true, EnhanceSpeech: true), Token);
         await editing.PreparePreviewAsync(token: Token);
         await editing.ExportAsync(Output, token: Token);
         var profile = await MediaEncodingProfile.CreateFromFileAsync(await StorageFile.GetFileFromPathAsync(Output));
@@ -308,6 +310,72 @@ public sealed class VideoEditingTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task SourceCleanupPreservesTrimmedSlowMotionTimingVolumeAndExactPreview(bool wind, bool speech)
+    {
+        const int lowFrequency = 45;
+        const int speechFrequency = 440;
+        await CreateFixtureAsync(0, withAudio: true, audioSample: t =>
+            (short)(5_500 * Math.Sin(2 * Math.PI * lowFrequency * t) +
+                3_900 * Math.Sin(2 * Math.PI * speechFrequency * t) * (t % 0.25 < 0.17 ? 1 : 0)));
+        byte[] source = await File.ReadAllBytesAsync(Source, Token);
+        var options = new VideoEditOptions(Stabilization: StabilizationOptions.Default,
+            TrimStart: TimeSpan.FromSeconds(0.25), TrimEnd: TimeSpan.FromSeconds(1.75),
+            PlaybackSpeedPercent: 75, AudioVolumePercent: 55);
+        using var original = await VideoEditingService.CreateAsync(Source, options, Token);
+        using var edited = await VideoEditingService.CreateAsync(Source,
+            options with { ReduceWindNoise = wind, EnhanceSpeech = speech }, Token);
+        Assert.Equal(VideoPreviewPreparationResult.Ready, await original.PreparePreviewAsync(token: Token));
+        Assert.Equal(VideoPreviewPreparationResult.Ready, await edited.PreparePreviewAsync(token: Token));
+        byte[] preview = await File.ReadAllBytesAsync(edited.PreviewPath!, Token);
+        await edited.ExportAsync(Output, Token);
+        Assert.Equal(preview, await File.ReadAllBytesAsync(Output, Token));
+        Assert.Equal(source, await File.ReadAllBytesAsync(Source, Token));
+        var baseline = Inspect(original.PreviewPath!);
+        var filtered = Inspect(Output);
+        Assert.Equal(baseline.Timing, filtered.Timing);
+        Assert.InRange(filtered.VideoEnd, TimeSpan.FromSeconds(1.95).Ticks, TimeSpan.FromSeconds(2.05).Ticks);
+        var lastAudio = filtered.Timing[^1];
+        Assert.InRange(Math.Abs(lastAudio.Timestamp + lastAudio.Duration - filtered.VideoEnd),
+            0, TimeSpan.FromMilliseconds(65).Ticks);
+        Assert.InRange(filtered.Low / baseline.Low, 0, wind ? 0.40 : 0.65);
+        Assert.InRange(filtered.Voice / baseline.Voice, 0.75, 1.15);
+
+        (long VideoEnd, List<(long Timestamp, long Duration, int Bytes)> Timing, double Low, double Voice)
+            Inspect(string path)
+        {
+            using var reader = new MediaFoundationFrameReader(path, 192, 128, includeAudio: true);
+            long videoEnd = 0;
+            while (reader.Read(video: true, Token) is { } frame)
+                videoEnd = frame.Timestamp + frame.Duration;
+            var timing = new List<(long Timestamp, long Duration, int Bytes)>();
+            double lowCos = 0, lowSin = 0, voiceCos = 0, voiceSin = 0;
+            int count = 0;
+            while (reader.Read(video: false, Token) is { } audio)
+            {
+                timing.Add((audio.Timestamp, audio.Duration, audio.Data.Length));
+                int block = checked((int)reader.AudioChannels * sizeof(short));
+                for (int i = 0; i < audio.Data.Length / block; i++)
+                {
+                    double time = audio.Timestamp / (double)TimeSpan.TicksPerSecond + i / (double)reader.AudioRate;
+                    if (time is < 0.9 or > 1.8) continue;
+                    short value = BitConverter.ToInt16(audio.Data, i * block);
+                    double phase = time * 0.75 * 2 * Math.PI;
+                    lowCos += value * Math.Cos(lowFrequency * phase);
+                    lowSin += value * Math.Sin(lowFrequency * phase);
+                    voiceCos += value * Math.Cos(speechFrequency * phase);
+                    voiceSin += value * Math.Sin(speechFrequency * phase);
+                    count++;
+                }
+            }
+            Assert.True(count > 0);
+            return (videoEnd, timing, 2 * Math.Sqrt(lowCos * lowCos + lowSin * lowSin) / count,
+                2 * Math.Sqrt(voiceCos * voiceCos + voiceSin * voiceSin) / count);
+        }
+    }
+
+    [Theory]
     [InlineData(".wav", 3.0, 44_100, 2, 50, true, false, 50)]
     [InlineData(".wav", 0.6, 48_000, 1, 100, false, false, 100)]
     [InlineData(".mp3", 0.6, 44_100, 2, 75, true, true, 50)]
@@ -324,7 +392,8 @@ public sealed class VideoEditingTests : IDisposable
             new(ClockwiseQuarterTurns: 1, RemoveAudio: removeAudio, Brightness: 20,
                 Stabilization: StabilizationOptions.Default,
                 TrimStart: TimeSpan.FromSeconds(0.5), TrimEnd: TimeSpan.FromSeconds(1.5),
-                PlaybackSpeedPercent: playbackSpeed, SoundtrackPath: music, AudioVolumePercent: volumePercent), Token);
+                PlaybackSpeedPercent: playbackSpeed, SoundtrackPath: music, AudioVolumePercent: volumePercent,
+                ReduceWindNoise: true, EnhanceSpeech: true), Token);
 
         Assert.Equal(VideoPreviewPreparationResult.Ready, await editing.PreparePreviewAsync(token: Token));
         byte[] previewBytes = await File.ReadAllBytesAsync(editing.PreviewPath!, Token);
@@ -561,7 +630,8 @@ public sealed class VideoEditingTests : IDisposable
     public async Task CancellationFailureAndCollisionsNeverPublishOrChangeExistingFiles()
     {
         await CreateFixtureAsync(0, withAudio: true);
-        using var editing = await VideoEditingService.CreateAsync(Source, new(1, true, 25, 120), Token);
+        using var editing = await VideoEditingService.CreateAsync(Source,
+            new(1, Brightness: 25, Contrast: 120, ReduceWindNoise: true, EnhanceSpeech: true), Token);
         byte[] source = await File.ReadAllBytesAsync(Source, Token);
         using var canceled = new CancellationTokenSource();
         canceled.Cancel();
@@ -725,7 +795,8 @@ public sealed class VideoEditingTests : IDisposable
         return result.ToArray();
     }
 
-    private async Task CreateFixtureAsync(uint orientation, bool withAudio, uint? videoNominalRange = null)
+    private async Task CreateFixtureAsync(uint orientation, bool withAudio, uint? videoNominalRange = null,
+        Func<double, short>? audioSample = null)
     {
         const int width = 192, height = 128, frames = 48;
         var video = VideoEncodingProperties.CreateUncompressed(MediaEncodingSubtypes.Bgra8, width, height);
@@ -762,7 +833,8 @@ public sealed class VideoEditingTests : IDisposable
             {
                 for (int sampleIndex = 0; sampleIndex < 2000; sampleIndex++)
                 {
-                    short value = (short)(4000 * Math.Sin(2 * Math.PI * 440 * (frame * 2000 + sampleIndex) / 48_000));
+                    double time = (frame * 2000 + sampleIndex) / 48_000d;
+                    short value = audioSample?.Invoke(time) ?? (short)(4000 * Math.Sin(2 * Math.PI * 440 * time));
                     data[sampleIndex * 2] = (byte)value;
                     data[sampleIndex * 2 + 1] = (byte)(value >> 8);
                 }

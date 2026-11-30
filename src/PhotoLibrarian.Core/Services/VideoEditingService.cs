@@ -16,7 +16,9 @@ public sealed record VideoEditOptions(
     TimeSpan? TrimEnd = null,
     int PlaybackSpeedPercent = 100,
     string? SoundtrackPath = null,
-    int AudioVolumePercent = 100);
+    int AudioVolumePercent = 100,
+    bool ReduceWindNoise = false,
+    bool EnhanceSpeech = false);
 
 public enum VideoPreviewPreparationResult
 {
@@ -138,7 +140,8 @@ public sealed class VideoEditingService : IDisposable
                        _source.Path, _profile, _sourceDuration, stabilizer, corrections, token,
                        _options.Brightness, _options.Contrast,
                        _options.TrimStart ?? TimeSpan.Zero, _options.TrimEnd,
-                       _options.PlaybackSpeedPercent, soundtrack, _options.AudioVolumePercent))
+                       _options.PlaybackSpeedPercent, soundtrack, _options.AudioVolumePercent,
+                       _options.ReduceWindNoise, _options.EnhanceSpeech))
             using (var fileStream = new FileStream(_stagingPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
             {
                 _ownsStagingFile = true;
