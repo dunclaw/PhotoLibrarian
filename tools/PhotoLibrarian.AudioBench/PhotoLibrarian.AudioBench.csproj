@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RuntimeIdentifiers></RuntimeIdentifiers>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\PhotoLibrarian.Core\Services\VideoAudioCleanup.cs" Link="VideoAudioCleanup.cs" />
+  </ItemGroup>
+</Project>
