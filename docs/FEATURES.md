@@ -246,6 +246,13 @@ Viewer deletion requires confirmation and moves the file to the Recycle Bin;
 Cancel leaves it unchanged. Rotation uses the existing original-backup path,
 and export/share continue to create copies rather than overwrite the source.
 
+### Slideshow
+
+Slideshows start in the grid's display order. Use **Shuffle** next to **Next**
+to play the same photos in a random order without leaving the current photo.
+Turn it off to resume grid order from that photo. Shuffle applies only to
+the open slideshow. See [Shortcuts and controls](KEYBOARD.md) for details.
+
 ### Batch rename
 
 Batch rename numbers files from 1 in selection order. Patterns specify the basename only

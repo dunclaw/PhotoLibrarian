@@ -1,15 +1,21 @@
 // Copyright (c) Duncan Lawler. All Rights Reserved.
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using PhotoLibrarian.Core.Models;
 using PhotoLibrarian.Views;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Windows.Graphics;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
+using Windows.System;
 using Windows.UI.ViewManagement;
 
 namespace PhotoLibrarian.AccessibilityTests;
@@ -21,13 +27,15 @@ public partial class App
         string? failure = null;
         var landscapePath = Path.Combine(AppContext.BaseDirectory, "slideshow-synthetic-landscape.png");
         var portraitPath = Path.Combine(AppContext.BaseDirectory, "slideshow-synthetic-portrait.png");
+        var squarePath = Path.Combine(AppContext.BaseDirectory, "slideshow-synthetic-square.png");
         try
         {
             await CreateTestPhotoAsync(landscapePath, 960, 640);
             await CreateTestPhotoAsync(portraitPath, 640, 960);
+            await CreateTestPhotoAsync(squarePath, 640, 640);
             var before = SHA256.HashData(await File.ReadAllBytesAsync(landscapePath));
-            var sequence = new SlideshowSequence(
-                [TestPhoto(landscapePath), TestPhoto(portraitPath)], []);
+            var photos = new[] { TestPhoto(landscapePath), TestPhoto(portraitPath), TestPhoto(squarePath) };
+            var sequence = new SlideshowSequence(photos, []);
             var slideshow = new SlideshowWindow(sequence, 60);
             _window = slideshow;
             slideshow.Activate();
@@ -227,6 +235,7 @@ public partial class App
             Check(vm.Theme == SlideshowTheme.Fade && !vm.IsLoading && image.Source == vm.CurrentImage,
                 "Rapid theme changes during playback publish only the latest render");
             vm.IsPaused = true;
+            await CheckSlideshowShuffleAsync(slideshow, sequence, photos);
             var after = SHA256.HashData(await File.ReadAllBytesAsync(landscapePath));
             Check(before.SequenceEqual(after),
                 "Rendering and theme changes leave source bytes unchanged");
@@ -246,11 +255,90 @@ public partial class App
             _window?.Close();
             File.Delete(landscapePath);
             File.Delete(portraitPath);
+            File.Delete(squarePath);
             await File.WriteAllTextAsync(Path.Combine(AppContext.BaseDirectory, "slideshow-results.json"),
                 JsonSerializer.Serialize(new { passed = _passed, failure },
                     new JsonSerializerOptions { WriteIndented = true }));
             Exit();
         }
+    }
+
+    private async Task CheckSlideshowShuffleAsync(
+        SlideshowWindow slideshow, SlideshowSequence sequence, ImageEntry[] gridOrder)
+    {
+        var root = (FrameworkElement)slideshow.Content;
+        var vm = slideshow.ViewModel;
+        if (sequence.Index == 0) await vm.NextCommand.ExecuteAsync(null);
+        else if (sequence.Index == 2) await vm.PreviousCommand.ExecuteAsync(null);
+        await WaitForPhotoAsync(slideshow);
+        var current = vm.CurrentImage;
+
+        var next = FindControl(root, "SlideshowNext");
+        var shuffle = (ToggleButton)FindControl(root, "SlideshowShuffle");
+        var toolbar = (StackPanel)next.Parent;
+        var peer = FrameworkElementAutomationPeer.CreatePeerForElement(shuffle);
+        var toggle = (IToggleProvider)peer.GetPattern(PatternInterface.Toggle);
+        Check(shuffle.IsEnabled && toggle.ToggleState == ToggleState.Off &&
+            !string.IsNullOrWhiteSpace(peer.GetName()) && ToolTipService.GetToolTip(shuffle) is string,
+            "Shuffle starts unchecked and exposes a localized name, tooltip, and toggle state");
+        Check(toolbar.Children.IndexOf(shuffle) == toolbar.Children.IndexOf(next) + 1 &&
+            shuffle.ActualWidth is >= 32 and <= 40,
+            "Shuffle is a compact control immediately after Next in the same toolbar row");
+
+        next.Focus(FocusState.Keyboard);
+        await PressViewerKeysAsync((byte)VirtualKey.Tab);
+        Check(FocusedId() == "SlideshowShuffle", "Tab from Next reaches Shuffle");
+        await CaptureSlideshowAsync(root, "slideshow-shuffle-off.png");
+        await PressViewerKeysAsync((byte)VirtualKey.Space);
+        Check(toggle.ToggleState == ToggleState.On && vm.IsShuffled && vm.IsPaused &&
+            ReferenceEquals(sequence.Current, gridOrder[1]) && ReferenceEquals(vm.CurrentImage, current) &&
+            vm.PhotoLabel == $"{gridOrder[1].FileName} (1 / 3)",
+            "Space checks Shuffle without reloading the current photo or changing pause");
+        await CaptureSlideshowAsync(root, "slideshow-shuffle-on.png");
+
+        await PressViewerKeysAsync((byte)VirtualKey.Right);
+        await WaitForPhotoAsync(slideshow);
+        var shuffledNext = sequence.Current;
+        Check(sequence.Index == 1 && shuffledNext != gridOrder[1],
+            "Right advances in shuffled order while paused");
+        await PressViewerKeysAsync((byte)VirtualKey.Left);
+        await WaitForPhotoAsync(slideshow);
+        Check(sequence.Index == 0 && ReferenceEquals(sequence.Current, gridOrder[1]),
+            "Left returns to the previous shuffled photo");
+
+        vm.IntervalSeconds = 1;
+        await Task.Delay(TimeSpan.FromSeconds(1.2));
+        Check(sequence.Index == 0, "Shuffle leaves automatic advance paused");
+        vm.IsPaused = false;
+        await UntilAsync(() => sequence.Index != 0);
+        vm.IsPaused = true;
+        await WaitForPhotoAsync(slideshow);
+        current = vm.CurrentImage;
+        Check(sequence.Index == 1 && ReferenceEquals(sequence.Current, shuffledNext),
+            "Autoplay uses the same shuffled order as keyboard navigation");
+
+        await PressViewerKeysAsync((byte)VirtualKey.Enter);
+        var gridIndex = Array.IndexOf(gridOrder, shuffledNext);
+        Check(toggle.ToggleState == ToggleState.Off && !vm.IsShuffled &&
+            sequence.Index == gridIndex && ReferenceEquals(vm.CurrentImage, current),
+            "Enter turns Shuffle off and restores the current photo's grid position without reloading");
+        await PressViewerKeysAsync((byte)VirtualKey.Right);
+        await WaitForPhotoAsync(slideshow);
+        Check(ReferenceEquals(sequence.Current, gridOrder[(gridIndex + 1) % gridOrder.Length]),
+            "Right continues from the current photo in restored grid order");
+
+        var scale = root.XamlRoot.RasterizationScale;
+        root.RequestedTheme = ElementTheme.Light;
+        slideshow.AppWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
+        slideshow.AppWindow.Resize(new SizeInt32((int)(760 * scale), (int)(520 * scale)));
+        await UntilAsync(() => root.ActualWidth <= 760 && root.ActualTheme == ElementTheme.Light);
+        vm.ToggleShuffleCommand.Execute(null);
+        var exit = FindControl(root, "SlideshowExit");
+        var exitRight = exit.TransformToVisual(root)
+            .TransformPoint(new Windows.Foundation.Point(exit.ActualWidth, 0)).X;
+        Check(toggle.ToggleState == ToggleState.On && exitRight <= root.ActualWidth,
+            "Checked Shuffle and the complete toolbar fit in a narrower Light theme window");
+        await CaptureSlideshowAsync(root, "slideshow-shuffle-light.png");
     }
 
     private static ImageEntry TestPhoto(string path) =>
