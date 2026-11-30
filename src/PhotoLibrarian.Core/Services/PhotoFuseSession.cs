@@ -39,6 +39,34 @@ public sealed class PhotoFuseSession : IDisposable
     public sealed record Preparation(PhotoFuseSession? Session, string? Rejection);
     public sealed record Rendering(PhotoFusePreview? Preview, string? Rejection);
     public sealed record ExportResult(string? FilePath, string? Rejection);
+    public sealed record AreaThumbnail(int Width, int Height, byte[] Original, byte[] Result);
+    public sealed record AreaCandidate(AreaThumbnail? Thumbnail, string? Rejection);
+
+    // Discovery snapshots do not own file leases. Choosing a donor still opens fresh
+    // leases and checks source hashes, edit metadata and the full preview before acceptance.
+    public sealed class SearchFrame
+    {
+        internal SearchFrame(byte[] pixels, string hash, uint sourceWidth, uint sourceHeight,
+            int width, int height, PhotoFuseTransform? hint) =>
+            (Pixels, Hash, SourceWidth, SourceHeight, Width, Height, Hint) =
+            (pixels, hash, sourceWidth, sourceHeight, width, height, hint);
+
+        internal byte[] Pixels { get; }
+        public string Hash { get; }
+        public int ByteCount => Pixels.Length;
+        internal uint SourceWidth { get; }
+        internal uint SourceHeight { get; }
+        internal int Width { get; }
+        internal int Height { get; }
+        internal PhotoFuseTransform? Hint { get; }
+
+        public SearchFrame WithSearchHint(SearchFrame basis, CancellationToken token) =>
+            SourceWidth == basis.SourceWidth && SourceHeight == basis.SourceHeight
+                ? new(Pixels, Hash, SourceWidth, SourceHeight, Width, Height,
+                    PhotoFuseRegistration.FindSearchHint(Pixels, basis.Pixels, Width, Height, token))
+                : this;
+    }
+
     public const int MaximumDimension = 1600;
     // Frame count is determined by decoded memory, not the number of nearby photos searched.
     public const long MaximumFrameBytes = 192L * 1024 * 1024;
@@ -282,10 +310,36 @@ public sealed class PhotoFuseSession : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (index < 0 || index >= _frames.Count) throw new ArgumentOutOfRangeException(nameof(index));
+        if (index == 0)
+        {
+            token.ThrowIfCancellationRequested();
+            return Task.FromResult((byte[])_frames[0].Clone());
+        }
         if (_subjectMode && index != 0)
             throw new InvalidOperationException("Search coordinate hints are not accepted donor image alignments.");
         return Task.Run(() => PhotoFuseComposer.AlignedPreview(_frames[index], _frames[0],
             _transforms[index], Width, Height, token), token);
+    }
+
+    public SearchFrame GetSearchFrame(int index)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return new(_frames[index], _hashes[index], SourceWidth, SourceHeight, Width, Height, _searchHints[index]);
+    }
+
+    public static AreaCandidate CheckArea(SearchFrame basis, SearchFrame donor, PhotoFuseArea area,
+        IReadOnlyList<PhotoFuseFaceBounds> originalFaces, PhotoFuseFaceBounds[] donorFaces,
+        CancellationToken token = default)
+    {
+        if (basis.SourceWidth != donor.SourceWidth || basis.SourceHeight != donor.SourceHeight)
+            return new(null, "All shots must have identical oriented source dimensions.");
+        var selection = new PhotoFusePatchSelection(1, area.Bounds, null, donorFaces);
+        var check = PhotoFuseSubjectComposer.BuildPatch([basis.Pixels, donor.Pixels], basis.Width, basis.Height,
+            selection, donor.Hint, originalFaces, token);
+        return check.Patch is { } patch
+            ? new(PhotoFuseSubjectComposer.CreateAreaThumbnail(basis.Pixels, donor.Pixels,
+                basis.Width, basis.Height, selection.Target, patch, token), null)
+            : new(null, check.Rejection);
     }
 
     public string? CheckRegions(IReadOnlyList<PhotoFuseRegion> regions, CancellationToken token = default)
@@ -325,18 +379,6 @@ public sealed class PhotoFuseSession : IDisposable
     public Task<Rendering> TryPreviewFacesAsync(IReadOnlyList<PhotoFuseFaceSelection> selections,
         CancellationToken token = default, IReadOnlyList<PhotoFuseFaceBounds>? originalFaces = null) =>
         TryPreviewSelectionsAsync(selections, [], token, originalFaces);
-
-    public Task<string?> CheckAreaAsync(PhotoFuseAreaSelection selection, CancellationToken token = default,
-        IReadOnlyList<PhotoFuseFaceBounds>? originalFaces = null)
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!_subjectMode)
-            return Task.FromResult<string?>("Open a locally aligned replacement workspace before checking a region.");
-        var faces = originalFaces?.ToArray() ?? [];
-        var patch = AreaPatch(selection);
-        var hint = patch.Frame > 0 && patch.Frame < _searchHints.Count ? _searchHints[patch.Frame] : null;
-        return Task.Run(() => PhotoFuseSubjectComposer.BuildPatch(_frames, Width, Height, patch, hint, faces, token).Rejection, token);
-    }
 
     public Task<Rendering> TryPreviewSelectionsAsync(IReadOnlyList<PhotoFuseFaceSelection> faceSelections,
         IReadOnlyList<PhotoFuseAreaSelection> areaSelections, CancellationToken token = default,

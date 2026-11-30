@@ -302,24 +302,32 @@ public sealed partial class ImageViewerOverlay
         {
             var list = new ListView
             {
-                ItemsSource = donors,
+                ItemsSource = donors.Select(donor => new FuseAreaDonorItem(donor)).ToArray(),
                 ItemTemplate = (DataTemplate)RootGrid.Resources["FuseAreaDonorTemplate"],
                 MaxHeight = 320,
                 SelectionMode = ListViewSelectionMode.Single
             };
             AutomationProperties.SetAutomationId(list, "FuseRegionDonors");
             AutomationProperties.SetName(list, PhotoFuseStrings.Get("FuseRegionDonorsName"));
+            list.ContainerContentChanging += OnFuseAreaDonorRealized;
             list.SelectionChanged += async (_, _) =>
             {
-                if (list.SelectedItem is not PhotoFuseAreaDonor donor || workspace.IsBusy || !workspace.IsActive) return;
+                if (list.SelectedItem is not FuseAreaDonorItem item || workspace.IsBusy || !workspace.IsActive) return;
                 _replacementFlyout?.Hide();
-                await workspace.SelectAreaAsync(area, donor);
+                await workspace.SelectAreaAsync(area, item.Donor);
                 if (_fuse == workspace) FuseRegionButton.Focus(FocusState.Programmatic);
             };
             panel.Children.Add(list);
         }
         _replacementFlyout = new Flyout { Content = panel };
         _replacementFlyout.ShowAt(anchor);
+    }
+
+    private static void OnFuseAreaDonorRealized(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (args.InRecycleQueue || args.Item is not FuseAreaDonorItem item) return;
+        AutomationProperties.SetAutomationId(args.ItemContainer, $"FuseRegionDonor_{item.Donor.Image.Id}");
+        AutomationProperties.SetName(args.ItemContainer, item.FileName);
     }
 
     private void OnFuseFaceClick(object sender, RoutedEventArgs args)

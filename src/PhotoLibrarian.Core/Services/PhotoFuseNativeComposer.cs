@@ -8,26 +8,8 @@ internal sealed record PhotoFuseReview(PhotoFusePatchSelection[] Selections,
 
 internal static class PhotoFuseNativeComposer
 {
-    // Independent X/Y ratios account for rounding the two preview dimensions separately.
-    internal readonly record struct BaseToDonor(double XX, double XY, double YX, double YY, double X, double Y)
-    {
-        internal (double X, double Y) At(double x, double y) => (XX * x + XY * y + X, YX * x + YY * y + Y);
-
-        internal static BaseToDonor Lift(PhotoFuseTransform transform, int previewWidth, int previewHeight,
-            int width, int height)
-        {
-            double sx = width / (double)previewWidth, sy = height / (double)previewHeight;
-            var (sin, cos) = Math.SinCos(transform.Angle);
-            double inv = 1 / (1 + transform.ScaleDelta);
-            double xx = cos * inv, xy = sin * inv * sx / sy, yx = -sin * inv * sy / sx, yy = cos * inv;
-            double cx = (width - 1) / 2.0, cy = (height - 1) / 2.0;
-            double dx = cx + transform.X * sx, dy = cy + transform.Y * sy;
-            return new(xx, xy, yx, yy, cx - xx * dx - xy * dy, cy - yx * dx - yy * dy);
-        }
-    }
-
     internal sealed record NativeRegion(int Frame, int Left, int Top, int Width, int Height,
-        BaseToDonor Transform, string Mask);
+        PhotoFuseSampleMap Transform, string Mask);
     internal sealed record Result(NativeRegion? Region, string? Rejection);
 
     internal static byte[] ReadMask(PhotoFuseRegion region)
@@ -76,7 +58,7 @@ internal static class PhotoFuseNativeComposer
         int[] occupied, long remainingMaskCharacters, CancellationToken token)
     {
         var alpha = ReadMask(region);
-        var transform = BaseToDonor.Lift(region.SubjectTransform!.Value, previewWidth, previewHeight, width, height);
+        var transform = PhotoFuseSampleMap.Lift(region.SubjectTransform!.Value, previewWidth, previewHeight, width, height);
         var selection = review.Selections[index];
         var face = selection.Target;
         string subject = selection.IsArea ? "region" : "face";
@@ -158,7 +140,7 @@ internal static class PhotoFuseNativeComposer
     private static Result MetadataBudgetExceeded() =>
         new(null, "The full-resolution masks exceed the portable metadata budget. Restore some replacements to their originals.");
 
-    private static bool CoresWithinCrop(BaseToDonor map, PhotoFuseFaceBounds face, PhotoFuseFaceBounds source,
+    private static bool CoresWithinCrop(PhotoFuseSampleMap map, PhotoFuseFaceBounds face, PhotoFuseFaceBounds source,
         int width, int height, int left, int top, int right, int bottom)
     {
         double determinant = map.XX * map.YY - map.XY * map.YX;
@@ -179,7 +161,7 @@ internal static class PhotoFuseNativeComposer
     }
 
     private static bool CheckAlignment(BgraBitmapLock basis, BgraBitmapLock donor, int width, int height,
-        int previewWidth, int previewHeight, int[] occupied, BaseToDonor transform,
+        int previewWidth, int previewHeight, int[] occupied, PhotoFuseSampleMap transform,
         PhotoFuseReview review, int index, CancellationToken token)
     {
         var selection = review.Selections[index];

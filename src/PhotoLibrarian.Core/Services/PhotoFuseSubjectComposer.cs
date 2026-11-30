@@ -10,6 +10,43 @@ internal static class PhotoFuseSubjectComposer
     internal sealed record Rendering(byte[]? Pixels, PhotoFuseRegion[] Regions, string? Rejection,
         bool[]? MatchFacialPixels = null);
 
+    internal static PhotoFuseSession.AreaThumbnail CreateAreaThumbnail(byte[] basis, byte[] donor, int width, int height,
+        PhotoFuseFaceBounds area, Patch patch, CancellationToken token)
+    {
+        const int longestSide = 192;
+        int left = Math.Max(0, (int)Math.Floor((area.X - area.Width / 8) * width));
+        int top = Math.Max(0, (int)Math.Floor((area.Y - area.Height / 8) * height));
+        int right = Math.Min(width, (int)Math.Ceiling((area.X + area.Width * 1.125) * width));
+        int bottom = Math.Min(height, (int)Math.Ceiling((area.Y + area.Height * 1.125) * height));
+        int cropWidth = right - left, cropHeight = bottom - top;
+        double scale = Math.Min(1, longestSide / (double)Math.Max(cropWidth, cropHeight));
+        int outputWidth = Math.Max(1, (int)Math.Round(cropWidth * scale));
+        int outputHeight = Math.Max(1, (int)Math.Round(cropHeight * scale));
+        var before = new byte[outputWidth * outputHeight * 4];
+        var after = new byte[before.Length];
+        var mask = patch.Region;
+        var map = PhotoFuseSampleMap.FromPreview(patch.Transform, width, height);
+        for (int y = 0; y < outputHeight; y++)
+        {
+            token.ThrowIfCancellationRequested();
+            int by = top + (int)((y + 0.5) * cropHeight / outputHeight);
+            for (int x = 0; x < outputWidth; x++)
+            {
+                int bx = left + (int)((x + 0.5) * cropWidth / outputWidth);
+                int pixel = (by * width + bx) * 4, output = (y * outputWidth + x) * 4;
+                basis.AsSpan(pixel, 4).CopyTo(before.AsSpan(output, 4));
+                basis.AsSpan(pixel, 4).CopyTo(after.AsSpan(output, 4));
+                int mx = bx - mask.Left, my = by - mask.Top;
+                if ((uint)mx >= mask.Width || (uint)my >= mask.Height) continue;
+                byte alpha = patch.Alpha[my * mask.Width + mx];
+                if (alpha == 0) continue;
+                var (sx, sy) = map.At(bx, by);
+                BlendPixel(after, output, donor, width, sx, sy, alpha);
+            }
+        }
+        return new(outputWidth, outputHeight, before, after);
+    }
+
     internal static Preparation BuildPatch(IReadOnlyList<byte[]> frames, int width, int height,
         PhotoFusePatchSelection selection, PhotoFuseTransform? searchHint,
         IReadOnlyList<PhotoFuseFaceBounds> originalFaces, CancellationToken token)
@@ -66,6 +103,7 @@ internal static class PhotoFuseSubjectComposer
             var prepared = BuildPatch(frames, width, height, selection, hint, originalFaces, token);
             if (prepared.Patch is not { } patch) return new(null, [], prepared.Rejection);
             var region = patch.Region;
+            var map = PhotoFuseSampleMap.FromPreview(patch.Transform, width, height);
             for (int y = 0; y < region.Height; y++)
             {
                 token.ThrowIfCancellationRequested();
@@ -77,15 +115,8 @@ internal static class PhotoFuseSubjectComposer
                     if (occupied[pixel] != 0)
                         return new(null, [], "These replacement seams overlap. Restore one replacement to its original.");
                     occupied[pixel] = 1;
-                    var point = patch.Transform.SourceAt(bx, by, width, height);
-                    for (int c = 0; c < 3; c++)
-                    {
-                        double donor = PhotoFuseRegistration.Sample(frames[selection.Frame], width, point.X, point.Y, c);
-                        double weight = alpha / 255.0;
-                        double value = PhotoFuseComposer.ToLinear(donor) * weight +
-                            PhotoFuseComposer.ToLinear(output[pixel * 4 + c]) * (1 - weight);
-                        output[pixel * 4 + c] = PhotoFuseComposer.FromLinear(value);
-                    }
+                    var point = map.At(bx, by);
+                    BlendPixel(output, pixel * 4, frames[selection.Frame], width, point.X, point.Y, alpha);
                 }
             }
             using var compressed = new MemoryStream();
@@ -99,5 +130,17 @@ internal static class PhotoFuseSubjectComposer
             matchFacialPixels.Add(patch.MatchFacialPixels);
         }
         return new(output, regions.ToArray(), null, matchFacialPixels.ToArray());
+    }
+
+    private static void BlendPixel(byte[] output, int offset, byte[] donor, int width, double x, double y, byte alpha)
+    {
+        double weight = alpha / 255.0;
+        for (int c = 0; c < 3; c++)
+        {
+            double sample = PhotoFuseRegistration.Sample(donor, width, x, y, c);
+            double value = PhotoFuseComposer.ToLinear(sample) * weight +
+                PhotoFuseComposer.ToLinear(output[offset + c]) * (1 - weight);
+            output[offset + c] = PhotoFuseComposer.FromLinear(value);
+        }
     }
 }

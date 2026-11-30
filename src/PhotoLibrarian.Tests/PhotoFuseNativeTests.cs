@@ -7,6 +7,8 @@ using MetadataExtractor;
 using MetadataExtractor.Formats.Jpeg;
 using MetadataExtractor.Formats.Xmp;
 using PhotoLibrarian.Core.Services;
+using PhotoLibrarian.Core.Models;
+using PhotoLibrarian.ViewModels;
 using Xunit;
 
 namespace PhotoLibrarian.Tests;
@@ -17,6 +19,35 @@ public sealed class PhotoFuseNativeTests(ITestOutputHelper output) : IDisposable
     private static readonly PhotoFuseFaceBounds Face = new(280 / 1600.0, 250 / 1200.0, 144 / 1600.0, 144 / 1200.0);
     private static readonly PhotoFuseFaceBounds Neighbor = new(462 / 1600.0, 250 / 1200.0, 144 / 1600.0, 144 / 1200.0);
     private CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task RegionSearchChecksTenCameraSizeJpegs()
+    {
+        string basePath = Path.Combine(_folder, "base.jpg");
+        string cleanPath = Path.Combine(_folder, "clean.jpg");
+        const int width = 6000, height = 4000;
+        await WriteJpegAsync(basePath, new Pattern(width, height, replace: true));
+        await WriteJpegAsync(cleanPath, new Pattern(width, height));
+        var candidates = new List<ImageEntry>();
+        for (int i = 1; i <= 10; i++)
+        {
+            string path = Path.Combine(_folder, $"donor-{i}.jpg");
+            File.Copy(cleanPath, path);
+            candidates.Add(new ImageEntry { Id = i, FilePath = path, FileName = Path.GetFileName(path) });
+        }
+        using var workspace = new PhotoFuseViewModel((_, _) => Task.FromResult(candidates),
+            (_, _) => Task.FromResult<IReadOnlyList<FaceRegion>>([]), _ => Task.FromResult(new List<FaceRegion>()));
+        await workspace.StartAsync(new ImageEntry { FilePath = basePath, FileName = "base.jpg" });
+        var region = new PhotoFuseArea(Face.X, Face.Y, Face.Width, Face.Height);
+        foreach (var target in new[] { region, region with { X = region.X + 0.01 } })
+        {
+            var watch = Stopwatch.StartNew();
+            var donors = await workspace.FindAreaDonorsAsync(target);
+            watch.Stop();
+            output.WriteLine($"Ten 24MP JPEG candidates, {donors.Count} compatible: {watch.Elapsed.TotalMilliseconds:F0} ms");
+            Assert.True(donors.Count == 10, workspace.Status);
+        }
+    }
 
     [Theory]
     [InlineData(false)]

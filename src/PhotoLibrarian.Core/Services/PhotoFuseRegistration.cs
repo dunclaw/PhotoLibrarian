@@ -22,6 +22,27 @@ internal readonly record struct PhotoFuseTransform(double X, double Y, double An
     }
 }
 
+internal readonly record struct PhotoFuseSampleMap(double XX, double XY, double YX, double YY, double X, double Y)
+{
+    internal (double X, double Y) At(double x, double y) => (XX * x + XY * y + X, YX * x + YY * y + Y);
+
+    internal static PhotoFuseSampleMap FromPreview(PhotoFuseTransform transform, int width, int height) =>
+        Lift(transform, width, height, width, height);
+
+    // Independent X/Y ratios account for rounding the two preview dimensions separately.
+    internal static PhotoFuseSampleMap Lift(PhotoFuseTransform transform, int previewWidth, int previewHeight,
+        int width, int height)
+    {
+        double sx = width / (double)previewWidth, sy = height / (double)previewHeight;
+        var (sin, cos) = Math.SinCos(transform.Angle);
+        double inv = 1 / (1 + transform.ScaleDelta);
+        double xx = cos * inv, xy = sin * inv * sx / sy, yx = -sin * inv * sy / sx, yy = cos * inv;
+        double cx = (width - 1) / 2.0, cy = (height - 1) / 2.0;
+        double dx = cx + transform.X * sx, dy = cy + transform.Y * sy;
+        return new(xx, xy, yx, yy, cx - xx * dx - xy * dy, cy - yx * dx - yy * dy);
+    }
+}
+
 internal static class PhotoFuseRegistration
 {
     internal static PhotoFuseTransform? FindSearchHint(byte[] donor, byte[] basis, int width, int height,
@@ -32,7 +53,11 @@ internal static class PhotoFuseRegistration
         var reference = AlignmentImage.FromNv12(Luma(basis), width, height, scale, token);
         PhotoFuseTransform? best = null;
         double support = 0;
-        foreach (var guess in CoarseGuesses(current, reference, token))
+        // The global fit only initializes the local fit. Use a sparse RGB ranking grid
+        // here; the independent local agreement and seam still check every preview pixel.
+        int rankingStep = Math.Min(width, height) >= 360 ? 6 : 3;
+        int coarseStep = Math.Min(current.Width, current.Height) >= 240 ? 8 : 6;
+        foreach (var guess in CoarseGuesses(current, reference, token, coarseStep))
         {
             var fit = RigidAligner.Align(current, reference, guess, token, fitShear: false);
             if (fit is not { InlierFraction: >= 0.80 } found ||
@@ -43,7 +68,7 @@ internal static class PhotoFuseRegistration
             var (sin, cos) = Math.SinCos(found.Motion.Angle);
             var transform = new PhotoFuseTransform(found.Motion.X * scale + (1 - cos) * deltaX + sin * deltaY,
                 found.Motion.Y * scale - sin * deltaX + (1 - cos) * deltaY, found.Motion.Angle);
-            var agreement = ValidateAgreement(donor, basis, width, height, transform, token);
+            var agreement = ValidateAgreement(donor, basis, width, height, transform, token, rankingStep);
             if (agreement.Fraction <= support) continue;
             support = agreement.Fraction;
             best = transform;
@@ -142,7 +167,7 @@ internal static class PhotoFuseRegistration
     }
 
     private static IReadOnlyList<VideoFrameStabilizer.Motion> CoarseGuesses(AlignmentImage donor, AlignmentImage basis,
-        CancellationToken token)
+        CancellationToken token, int step = 6)
     {
         int radius = Math.Min(24, Math.Min(donor.Width, donor.Height) / 20);
         double best = double.MaxValue;
@@ -155,8 +180,8 @@ internal static class PhotoFuseRegistration
             {
                 double error = 0;
                 int count = 0;
-                for (int y = radius + 4; y < donor.Height - radius - 4; y += 6)
-                for (int x = radius + 4; x < donor.Width - radius - 4; x += 6)
+                for (int y = radius + 4; y < donor.Height - radius - 4; y += step)
+                for (int x = radius + 4; x < donor.Width - radius - 4; x += step)
                 {
                     error += Math.Min(30, Math.Abs(donor.Pixels[y * donor.Width + x] -
                         basis.Pixels[(y + dy) * basis.Width + x + dx]));
@@ -186,8 +211,9 @@ internal static class PhotoFuseRegistration
     /// evidence of safe geometry or matching exposure/white balance. Require distributed support.
     /// </summary>
     private static (string? Reason, double Fraction) ValidateAgreement(byte[] donor, byte[] basis, int width, int height,
-        PhotoFuseTransform transform, CancellationToken token)
+        PhotoFuseTransform transform, CancellationToken token, int step = 3)
     {
+        var map = PhotoFuseSampleMap.FromPreview(transform, width, height);
         int total = 0, supported = 0, supportedTiles = 0;
         var fractions = new List<double>();
         for (int tileY = 0; tileY < 3; tileY++)
@@ -195,17 +221,13 @@ internal static class PhotoFuseRegistration
         {
             token.ThrowIfCancellationRequested();
             int count = 0, inliers = 0;
-            for (int y = height * tileY / 3 + 8; y < height * (tileY + 1) / 3 - 8; y += 3)
-            for (int x = width * tileX / 3 + 8; x < width * (tileX + 1) / 3 - 8; x += 3)
+            for (int y = height * tileY / 3 + 8; y < height * (tileY + 1) / 3 - 8; y += step)
+            for (int x = width * tileX / 3 + 8; x < width * (tileX + 1) / 3 - 8; x += step)
             {
-                var p = transform.SourceAt(x, y, width, height);
+                var p = map.At(x, y);
                 count++;
                 if (!Inside(p.X, p.Y, width, height)) continue;
-                double error = 0;
-                for (int c = 0; c < 3; c++)
-                    error = Math.Max(error, Math.Abs(Sample(donor, width, p.X, p.Y, c) -
-                        basis[(y * width + x) * 4 + c]));
-                if (error <= 18) inliers++;
+                if (RgbError(donor, width, p.X, p.Y, basis, (y * width + x) * 4) <= 18) inliers++;
             }
             if (count < 100) return ("Too few RGB holdout samples.", 0);
             fractions.Add(inliers / (double)count);
@@ -274,6 +296,22 @@ internal static class PhotoFuseRegistration
         double top = pixels[i] + (pixels[i + 4] - pixels[i]) * fx;
         double bottom = pixels[i + width * 4] + (pixels[i + width * 4 + 4] - pixels[i + width * 4]) * fx;
         return top + (bottom - top) * fy;
+    }
+
+    internal static double RgbError(byte[] pixels, int width, double x, double y, byte[] basis, int offset)
+    {
+        int ix = (int)x, iy = (int)y;
+        double fx = x - ix, fy = y - iy;
+        int top = (iy * width + ix) * 4;
+        int bottom = top + width * 4;
+        double error = 0;
+        for (int c = 0; c < 3; c++)
+        {
+            double upper = pixels[top + c] + (pixels[top + c + 4] - pixels[top + c]) * fx;
+            double lower = pixels[bottom + c] + (pixels[bottom + c + 4] - pixels[bottom + c]) * fx;
+            error = Math.Max(error, Math.Abs(upper + (lower - upper) * fy - basis[offset + c]));
+        }
+        return error;
     }
 
 }

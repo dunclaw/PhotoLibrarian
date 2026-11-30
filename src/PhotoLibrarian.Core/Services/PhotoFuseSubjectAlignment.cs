@@ -49,7 +49,7 @@ internal readonly record struct PhotoFusePatchSelection(int Frame, PhotoFuseFace
     // Include all bilinear taps, not only the center of the donor sample.
     internal bool HitsDonorFace(double x, double y, int width, int height)
     {
-        if (DonorFaces is null) return false;
+        if (DonorFaces is not { Length: > 0 }) return false;
         double left = Math.Floor(x), top = Math.Floor(y);
         foreach (var face in DonorFaces)
             if (left <= (face.X + face.Width) * width && left + 1 >= face.X * width &&
@@ -114,6 +114,7 @@ internal static class PhotoFuseSubjectAlignment
         var first = new byte[aw * ah];
         var second = new byte[first.Length];
         var valid = new bool[first.Length];
+        var initialMap = PhotoFuseSampleMap.FromPreview(initial, width, height);
         double cx = tx + (width - 1) / 2.0, cy = ty + (height - 1) / 2.0;
         for (int y = 0; y < ah; y++)
         {
@@ -122,7 +123,7 @@ internal static class PhotoFuseSubjectAlignment
             {
                 double bx = cx + (x - (aw - 1) / 2.0) * analysisScale;
                 double by = cy + (y - (ah - 1) / 2.0) * analysisScale;
-                var p = initial.SourceAt(bx, by, width, height);
+                var p = initialMap.At(bx, by);
                 if (!PhotoFuseRegistration.Inside(bx, by, width, height) ||
                     !PhotoFuseRegistration.Inside(p.X, p.Y, width, height)) continue;
                 first[y * aw + x] = Luma(donor, width, p.X, p.Y);
@@ -153,7 +154,7 @@ internal static class PhotoFuseSubjectAlignment
             new(-boxScale * (mappedX - tx) / analysisScale, -boxScale * (mappedY - ty) / analysisScale,
                 -initial.Angle, boxScale, 0)];
         var fits = new List<(PhotoFuseTransform Transform, double Error)>();
-        foreach (var seed in seeds)
+        foreach (var seed in seeds.Distinct())
         {
             var result = FitPixels(current, reference, samples, seed, selection.IsArea ? valid : null, token);
             if (result is not { Inliers: >= 0.80 } fit) continue;
@@ -198,45 +199,43 @@ internal static class PhotoFuseSubjectAlignment
         double cx = (width - 1) / 2.0, cy = (height - 1) / 2.0;
         double x = seed.X, y = seed.Y, angle = seed.Angle, logScale = Math.Log(seed.Scale), offset = 0, sigma = 12;
         int inliers = 0;
-        Span<double> jacobian = stackalloc double[parameters];
+        var matrix = new double[parameters * parameters];
+        var gradient = new double[parameters];
+        var errors = new List<double>(2048);
+        int stride = Math.Max(1, samples.Length / 2048);
         for (int iteration = 0; iteration < 30; iteration++)
         {
             token.ThrowIfCancellationRequested();
-            var matrix = new double[parameters * parameters];
-            var gradient = new double[parameters];
-            var errors = new List<double>(2048);
+            Array.Clear(matrix);
+            Array.Clear(gradient);
+            errors.Clear();
             var (sin, cos) = Math.SinCos(angle);
             double scale = Math.Exp(logScale), threshold = Math.Max(4, 4.685 * sigma);
             inliers = 0;
-            int sampleNumber = 0, stride = Math.Max(1, samples.Length / 2048);
+            int sampleNumber = 0;
             foreach (int index in samples)
             {
                 double px = index % width - cx, py = index / width - cy;
                 double rx = scale * (cos * px - sin * py), ry = scale * (sin * px + cos * py);
                 double qx = rx + x + cx, qy = ry + y + cy;
                 if (qx < 1 || qy < 1 || qx >= width - 2 || qy >= height - 2) continue;
-                int hit = (int)qy * width + (int)qx;
-                if (valid is not null && !(valid[hit] && valid[hit + 1] && valid[hit + width] && valid[hit + width + 1]))
+                int cellX = (int)qx, cellY = (int)qy;
+                int cell = cellY * width + cellX;
+                if (valid is not null && !(valid[cell] && valid[cell + 1] && valid[cell + width] && valid[cell + width + 1]))
                     continue;
-                double error = Sample(reference.Pixels, width, qx, qy) + offset - current.Pixels[index];
+                double fx = qx - cellX, fy = qy - cellY;
+                double error = Sample(reference.Pixels, width, cell, fx, fy) + offset - current.Pixels[index];
                 if (sampleNumber++ % stride == 0) errors.Add(Math.Abs(error));
                 if (Math.Abs(error) >= threshold) continue;
                 inliers++;
-                double gx = Sample(reference.GradientX, width, qx, qy);
-                double gy = Sample(reference.GradientY, width, qx, qy);
-                jacobian[0] = gx;
-                jacobian[1] = gy;
-                jacobian[2] = -gx * ry + gy * rx;
-                jacobian[3] = gx * rx + gy * ry;
-                jacobian[4] = 1;
+                double gx = Sample(reference.GradientX, width, cell, fx, fy);
+                double gy = Sample(reference.GradientY, width, cell, fx, fy);
+                double rotation = -gx * ry + gy * rx;
+                double zoom = gx * rx + gy * ry;
                 double ratio = error / threshold;
-                double weight = Math.Pow(1 - ratio * ratio, 2);
-                for (int r = 0; r < parameters; r++)
-                {
-                    gradient[r] += weight * jacobian[r] * error;
-                    for (int c = r; c < parameters; c++)
-                        matrix[r * parameters + c] += weight * jacobian[r] * jacobian[c];
-                }
+                double residual = 1 - ratio * ratio;
+                double weight = residual * residual;
+                AccumulateSimilarity(matrix, gradient, gx, gy, rotation, zoom, weight, error);
             }
             if (inliers < 80 || errors.Count == 0) return null;
             errors.Sort();
@@ -252,6 +251,33 @@ internal static class PhotoFuseSubjectAlignment
                 (Math.Abs(delta[2]) + Math.Abs(delta[3])) * Math.Max(width, height) < 0.008) break;
         }
         return new(x, y, angle, Math.Exp(logScale), inliers / (double)samples.Length);
+    }
+
+    private static void AccumulateSimilarity(double[] matrix, double[] gradient, double gx, double gy,
+        double rotation, double zoom, double weight, double error)
+    {
+        // Upper triangle of the weighted outer product for [x, y, angle, log-scale, offset].
+        double wx = weight * gx, wy = weight * gy, wr = weight * rotation, wz = weight * zoom;
+        matrix[0] += wx * gx;
+        matrix[1] += wx * gy;
+        matrix[2] += wx * rotation;
+        matrix[3] += wx * zoom;
+        matrix[4] += wx;
+        matrix[6] += wy * gy;
+        matrix[7] += wy * rotation;
+        matrix[8] += wy * zoom;
+        matrix[9] += wy;
+        matrix[12] += wr * rotation;
+        matrix[13] += wr * zoom;
+        matrix[14] += wr;
+        matrix[18] += wz * zoom;
+        matrix[19] += wz;
+        matrix[24] += weight;
+        gradient[0] += wx * error;
+        gradient[1] += wy * error;
+        gradient[2] += wr * error;
+        gradient[3] += wz * error;
+        gradient[4] += weight * error;
     }
 
     private static (bool Accepted, double Error) CheckContext(byte[] donor, byte[] basis, int width, int height,
@@ -279,19 +305,17 @@ internal static class PhotoFuseSubjectAlignment
         int top = Math.Max(0, (int)Math.Ceiling((face.Y - face.Height * padding) * height));
         int right = Math.Min(width - 1, (int)Math.Floor((face.X + face.Width * (1 + padding)) * width));
         int bottom = Math.Min(height - 1, (int)Math.Floor((face.Y + face.Height * (1 + padding)) * height));
+        var map = PhotoFuseSampleMap.FromPreview(transform, width, height);
         for (int y = top; y <= bottom; y++)
         {
             token.ThrowIfCancellationRequested();
             for (int x = left; x <= right; x++)
             {
-                var point = transform.SourceAt(x, y, width, height);
+                var point = map.At(x, y);
                 if (!PhotoFuseRegistration.Inside(point.X, point.Y, width, height) ||
                     !selection.IsAlignmentSample(x, y, point.X, point.Y, originalFaces, width, height, matchFacialPixels))
                     continue;
-                double error = 0;
-                for (int c = 0; c < 3; c++)
-                    error = Math.Max(error, Math.Abs(PhotoFuseRegistration.Sample(donor, width, point.X, point.Y, c) -
-                        basis[(y * width + x) * 4 + c]));
+                double error = PhotoFuseRegistration.RgbError(donor, width, point.X, point.Y, basis, (y * width + x) * 4);
                 total += Math.Min(40, error);
                 int sector = selection.IsArea ? selection.ContextQuadrant(x, y, width, height) : 0;
                 counts[sector]++;
@@ -318,8 +342,11 @@ internal static class PhotoFuseSubjectAlignment
     internal static bool WithinOtherFace(double x, double y, IReadOnlyList<PhotoFuseFaceBounds> faces,
         PhotoFuseFaceBounds selected, int width, int height)
     {
-        foreach (var face in faces)
+        for (int i = 0; i < faces.Count; i++)
+        {
+            var face = faces[i];
             if (face != selected && WithinFace(x, y, face, width, height)) return true;
+        }
         return false;
     }
 
@@ -328,10 +355,8 @@ internal static class PhotoFuseSubjectAlignment
             150 * PhotoFuseRegistration.Sample(pixels, width, x, y, 1) +
             77 * PhotoFuseRegistration.Sample(pixels, width, x, y, 2)) / 256);
 
-    private static double Sample(float[] pixels, int width, double x, double y)
+    private static double Sample(float[] pixels, int width, int index, double fx, double fy)
     {
-        int ix = (int)x, iy = (int)y, index = iy * width + ix;
-        double fx = x - ix, fy = y - iy;
         double top = pixels[index] + (pixels[index + 1] - pixels[index]) * fx;
         double bottom = pixels[index + width] + (pixels[index + width + 1] - pixels[index + width]) * fx;
         return top + (bottom - top) * fy;

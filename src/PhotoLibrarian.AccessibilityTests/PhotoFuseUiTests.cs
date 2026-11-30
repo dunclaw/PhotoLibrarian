@@ -140,9 +140,13 @@ internal static class PhotoFuseUiTests
                     Invoke(selectRegion);
                     await WaitAsync(() => FindInFlyout<ListView>(root, "FuseRegionDonors") is not null);
                     var donors = FindInFlyout<ListView>(root, "FuseRegionDonors")!;
-                    Check(donors.Items.OfType<PhotoFuseAreaDonor>().Select(donor => donor.FileName)
+                    Check(donors.Items.OfType<FuseAreaDonorItem>().Select(donor => donor.FileName)
                         .SequenceEqual(new[] { "donor.png", "decoy.png" }),
                         "Region picker only offers locally aligned, seam-checked shots", passed);
+                    var comparison = ((FuseAreaDonorItem)donors.Items[0]).Donor.Thumbnail;
+                    int midpoint = (comparison.Height / 2 * comparison.Width + comparison.Width / 2) * 4;
+                    Check(comparison.Original[midpoint] - comparison.Result[midpoint] > 45,
+                        "The donor comparison shows the fix before the user chooses the shot", passed);
                     donors.SelectedIndex = 0;
                     await WaitAsync(() => workspace.SelectedAreas.Count == 1 && !workspace.IsBusy);
                 }

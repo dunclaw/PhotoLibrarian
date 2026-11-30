@@ -69,8 +69,26 @@
                                TextWrapping="Wrap" VerticalAlignment="Center" />
                 </Grid>
             </DataTemplate>
-            <DataTemplate x:Key="FuseAreaDonorTemplate" x:DataType="viewModels:PhotoFuseAreaDonor">
-                <TextBlock Text="{x:Bind FileName, Mode=OneTime}" TextWrapping="Wrap" />
+            <DataTemplate x:Key="FuseAreaDonorTemplate" x:DataType="views:FuseAreaDonorItem">
+                <StackPanel Spacing="4" Padding="0,4">
+                    <TextBlock Text="{x:Bind FileName, Mode=OneTime}" TextWrapping="Wrap" />
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Uid="FuseRegionBeforeLabel" Style="{StaticResource CaptionTextBlockStyle}" />
+                            <Image Source="{x:Bind Before, Mode=OneTime}" Height="112" Stretch="Uniform"
+                                   HorizontalAlignment="Left" AutomationProperties.AccessibilityView="Raw" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock x:Uid="FuseRegionResultLabel" Style="{StaticResource CaptionTextBlockStyle}" />
+                            <Image Source="{x:Bind After, Mode=OneTime}" Height="112" Stretch="Uniform"
+                                   HorizontalAlignment="Left" AutomationProperties.AccessibilityView="Raw" />
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
             </DataTemplate>
             <Flyout x:Name="EffectsFlyout" Placement="Bottom" Closed="OnEffectsClosed">
                 <ScrollViewer MaxHeight="720" VerticalScrollBarVisibility="Auto">

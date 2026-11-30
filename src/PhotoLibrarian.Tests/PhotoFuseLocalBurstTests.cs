@@ -7,6 +7,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using PhotoLibrarian.Core.Services;
 using PhotoLibrarian.Core.Models;
 using PhotoLibrarian.ML.Services;
+using PhotoLibrarian.ViewModels;
 using Xunit;
 using Windows.Graphics.Imaging;
 
@@ -17,6 +18,37 @@ public sealed class PhotoFuseLocalBurstTests(ITestOutputHelper output)
 {
     private const int ReviewCell = 256;
     private const int ReviewWidth = ReviewCell * 3;
+
+    [Fact]
+    public async Task ReportLocalRegionSearch()
+    {
+        string? path = Environment.GetEnvironmentVariable("PHOTOLIBRARIAN_FUSE_TEST_PHOTO");
+        if (string.IsNullOrEmpty(path)) return;
+        DateTime? ReadCaptureDate(string source) => ImageMetadataReader.ReadMetadata(source)
+            .OfType<ExifSubIfdDirectory>().Select(directory =>
+                directory.TryGetDateTime(ExifDirectoryBase.TagDateTimeOriginal, out var time) ? (DateTime?)time : null)
+            .FirstOrDefault();
+        var capture = Assert.IsType<DateTime>(ReadCaptureDate(path));
+        var photos = System.IO.Directory.EnumerateFiles(Path.GetDirectoryName(path)!, "*.JPG")
+            .Where(other => !string.Equals(path, other, StringComparison.OrdinalIgnoreCase))
+            .Select(other => (Path: other, Date: ReadCaptureDate(other)))
+            .Where(item => item.Date is { } time && (time - capture).Duration() <= TimeSpan.FromMinutes(2))
+            .OrderBy(item => (item.Date!.Value - capture).Duration())
+            .Select((item, i) => new ImageEntry { Id = i + 1, FilePath = item.Path, FileName = Path.GetFileName(item.Path) })
+            .ToList();
+        Assert.NotEmpty(photos);
+        using var workspace = new PhotoFuseViewModel((_, _) => Task.FromResult(photos),
+            (_, _) => Task.FromResult<IReadOnlyList<FaceRegion>>([]), _ => Task.FromResult(new List<FaceRegion>()));
+        await workspace.StartAsync(new ImageEntry { FilePath = path, FileName = Path.GetFileName(path) });
+        Assert.NotNull(workspace.DisplayPixels);
+        foreach (var target in new PhotoFuseArea[] { new(0.40, 0.40, 0.20, 0.20), new(0.35, 0.35, 0.28, 0.28) })
+        {
+            var watch = Stopwatch.StartNew();
+            var donors = await workspace.FindAreaDonorsAsync(target);
+            output.WriteLine($"{photos.Count} local JPEG candidates; {donors.Count} compatible; {watch.Elapsed.TotalMilliseconds:F0} ms");
+        }
+    }
+
     [Fact]
     public async Task ReportLocalBurstRegistration()
     {

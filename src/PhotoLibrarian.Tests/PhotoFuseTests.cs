@@ -676,6 +676,37 @@ public sealed class PhotoFuseTests : IDisposable
     }
 
     [Fact]
+    public async Task RegionComparisonMatchesReviewAndInvalidatesCachedDonorAfterAnEdit()
+    {
+        var basis = Entry(await WriteFrameAsync("base.png", FaceFrame(1)), 1);
+        var donor = Entry(await WriteFrameAsync("clean.png", Frame()), 2);
+        using var workspace = new PhotoFuseViewModel((_, _) => Task.FromResult(new List<ImageEntry> { donor }),
+            (_, _) => Task.FromResult<IReadOnlyList<FaceRegion>>([]), _ => Task.FromResult(new List<FaceRegion>()));
+        await workspace.StartAsync(basis);
+        var area = new PhotoFuseArea(68.0 / Size, 68.0 / Size, 48.0 / Size, 48.0 / Size);
+        var shot = Assert.Single(await workspace.FindAreaDonorsAsync(area));
+        int center = (shot.Thumbnail.Height / 2 * shot.Thumbnail.Width + shot.Thumbnail.Width / 2) * 4;
+        Assert.True(shot.Thumbnail.Original[center] - shot.Thumbnail.Result[center] >= 55);
+        await workspace.SelectAreaAsync(area, shot);
+        Assert.True(workspace.HasChanges, workspace.Status);
+        Assert.Equal(Pixel(workspace.DisplayPixels!, 92, 92), shot.Thumbnail.Result.AsSpan(center, 4).ToArray());
+        await workspace.SelectAreaAsync(area, null);
+
+        await File.WriteAllTextAsync(donor.FilePath + ".xmp",
+            """
+            <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+              <rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:HasCrop="True"/>
+            </rdf:RDF>
+            """, Token);
+        Assert.Empty(await workspace.FindAreaDonorsAsync(area));
+        Assert.Contains("pending", workspace.Status);
+        await workspace.SelectAreaAsync(area, shot);
+        Assert.False(workspace.HasChanges);
+        Assert.Null(await workspace.FinishAsync());
+        Assert.Empty(System.IO.Directory.GetFiles(_folder, "*Fused*"));
+    }
+
+    [Fact]
     public async Task DiscoverySkipsUnalignablePhotosAndBadFaceSeamsWithoutOfferingBrokenChoices()
     {
         var basis = Entry(await WriteFrameAsync("base.png", Frame()), 1);

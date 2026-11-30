@@ -22,6 +22,7 @@ internal static class PhotoFuseSeamFinder
         int feather = Math.Clamp((int)Math.Min(face.Width * width, face.Height * height) / 16, 2, 8);
         var others = originalFaces.Where(other => selection.IsArea || other != face).ToArray();
         int coreMargin = feather + scale + 2;
+        var map = PhotoFuseSampleMap.FromPreview(transform, width, height);
         for (int y = 0; y < gh; y++)
         {
             token.ThrowIfCancellationRequested();
@@ -30,23 +31,28 @@ internal static class PhotoFuseSeamFinder
                 int index = y * gw + x;
                 int bx = Math.Min(region.Left + region.Width - 1, region.Left + x * scale + scale / 2);
                 int by = Math.Min(region.Top + region.Height - 1, region.Top + y * scale + scale / 2);
-                var p = transform.SourceAt(bx, by, width, height);
+                var p = map.At(bx, by);
                 protectedFace[index] = selection.DonorFace is { } sourceFace
                     ? WithinEllipse(bx, by, face, width, height, 0.90) ||
                       WithinEllipse(p.X, p.Y, sourceFace, width, height, 0.90)
                     : bx >= face.X * width - coreMargin && bx <= (face.X + face.Width) * width + coreMargin &&
                       by >= face.Y * height - coreMargin && by <= (face.Y + face.Height) * height + coreMargin;
                 original[index] = x == 0 || y == 0 || x == gw - 1 || y == gh - 1;
-                if (others.Any(other => region.Left + (x + 1) * scale > other.X * width &&
-                    region.Left + x * scale < (other.X + other.Width) * width &&
-                    region.Top + (y + 1) * scale > other.Y * height &&
-                    region.Top + y * scale < (other.Y + other.Height) * height)) original[index] = true;
+                foreach (var other in others)
+                    if (region.Left + (x + 1) * scale > other.X * width &&
+                        region.Left + x * scale < (other.X + other.Width) * width &&
+                        region.Top + (y + 1) * scale > other.Y * height &&
+                        region.Top + y * scale < (other.Y + other.Height) * height)
+                    {
+                        original[index] = true;
+                        break;
+                    }
                 for (int cy = region.Top + y * scale; cy <= Math.Min(region.Top + (y + 1) * scale - 1,
                     region.Top + region.Height - 1); cy += Math.Max(1, scale - 1))
                 for (int cx = region.Left + x * scale; cx <= Math.Min(region.Left + (x + 1) * scale - 1,
                     region.Left + region.Width - 1); cx += Math.Max(1, scale - 1))
                 {
-                    var point = transform.SourceAt(cx, cy, width, height);
+                    var point = map.At(cx, cy);
                     if (!PhotoFuseRegistration.Inside(point.X, point.Y, width, height) ||
                         selection.HitsDonorFace(point.X, point.Y, width, height))
                         original[index] = true;
@@ -60,11 +66,7 @@ internal static class PhotoFuseSeamFinder
                     protectedFace[index] = false;
                 }
                 if (!PhotoFuseRegistration.Inside(p.X, p.Y, width, height)) { errors[index] = 255; continue; }
-                double error = 0;
-                for (int c = 0; c < 3; c++)
-                    error = Math.Max(error, Math.Abs(PhotoFuseRegistration.Sample(donor, width, p.X, p.Y, c) -
-                        basis[(by * width + bx) * 4 + c]));
-                errors[index] = error;
+                errors[index] = PhotoFuseRegistration.RgbError(donor, width, p.X, p.Y, basis, (by * width + bx) * 4);
             }
         }
         // A pointwise cut can sit immediately outside changed skin and put its inward feather
@@ -135,6 +137,7 @@ internal static class PhotoFuseSeamFinder
             var alpha = new byte[distance.Length];
             int count = 0, inliers = 0;
             bool coreOpaque = true;
+            bool isArea = selection.IsArea;
             for (int y = 0; y < region.Height; y++)
             {
                 token.ThrowIfCancellationRequested();
@@ -143,24 +146,27 @@ internal static class PhotoFuseSeamFinder
                     int i = y * region.Width + x;
                     alpha[i] = (byte)(255 * Math.Clamp((distance[i] - 1) / (double)band, 0, 1));
                     int bx = region.Left + x, by = region.Top + y;
-                    var p = transform.SourceAt(bx, by, width, height);
-                    if (alpha[i] != 255 && selection.InCore(bx, by, p.X, p.Y, width, height))
+                    if (isArea && alpha[i] != 255 && PhotoFuseSubjectAlignment.WithinFace(bx, by, face, width, height))
+                    {
+                        coreOpaque = false;
+                        break;
+                    }
+                    if (isArea && alpha[i] == 0) continue;
+                    var p = map.At(bx, by);
+                    if (!isArea && alpha[i] != 255 && selection.InCore(bx, by, p.X, p.Y, width, height))
                     {
                         coreOpaque = false;
                         break;
                     }
                     if (alpha[i] == 0) continue;
                     if (!PhotoFuseRegistration.Inside(p.X, p.Y, width, height) ||
-                        selection.IsArea && (selection.HitsBaseFace(bx, by, others, width, height) ||
+                        isArea && (selection.HitsBaseFace(bx, by, others, width, height) ||
                                              selection.HitsDonorFace(p.X, p.Y, width, height)))
                         return new(null, $"The selected {subject} crosses a protected face or the donor's edge.");
                     if (alpha[i] == 255) continue;
                     count++;
-                    double error = 0;
-                    for (int c = 0; c < 3; c++)
-                        error = Math.Max(error, Math.Abs(PhotoFuseRegistration.Sample(donor, width, p.X, p.Y, c) -
-                            basis[(by * width + bx) * 4 + c]));
-                    if (error <= PhotoFuseSubjectAlignment.RgbTolerance) inliers++;
+                    if (PhotoFuseRegistration.RgbError(donor, width, p.X, p.Y, basis, (by * width + bx) * 4) <=
+                        PhotoFuseSubjectAlignment.RgbTolerance) inliers++;
                 }
                 if (!coreOpaque) break;
             }

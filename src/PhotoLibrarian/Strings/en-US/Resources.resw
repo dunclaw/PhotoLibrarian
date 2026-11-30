@@ -614,6 +614,8 @@ Backup: {3}
   <data name="FuseRegionOptions" xml:space="preserve"><value>Change the shot or restore the original region</value></data>
   <data name="FuseRegionAccessible" xml:space="preserve"><value>Replacement region {0}</value></data>
   <data name="FuseRegionDonorsName" xml:space="preserve"><value>Compatible shots for this region</value></data>
+  <data name="FuseRegionBeforeLabel.Text" xml:space="preserve"><value>Original</value></data>
+  <data name="FuseRegionResultLabel.Text" xml:space="preserve"><value>Result</value></data>
   <data name="FuseRegionBaseChanged" xml:space="preserve"><value>The original changed. Exit Photo Fuse and refresh the library.</value></data>
   <data name="FuseRegionDonorChanged" xml:space="preserve"><value>A replacement photo changed. Search for compatible shots again.</value></data>
   <data name="FuseManualFaceCanvasName" xml:space="preserve"><value>Draw a box around a face</value></data>
