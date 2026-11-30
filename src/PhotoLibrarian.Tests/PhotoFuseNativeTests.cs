@@ -7,6 +7,8 @@ using MetadataExtractor;
 using MetadataExtractor.Formats.Jpeg;
 using MetadataExtractor.Formats.Xmp;
 using PhotoLibrarian.Core.Services;
+using PhotoLibrarian.Core.Models;
+using PhotoLibrarian.ViewModels;
 using Xunit;
 
 namespace PhotoLibrarian.Tests;
@@ -19,11 +21,42 @@ public sealed class PhotoFuseNativeTests(ITestOutputHelper output) : IDisposable
     private CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task NativePngRoundTripsAdam7InputAndActualOutputMaskWithExactOutsidePixels()
+    public async Task RegionSearchChecksTenCameraSizeJpegs()
+    {
+        string basePath = Path.Combine(_folder, "base.jpg");
+        string cleanPath = Path.Combine(_folder, "clean.jpg");
+        const int width = 6000, height = 4000;
+        await WriteJpegAsync(basePath, new Pattern(width, height, replace: true));
+        await WriteJpegAsync(cleanPath, new Pattern(width, height));
+        var candidates = new List<ImageEntry>();
+        for (int i = 1; i <= 10; i++)
+        {
+            string path = Path.Combine(_folder, $"donor-{i}.jpg");
+            File.Copy(cleanPath, path);
+            candidates.Add(new ImageEntry { Id = i, FilePath = path, FileName = Path.GetFileName(path) });
+        }
+        using var workspace = new PhotoFuseViewModel((_, _) => Task.FromResult(candidates),
+            (_, _) => Task.FromResult<IReadOnlyList<FaceRegion>>([]), _ => Task.FromResult(new List<FaceRegion>()));
+        await workspace.StartAsync(new ImageEntry { FilePath = basePath, FileName = "base.jpg" });
+        var region = new PhotoFuseArea(Face.X, Face.Y, Face.Width, Face.Height);
+        foreach (var target in new[] { region, region with { X = region.X + 0.01 } })
+        {
+            var watch = Stopwatch.StartNew();
+            var donors = await workspace.FindAreaDonorsAsync(target);
+            watch.Stop();
+            output.WriteLine($"Ten 24MP JPEG candidates, {donors.Count} compatible: {watch.Elapsed.TotalMilliseconds:F0} ms");
+            Assert.True(donors.Count == 10, workspace.Status);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NativePngRoundTripsAdam7InputAndActualOutputMaskWithExactOutsidePixels(bool manual)
     {
         const int width = 3201, height = 2401;
-        var basis = new Pattern(width, height);
-        var donor = new Pattern(width, height, replace: true);
+        var basis = new Pattern(width, height, replace: manual);
+        var donor = new Pattern(width, height, replace: !manual);
         var basePath = Path.Combine(_folder, "base.png");
         var donorPath = Path.Combine(_folder, "donor.png");
         TileCodecFeasibility.Encode(basis, basePath, ProbeImageFormat.Png, Token);
@@ -44,7 +77,7 @@ public sealed class PhotoFuseNativeTests(ITestOutputHelper output) : IDisposable
             """;
         File.WriteAllText(sidecar, packet);
         using var session = await PrepareAsync(basePath, donorPath);
-        var preview = await PreviewAsync(session);
+        var preview = await PreviewAsync(session, manual);
         Assert.Equal(1600, session.Width);
         string saved = PhotoFuseTests.SavedPath(await session.ExportAsync(preview, _folder, true, Token));
         using var decoded = new WicTileSource(saved);
@@ -63,8 +96,10 @@ public sealed class PhotoFuseNativeTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(hashes, sources.RootElement.EnumerateArray().Select(s => s.GetProperty("Sha256").GetString()));
         Assert.Equal(new[] { "base.png", "donor.png" },
             sources.RootElement.EnumerateArray().Select(s => s.GetProperty("Name").GetString()));
-        var regions = JsonSerializer.Deserialize<PhotoFuseNativeComposer.NativeRegion[]>(
-            xmp.GetPropertyString(ns, "Regions")!)!;
+        string regionJson = xmp.GetPropertyString(ns, "Regions")!;
+        using var description = JsonDocument.Parse(regionJson);
+        Assert.Equal(manual ? "Region" : "Face", description.RootElement[0].GetProperty("Kind").GetString());
+        var regions = JsonSerializer.Deserialize<PhotoFuseNativeComposer.NativeRegion[]>(regionJson)!;
         var region = Assert.Single(regions);
         Assert.Equal(1, region.Frame);
         var reviewed = Assert.Single(preview.Regions);
@@ -101,6 +136,9 @@ public sealed class PhotoFuseNativeTests(ITestOutputHelper output) : IDisposable
                 byte alpha = x >= region.Left && x < region.Left + region.Width &&
                     y >= region.Top && y < region.Top + region.Height
                     ? mask[(y - region.Top) * region.Width + x - region.Left] : (byte)0;
+                if (manual && x >= Face.X * width && x <= (Face.X + Face.Width) * width &&
+                    y >= Face.Y * height && y <= (Face.Y + Face.Height) * height)
+                    matches &= alpha == 255;
                 if (alpha == 0)
                 {
                     if (!row.AsSpan(i, 4).SequenceEqual(original.AsSpan(i, 4))) matches = false;
@@ -124,6 +162,14 @@ public sealed class PhotoFuseNativeTests(ITestOutputHelper output) : IDisposable
         }
         int cx = (int)((Face.X + Face.Width / 2) * width), cy = (int)((Face.Y + Face.Height / 2) * height);
         Assert.Equal(255, mask[(cy - region.Top) * region.Width + cx - region.Left]);
+        if (manual)
+        {
+            byte[] repaired = new byte[4];
+            decoded.Read(new(cx, cy, 1, 1), repaired, Token);
+            int beforeError = Math.Abs(basis.Level(cx, cy, 0) - donor.Level(cx, cy, 0));
+            int afterError = Math.Abs(repaired[0] - donor.Level(cx, cy, 0));
+            Assert.True(beforeError >= 50 && afterError <= 1, $"The selected clean shot improved error from {beforeError} to {afterError}.");
+        }
         Assert.True(untouched > width * height / 2 && feather > 0 && different > 100);
         Assert.Equal(hashes, new[] { await HashAsync(basePath), await HashAsync(donorPath) });
         Assert.Equal(packet, File.ReadAllText(sidecar));
@@ -192,9 +238,11 @@ public sealed class PhotoFuseNativeTests(ITestOutputHelper output) : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task RefusesPreviewHiddenNativeMismatchAndPreservesReviewForRetry(bool onlyFeather)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task RefusesPreviewHiddenNativeMismatchAndPreservesReviewForRetry(bool onlyFeather, bool manual)
     {
         const int width = 3200, height = 2400;
         var basePath = Path.Combine(_folder, "base.png");
@@ -209,7 +257,7 @@ public sealed class PhotoFuseNativeTests(ITestOutputHelper output) : IDisposable
                 donorPath, ProbeImageFormat.Png, Token);
             using (var clean = await PrepareAsync(basePath, donorPath))
             {
-                var region = Assert.Single((await PreviewAsync(clean)).Regions);
+                var region = Assert.Single((await PreviewAsync(clean, manual)).Regions);
                 var alpha = PhotoFuseNativeComposer.ReadMask(region);
                 checker = (x, y) => NearPartialAlpha(alpha, region, x / 2, y / 2);
             }
@@ -218,7 +266,7 @@ public sealed class PhotoFuseNativeTests(ITestOutputHelper output) : IDisposable
         TileCodecFeasibility.Encode(new Pattern(width, height, replace: true, phaseLocked: true, change: 10, checker: checker),
             donorPath, ProbeImageFormat.Png, Token);
         using var session = await PrepareAsync(basePath, donorPath);
-        var preview = await PreviewAsync(session);
+        var preview = await PreviewAsync(session, manual);
         var review = preview.CopyPixels();
         var result = await session.ExportAsync(preview, _folder, true, Token);
         Assert.Null(result.FilePath);
@@ -237,8 +285,10 @@ public sealed class PhotoFuseNativeTests(ITestOutputHelper output) : IDisposable
         return false;
     }
 
-    [Fact]
-    public async Task CanceledAndChangedSidecarExportsDoNotPublishOrLeaveStagingFiles()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CanceledAndChangedSidecarExportsDoNotPublishOrLeaveStagingFiles(bool manual)
     {
         const int width = 3200, height = 2400;
         var basePath = Path.Combine(_folder, "base.png");
@@ -246,7 +296,7 @@ public sealed class PhotoFuseNativeTests(ITestOutputHelper output) : IDisposable
         TileCodecFeasibility.Encode(new Pattern(width, height), basePath, ProbeImageFormat.Png, Token);
         TileCodecFeasibility.Encode(new Pattern(width, height, replace: true), donorPath, ProbeImageFormat.Png, Token);
         using var session = await PrepareAsync(basePath, donorPath);
-        var preview = await PreviewAsync(session);
+        var preview = await PreviewAsync(session, manual);
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Token);
         using var watcher = new FileSystemWatcher(_folder, ".photolibrarian-fuse-*");
         watcher.Created += (_, _) => cancel.Cancel();
@@ -268,9 +318,12 @@ public sealed class PhotoFuseNativeTests(ITestOutputHelper output) : IDisposable
         return result.Session;
     }
 
-    private async Task<PhotoFusePreview> PreviewAsync(PhotoFuseSession session)
+    private async Task<PhotoFusePreview> PreviewAsync(PhotoFuseSession session, bool manual = false)
     {
-        var result = await session.TryPreviewFacesAsync([new(1, Face, Face)], Token, [Face, Neighbor]);
+        var area = new PhotoFuseArea(Face.X, Face.Y, Face.Width, Face.Height);
+        var result = manual
+            ? await session.TryPreviewSelectionsAsync([], [new(1, area, [Neighbor])], Token, [Neighbor])
+            : await session.TryPreviewFacesAsync([new(1, Face, Face)], Token, [Face, Neighbor]);
         Assert.True(result.Preview is not null, result.Rejection);
         return result.Preview;
     }

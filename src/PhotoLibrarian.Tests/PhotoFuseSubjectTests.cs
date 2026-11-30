@@ -51,6 +51,37 @@ public sealed class PhotoFuseSubjectTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void RegionMeasuresLocalMotionAndRejectsProtectedOrUncoveredCore()
+    {
+        var basis = PhotoFuseTests.Frame();
+        var expected = new PhotoFuseTransform(4, -2, 0.035, 0.035);
+        var donor = PhotoFuseTests.Frame(expected.X, expected.Y, expected.Angle, 1 + expected.ScaleDelta);
+        Change(donor, 225, 0, Size - 225, Size);
+        Change(basis, 100, 100, 20, 20);
+        Assert.False(PhotoFuseRegistration.TryRegister(donor, basis, Size, Size, Token).Accepted);
+        var selection = new PhotoFusePatchSelection(1, Face(80, 80, 64), null, []);
+        var watch = Stopwatch.StartNew();
+        var result = PhotoFuseSubjectComposer.BuildPatch([basis, donor], Size, Size, selection, null, [], Token);
+        Assert.True(result.Patch is not null, result.Rejection);
+        double error = new[] { (80, 80), (144, 80), (80, 144), (144, 144) }.Max(corner =>
+        {
+            var actual = result.Patch.Transform.SourceAt(corner.Item1, corner.Item2, Size, Size);
+            var wanted = expected.SourceAt(corner.Item1, corner.Item2, Size, Size);
+            return Math.Sqrt(Math.Pow(actual.X - wanted.X, 2) + Math.Pow(actual.Y - wanted.Y, 2));
+        });
+        output.WriteLine($"Region landmark error: {error:F3}px, {watch.ElapsedMilliseconds}ms");
+        Assert.InRange(error, 0, 0.5);
+
+        var crossed = PhotoFuseSubjectComposer.BuildPatch([basis, donor], Size, Size,
+            selection, null, [Face(100, 100, 24)], Token);
+        Assert.Null(crossed.Patch);
+        var donorFace = selection with { DonorFaces = [Face(100, 100, 24)] };
+        Assert.Null(PhotoFuseSubjectComposer.BuildPatch([basis, donor], Size, Size, donorFace, null, [], Token).Patch);
+        var edge = selection with { Target = Face(0, 80, 64) };
+        Assert.Null(PhotoFuseSubjectComposer.BuildPatch([basis, donor], Size, Size, edge, null, [], Token).Patch);
+    }
+
+    [Fact]
     public void PoseReplacementUsesSurroundingContextAndLeavesOtherFacesExactlyOriginal()
     {
         var basis = PhotoFuseTests.Frame();

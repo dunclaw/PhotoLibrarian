@@ -16,17 +16,17 @@ using Windows.Storage.Streams;
 
 namespace PhotoLibrarian.Core.Services;
 
-/// <summary>Immutable review pixels and the accepted face choices used for native-size export.</summary>
+/// <summary>Immutable review pixels and the accepted patch choices used for native-size export.</summary>
 public sealed class PhotoFusePreview
 {
     internal PhotoFuseSession Owner { get; }
     internal byte[] Pixels { get; }
     internal PhotoFuseRegion[] Regions { get; }
     internal string Provenance { get; }
-    internal PhotoFuseFaceReview? FaceReview { get; }
+    internal PhotoFuseReview? Review { get; }
     internal PhotoFusePreview(PhotoFuseSession owner, byte[] pixels, PhotoFuseRegion[] regions, string provenance,
-        PhotoFuseFaceReview? faceReview) =>
-        (Owner, Pixels, Regions, Provenance, FaceReview) = (owner, pixels, regions, provenance, faceReview);
+        PhotoFuseReview? review) =>
+        (Owner, Pixels, Regions, Provenance, Review) = (owner, pixels, regions, provenance, review);
     public byte[] CopyPixels() => (byte[])Pixels.Clone();
 }
 
@@ -39,6 +39,34 @@ public sealed class PhotoFuseSession : IDisposable
     public sealed record Preparation(PhotoFuseSession? Session, string? Rejection);
     public sealed record Rendering(PhotoFusePreview? Preview, string? Rejection);
     public sealed record ExportResult(string? FilePath, string? Rejection);
+    public sealed record AreaThumbnail(int Width, int Height, byte[] Original, byte[] Result);
+    public sealed record AreaCandidate(AreaThumbnail? Thumbnail, string? Rejection);
+
+    // Discovery snapshots do not own file leases. Choosing a donor still opens fresh
+    // leases and checks source hashes, edit metadata and the full preview before acceptance.
+    public sealed class SearchFrame
+    {
+        internal SearchFrame(byte[] pixels, string hash, uint sourceWidth, uint sourceHeight,
+            int width, int height, PhotoFuseTransform? hint) =>
+            (Pixels, Hash, SourceWidth, SourceHeight, Width, Height, Hint) =
+            (pixels, hash, sourceWidth, sourceHeight, width, height, hint);
+
+        internal byte[] Pixels { get; }
+        public string Hash { get; }
+        public int ByteCount => Pixels.Length;
+        internal uint SourceWidth { get; }
+        internal uint SourceHeight { get; }
+        internal int Width { get; }
+        internal int Height { get; }
+        internal PhotoFuseTransform? Hint { get; }
+
+        public SearchFrame WithSearchHint(SearchFrame basis, CancellationToken token) =>
+            SourceWidth == basis.SourceWidth && SourceHeight == basis.SourceHeight
+                ? new(Pixels, Hash, SourceWidth, SourceHeight, Width, Height,
+                    PhotoFuseRegistration.FindSearchHint(Pixels, basis.Pixels, Width, Height, token))
+                : this;
+    }
+
     public const int MaximumDimension = 1600;
     // Frame count is determined by decoded memory, not the number of nearby photos searched.
     public const long MaximumFrameBytes = 192L * 1024 * 1024;
@@ -177,7 +205,7 @@ public sealed class PhotoFuseSession : IDisposable
                 {
                     if (subjectMode)
                     {
-                        // Search-only hint: rendering requires a separately measured face transform.
+                        // Search-only hint: rendering requires a separately measured local transform.
                         searchHint = await Task.Run(() => PhotoFuseRegistration.FindSearchHint(
                             pixels, session._frames[0], width, height, token), token);
                         registration = searchHint ?? default;
@@ -282,10 +310,36 @@ public sealed class PhotoFuseSession : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (index < 0 || index >= _frames.Count) throw new ArgumentOutOfRangeException(nameof(index));
+        if (index == 0)
+        {
+            token.ThrowIfCancellationRequested();
+            return Task.FromResult((byte[])_frames[0].Clone());
+        }
         if (_subjectMode && index != 0)
             throw new InvalidOperationException("Search coordinate hints are not accepted donor image alignments.");
         return Task.Run(() => PhotoFuseComposer.AlignedPreview(_frames[index], _frames[0],
             _transforms[index], Width, Height, token), token);
+    }
+
+    public SearchFrame GetSearchFrame(int index)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return new(_frames[index], _hashes[index], SourceWidth, SourceHeight, Width, Height, _searchHints[index]);
+    }
+
+    public static AreaCandidate CheckArea(SearchFrame basis, SearchFrame donor, PhotoFuseArea area,
+        IReadOnlyList<PhotoFuseFaceBounds> originalFaces, PhotoFuseFaceBounds[] donorFaces,
+        CancellationToken token = default)
+    {
+        if (basis.SourceWidth != donor.SourceWidth || basis.SourceHeight != donor.SourceHeight)
+            return new(null, "All shots must have identical oriented source dimensions.");
+        var selection = new PhotoFusePatchSelection(1, area.Bounds, null, donorFaces);
+        var check = PhotoFuseSubjectComposer.BuildPatch([basis.Pixels, donor.Pixels], basis.Width, basis.Height,
+            selection, donor.Hint, originalFaces, token);
+        return check.Patch is { } patch
+            ? new(PhotoFuseSubjectComposer.CreateAreaThumbnail(basis.Pixels, donor.Pixels,
+                basis.Width, basis.Height, selection.Target, patch, token), null)
+            : new(null, check.Rejection);
     }
 
     public string? CheckRegions(IReadOnlyList<PhotoFuseRegion> regions, CancellationToken token = default)
@@ -323,22 +377,31 @@ public sealed class PhotoFuseSession : IDisposable
     }
 
     public Task<Rendering> TryPreviewFacesAsync(IReadOnlyList<PhotoFuseFaceSelection> selections,
-        CancellationToken token = default, IReadOnlyList<PhotoFuseFaceBounds>? originalFaces = null)
+        CancellationToken token = default, IReadOnlyList<PhotoFuseFaceBounds>? originalFaces = null) =>
+        TryPreviewSelectionsAsync(selections, [], token, originalFaces);
+
+    public Task<Rendering> TryPreviewSelectionsAsync(IReadOnlyList<PhotoFuseFaceSelection> faceSelections,
+        IReadOnlyList<PhotoFuseAreaSelection> areaSelections, CancellationToken token = default,
+        IReadOnlyList<PhotoFuseFaceBounds>? originalFaces = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (!_subjectMode)
-            return Task.FromResult(new Rendering(null, "Open a face replacement workspace before previewing independently aligned faces."));
-        var snapshot = selections.ToArray();
+            return Task.FromResult(new Rendering(null, "Open a locally aligned replacement workspace before previewing selections."));
+        var snapshot = faceSelections.Select(face => (PhotoFusePatchSelection)face)
+            .Concat(areaSelections.Select(AreaPatch)).ToArray();
         var faces = originalFaces?.ToArray() ?? [];
-        if (snapshot.Length == 0) return Task.FromResult(new Rendering(null, "Choose at least one face replacement."));
+        if (snapshot.Length == 0) return Task.FromResult(new Rendering(null, "Choose at least one replacement."));
         return Task.Run(() =>
         {
-            var result = PhotoFuseSubjectComposer.TryRender(_frames, Width, Height, snapshot, _searchHints, faces, token);
+            var result = PhotoFuseSubjectComposer.TryRenderSelections(_frames, Width, Height, snapshot, _searchHints, faces, token);
             return result.Pixels is { } pixels
                 ? AcceptPreview(pixels, result.Regions, new(snapshot, faces, result.MatchFacialPixels!))
                 : new Rendering(null, result.Rejection);
         }, token);
     }
+
+    private static PhotoFusePatchSelection AreaPatch(PhotoFuseAreaSelection selection) =>
+        new(selection.Frame, selection.Area.Bounds, null, selection.DonorFaces.ToArray());
 
     public async Task<ExportResult> ExportAsync(PhotoFusePreview preview, string folder, bool confirmed,
         CancellationToken token = default)
@@ -410,7 +473,7 @@ public sealed class PhotoFuseSession : IDisposable
 
     private async Task<NativeEncoding> EncodeNativeAsync(PhotoFusePreview preview, FileStream output, CancellationToken token)
     {
-        var review = preview.FaceReview ?? throw new InvalidOperationException("The selected faces were not reviewed.");
+        var review = preview.Review ?? throw new InvalidOperationException("The selections were not reviewed.");
         var decoded = await DecodeNativeAsync(0, token);
         using var basis = decoded.Bitmap;
         if (basis is null) return new(null, decoded.Rejection);
@@ -441,9 +504,9 @@ public sealed class PhotoFuseSession : IDisposable
                 }
             }
         }
-        string provenance = CreateXmp([], regions);
+        string provenance = CreateXmp([], review, regions);
         if (Encoding.UTF8.GetByteCount(provenance) > MaximumLineageBytes)
-            return new(null, "The full-resolution composite exceeds the portable metadata budget. Restore some faces to their originals.");
+            return new(null, "The full-resolution composite exceeds the portable metadata budget. Restore some replacements to their originals.");
         basis.DpiX = basis.DpiY = 96;
         await EncodeAsync(output, null, basis, token);
         return new(provenance, null);
@@ -494,22 +557,24 @@ public sealed class PhotoFuseSession : IDisposable
         file.Flush(true);
     }
 
-    internal Rendering AcceptPreview(byte[] pixels, PhotoFuseRegion[] regions, PhotoFuseFaceReview? review = null)
+    internal Rendering AcceptPreview(byte[] pixels, PhotoFuseRegion[] regions, PhotoFuseReview? review = null)
     {
-        string provenance = CreateXmp(regions);
+        string provenance = CreateXmp(regions, review);
         if (Encoding.UTF8.GetByteCount(provenance) > MaximumLineageBytes)
-            return new(null, "The composite exceeds the portable metadata budget. Restore some faces to their originals.");
+            return new(null, "The composite exceeds the portable metadata budget. Restore some replacements to their originals.");
         return new(new PhotoFusePreview(this, pixels, regions, provenance, review), null);
     }
 
-    private string CreateXmp(IReadOnlyList<PhotoFuseRegion> regions,
+    private string CreateXmp(IReadOnlyList<PhotoFuseRegion> regions, PhotoFuseReview? review,
         IReadOnlyList<PhotoFuseNativeComposer.NativeRegion>? nativeRegions = null)
     {
         var xmp = XmpMetaFactory.Create();
         XmpMetaFactory.SchemaRegistry.RegisterNamespace(ProvenanceNamespace, "plfuse");
         xmp.SetProperty(ProvenanceNamespace, "Version", nativeRegions is not null ? "3" : _subjectMode ? "2" : "1");
-        xmp.SetProperty(ProvenanceNamespace, "State", _subjectMode
-            ? "Baked composite; manually selected independently aligned faces" : "Baked composite; manually selected regions");
+        xmp.SetProperty(ProvenanceNamespace, "State", review?.Selections.Any(selection => selection.IsArea) == true
+            ? "Baked composite; manually selected independently aligned replacements"
+            : _subjectMode ? "Baked composite; manually selected independently aligned faces"
+                : "Baked composite; manually selected regions");
         xmp.SetProperty(ProvenanceNamespace, "TransformConvention", nativeRegions is null
             ? "Donor-to-base similarity around ((width-1)/2,(height-1)/2); X/Y pixels; Angle radians; Scale=1+ScaleDelta"
             : "Base-to-donor affine in oriented native pixel centers; sx=XX*x+XY*y+X; sy=YX*x+YY*y+Y");
@@ -519,14 +584,16 @@ public sealed class PhotoFuseSession : IDisposable
                 Transform = _subjectMode ? _searchHints[i] : _transforms[i],
                 TransformPurpose = _subjectMode ? "Search coordinate hint only" : "Frame alignment" })));
         xmp.SetProperty(ProvenanceNamespace, "Regions", nativeRegions is not null ?
-            JsonSerializer.Serialize(nativeRegions.Select(region => new
+            JsonSerializer.Serialize(nativeRegions.Select((region, index) => new
             {
                 region.Frame, region.Left, region.Top, region.Width, region.Height, region.Transform,
+                Kind = review!.Selections[index].IsArea ? "Region" : "Face",
                 MaskEncoding = "zlib/base64 alpha8 row-major", region.Mask
-            })) : JsonSerializer.Serialize(regions.Select(region => new
+            })) : JsonSerializer.Serialize(regions.Select((region, index) => new
         {
             region.Frame, region.Left, region.Top, region.Width, region.Height,
             Transform = region.SubjectTransform,
+            Kind = review is not null && !review.Selections[index].IsArea ? "Face" : "Region",
             MaskEncoding = region.CompressedMask is null ? "Rectangle" : "zlib/base64 alpha8 row-major",
             Mask = region.CompressedMask
         })));

@@ -9,10 +9,15 @@ using PhotoLibrarian.Services;
 namespace PhotoLibrarian.ViewModels;
 
 public sealed record PhotoFuseReplacement(ImageEntry Image, FaceRegion Face, string Hash);
+public sealed record PhotoFuseAreaDonor(ImageEntry Image, string Hash, IReadOnlyList<PhotoFuseFaceBounds> Faces,
+    PhotoFuseSession.AreaThumbnail Thumbnail)
+{
+    public string FileName => Image.FileName;
+}
 
 /// <summary>
-/// A viewer workspace. Discovery leases/decodes one pair at a time; only selected donor pixels
-/// are retained for review. All final sources are re-registered and checked against discovery hashes.
+/// A viewer workspace. Discovery reuses bounded, read-only burst snapshots. Accepted sources
+/// are reopened and checked against discovery hashes before rendering with fresh read leases.
 /// </summary>
 public partial class PhotoFuseViewModel : ObservableObject, IDisposable
 {
@@ -21,7 +26,9 @@ public partial class PhotoFuseViewModel : ObservableObject, IDisposable
     private readonly Func<ImageEntry, Task<List<FaceRegion>>> _faces;
     private readonly Dictionary<long, List<PhotoFuseReplacement>> _replacements = [];
     private readonly Dictionary<long, PhotoFuseReplacement> _selected = [];
+    private readonly Dictionary<PhotoFuseArea, PhotoFuseAreaDonor> _selectedAreas = [];
     private CancellationTokenSource? _cancellation;
+    private CancellationTokenSource? _areaSearchCancellation;
     private CancellationTokenSource? _saveCancellation;
     private PhotoFuseSession? _session;
     private PhotoFusePreview? _preview;
@@ -29,11 +36,34 @@ public partial class PhotoFuseViewModel : ObservableObject, IDisposable
     private string? _baseHash;
     private Task _operation = Task.CompletedTask;
     private byte[]? _basePixels;
+    private PhotoFuseSession.SearchFrame? _searchBasis;
+    private SourceStamp _basisStamp;
+    private readonly Dictionary<string, CachedFrame> _searchFrames = new(StringComparer.OrdinalIgnoreCase);
+    private long _searchFrameBytes;
+
+    private readonly record struct FileStamp(long Length, DateTime WriteTime)
+    {
+        internal static FileStamp Capture(string path)
+        {
+            var file = new FileInfo(path);
+            return file.Exists ? new(file.Length, file.LastWriteTimeUtc) : new(-1, default);
+        }
+    }
+
+    private readonly record struct SourceStamp(FileStamp Photo, FileStamp Sidecar, FileStamp ExtendedSidecar)
+    {
+        internal static SourceStamp Capture(string path) =>
+            new(FileStamp.Capture(path), FileStamp.Capture(Path.ChangeExtension(path, ".xmp")), FileStamp.Capture(path + ".xmp"));
+    }
+
+    private sealed record CachedFrame(SourceStamp Stamp, PhotoFuseSession.SearchFrame Frame);
+    private sealed record AreaCheck(PhotoFuseAreaDonor? Donor, string? Rejection);
     public ObservableCollection<FaceRegion> Faces { get; } = [];
     public byte[]? DisplayPixels { get; private set; }
     public int Width { get; private set; }
     public int Height { get; private set; }
-    public bool HasChanges => _selected.Count != 0;
+    public bool HasChanges => _selected.Count != 0 || _selectedAreas.Count != 0;
+    public IReadOnlyCollection<PhotoFuseArea> SelectedAreas => _selectedAreas.Keys;
     public event EventHandler? DisplayChanged;
 
     [ObservableProperty]
@@ -69,6 +99,7 @@ public partial class PhotoFuseViewModel : ObservableObject, IDisposable
             Status = PhotoFuseStrings.Get("FuseFindingFaces");
             var basis = _basis ?? throw new InvalidOperationException("Open a photo first.");
             // Validate the base before scanning; no writes to invalid/pending-edit sources.
+            var basisStamp = SourceStamp.Capture(basis.FilePath);
             var prepared = await PhotoFuseSession.TryPrepareFacesAsync([basis.FilePath], token);
             if (prepared.Session is not { } initial)
             {
@@ -82,6 +113,8 @@ public partial class PhotoFuseViewModel : ObservableObject, IDisposable
                 _baseHash = initial.SourceHashes[0];
                 Width = initial.Width;
                 Height = initial.Height;
+                _searchBasis = initial.GetSearchFrame(0);
+                _basisStamp = basisStamp;
                 _basePixels = await initial.GetAlignedFrameAsync(0, token);
             }
             IReadOnlyList<FaceRegion> faces;
@@ -121,6 +154,7 @@ public partial class PhotoFuseViewModel : ObservableObject, IDisposable
                         scanWarning ??= ex.Message;
                         donorFaces = await _faces(image);
                     }
+                    var stamp = SourceStamp.Capture(image.FilePath);
                     var preparation = await PhotoFuseSession.TryPrepareFacesAsync([basis.FilePath, image.FilePath], token);
                     if (preparation.Session is not { } pair)
                     {
@@ -131,6 +165,7 @@ public partial class PhotoFuseViewModel : ObservableObject, IDisposable
                     using var pairLease = pair;
                     if (pair.SourceHashes[0] != _baseHash)
                         throw new IOException("The original photo changed during discovery.");
+                    RememberSearchFrame(image.FilePath, stamp, pair.GetSearchFrame(1));
                     bool hasMatch = false;
                     foreach (var face in Faces)
                     {
@@ -183,27 +218,211 @@ public partial class PhotoFuseViewModel : ObservableObject, IDisposable
     public IReadOnlyList<PhotoFuseReplacement> GetReplacements(FaceRegion face) =>
         _replacements.TryGetValue(face.Id, out var list) ? list : [];
 
+    public async Task<IReadOnlyList<PhotoFuseAreaDonor>> FindAreaDonorsAsync(PhotoFuseArea area)
+    {
+        if (!IsActive || IsBusy || _basePixels is null || _basis is not { } basis) return [];
+        using var search = CancellationTokenSource.CreateLinkedTokenSource(_cancellation!.Token);
+        _areaSearchCancellation = search;
+        var task = FindAreaDonorsCoreAsync(basis, area, search.Token);
+        _operation = task;
+        try { return await task; }
+        finally { _areaSearchCancellation = null; }
+    }
+
+    public bool CancelAreaSearch()
+    {
+        if (_areaSearchCancellation is not { } search) return false;
+        search.Cancel();
+        return true;
+    }
+
+    private async Task<IReadOnlyList<PhotoFuseAreaDonor>> FindAreaDonorsCoreAsync(
+        ImageEntry basis, PhotoFuseArea area, CancellationToken token)
+    {
+        IsBusy = true;
+        try
+        {
+            Status = PhotoFuseStrings.Get("FuseRegionFinding");
+            var protectedFaces = Faces.Select(PhotoFuseFaceBounds.From).ToArray();
+            if (area.GetRejection(Width, Height, protectedFaces) is { } invalid)
+            {
+                Status = PhotoFuseStrings.Format("FuseReplacementFailed", invalid);
+                return [];
+            }
+            var photos = await _nearby(basis, token);
+            var source = _searchBasis!;
+            var basisStamp = SourceStamp.Capture(basis.FilePath);
+            if (basisStamp != _basisStamp)
+            {
+                var preparation = await PhotoFuseSession.TryPrepareFacesAsync([basis.FilePath], token);
+                if (preparation.Session is not { } reopened)
+                {
+                    Status = PhotoFuseStrings.Format("FusePreparingFailed", preparation.Rejection);
+                    return [];
+                }
+                using (reopened)
+                {
+                    if (reopened.SourceHashes[0] != _baseHash)
+                    {
+                        Status = PhotoFuseStrings.Get("FuseRegionBaseChanged");
+                        return [];
+                    }
+                    source = _searchBasis = reopened.GetSearchFrame(0);
+                    _basisStamp = basisStamp;
+                }
+            }
+
+            var results = new AreaCheck[photos.Count];
+            int processed = 0;
+            // Give local fitting more workers than the decoder, which can allocate at source size.
+            using var decoders = new SemaphoreSlim(4);
+            var work = new ParallelOptions
+            {
+                CancellationToken = token,
+                MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 1, 12),
+                TaskScheduler = TaskScheduler.Default
+            };
+            int reported = 0;
+            IProgress<int> progress = new Progress<int>(count =>
+            {
+                if (IsBusy && !token.IsCancellationRequested && count > reported)
+                {
+                    Status = PhotoFuseStrings.Format("FuseSearching", count, photos.Count);
+                    reported = count;
+                }
+            });
+            await Parallel.ForAsync(0, photos.Count, work, async (i, ct) =>
+            {
+                results[i] = await CheckAreaDonorAsync(photos[i], source, area, protectedFaces, decoders, ct);
+                progress.Report(Interlocked.Increment(ref processed));
+            });
+            token.ThrowIfCancellationRequested();
+            reported = photos.Count;
+            if (SourceStamp.Capture(basis.FilePath) != basisStamp)
+            {
+                Status = PhotoFuseStrings.Get("FuseRegionBaseChanged");
+                return [];
+            }
+            var donors = results.Select(result => result.Donor).OfType<PhotoFuseAreaDonor>().ToArray();
+            string? lastRejection = results.LastOrDefault(result => result.Rejection is not null)?.Rejection;
+            Status = PhotoFuseStrings.Format("FuseRegionSearchComplete", donors.Length, photos.Count - donors.Length);
+            if (donors.Length == 0 && lastRejection is not null)
+                Status += " " + PhotoFuseStrings.Format("FuseLastSkip", lastRejection);
+            return donors;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            Status = PhotoFuseStrings.Get("FuseRegionSearchCanceled");
+            return [];
+        }
+        catch (Exception ex)
+        {
+            Status = PhotoFuseStrings.Format("FusePreparingFailed", ex.Message);
+            Core.Diagnostics.DebugLog.WriteLine($"Photo Fuse region discovery: {ex}");
+            return [];
+        }
+        finally { IsBusy = false; }
+    }
+
+    private async Task<AreaCheck> CheckAreaDonorAsync(ImageEntry image, PhotoFuseSession.SearchFrame basis,
+        PhotoFuseArea area, PhotoFuseFaceBounds[] protectedFaces, SemaphoreSlim decoders, CancellationToken token)
+    {
+        try
+        {
+            string path = image.FilePath;
+            var stamp = SourceStamp.Capture(path);
+            PhotoFuseSession.SearchFrame? frame = null;
+            lock (_searchFrames)
+            {
+                if (_searchFrames.TryGetValue(path, out var cached) && cached.Stamp == stamp)
+                    frame = cached.Frame;
+            }
+            if (frame is null)
+            {
+                await decoders.WaitAsync(token);
+                try
+                {
+                    var preparation = await PhotoFuseSession.TryPrepareFacesAsync([path], token);
+                    if (preparation.Session is not { } single) return new(null, preparation.Rejection);
+                    using (single) frame = single.GetSearchFrame(0);
+                }
+                finally { decoders.Release(); }
+                frame = frame.WithSearchHint(basis, token);
+                RememberSearchFrame(path, stamp, frame);
+            }
+            var faces = (await _faces(image)).Where(PhotoFuseFaceMatcher.IsValid)
+                .Select(PhotoFuseFaceBounds.From).ToArray();
+            token.ThrowIfCancellationRequested();
+            var candidate = PhotoFuseSession.CheckArea(basis, frame, area, protectedFaces, faces, token);
+            if (SourceStamp.Capture(path) != stamp) return new(null, PhotoFuseStrings.Get("FuseRegionDonorChanged"));
+            return candidate.Thumbnail is { } preview
+                ? new(new(image, frame.Hash, Array.AsReadOnly(faces), preview), null)
+                : new(null, candidate.Rejection);
+        }
+        catch (Exception ex) when (ex is IOException or NotSupportedException or ArgumentException or
+            MetadataExtractor.ImageProcessingException or XmpCore.XmpException or
+            System.Runtime.InteropServices.COMException)
+        {
+            Core.Diagnostics.DebugLog.WriteLine($"Photo Fuse rejected {image.FileName}: {ex}");
+            return new(null, $"{image.FileName}: {ex.Message}");
+        }
+    }
+
+    private void RememberSearchFrame(string path, SourceStamp stamp, PhotoFuseSession.SearchFrame frame)
+    {
+        if (SourceStamp.Capture(path) != stamp) return;
+        lock (_searchFrames)
+        {
+            if (_searchFrames.Remove(path, out var old)) _searchFrameBytes -= old.Frame.ByteCount;
+            if (_searchFrameBytes + frame.ByteCount > PhotoFuseSession.MaximumFrameBytes * 2 / 3) return;
+            _searchFrames.Add(path, new(stamp, frame));
+            _searchFrameBytes += frame.ByteCount;
+        }
+    }
+
     public Task SelectAsync(FaceRegion face, PhotoFuseReplacement? replacement)
     {
         if (!IsActive || IsBusy) throw new InvalidOperationException("Wait for Photo Fuse to finish preparing.");
         if (!Faces.Contains(face) || (replacement is not null && !GetReplacements(face).Contains(replacement)))
             throw new ArgumentException("Choose a replacement offered for this face.");
-        return _operation = SelectCoreAsync(face, replacement, _cancellation!.Token);
+        var choices = new Dictionary<long, PhotoFuseReplacement>(_selected);
+        if (replacement is null) choices.Remove(face.Id);
+        else choices[face.Id] = replacement;
+        return _operation = ReviewAsync(choices, new(_selectedAreas), _cancellation!.Token);
     }
 
-    private async Task SelectCoreAsync(FaceRegion face, PhotoFuseReplacement? replacement, CancellationToken token)
+    public Task SelectAreaAsync(PhotoFuseArea area, PhotoFuseAreaDonor? donor)
+    {
+        if (!IsActive || IsBusy) return Task.CompletedTask;
+        var areas = new Dictionary<PhotoFuseArea, PhotoFuseAreaDonor>(_selectedAreas);
+        if (donor is null) areas.Remove(area);
+        else areas[area] = donor;
+        return _operation = ReviewAsync(new(_selected), areas, _cancellation!.Token);
+    }
+
+    private async Task ReviewAsync(Dictionary<long, PhotoFuseReplacement> choices,
+        Dictionary<PhotoFuseArea, PhotoFuseAreaDonor> areas, CancellationToken token)
     {
         IsBusy = true;
         PhotoFuseSession? next = null;
         try
         {
-            var choices = new Dictionary<long, PhotoFuseReplacement>(_selected);
-            if (replacement is null) choices.Remove(face.Id);
-            else choices[face.Id] = replacement;
-            var paths = new List<string> { _basis!.FilePath };
-            foreach (var choice in choices.Values)
-                if (!paths.Contains(choice.Image.FilePath, StringComparer.OrdinalIgnoreCase))
-                    paths.Add(choice.Image.FilePath);
+            if (choices.Count == 0 && areas.Count == 0)
+            {
+                _session?.Dispose();
+                _session = null;
+                _preview = null;
+                _selected.Clear();
+                _selectedAreas.Clear();
+                DisplayPixels = _basePixels;
+                Status = PhotoFuseStrings.Get("FuseOriginalRestored");
+                DisplayChanged?.Invoke(this, EventArgs.Empty);
+                return;
+            }
+
+            var paths = choices.Values.Select(choice => choice.Image.FilePath)
+                .Concat(areas.Values.Select(choice => choice.Image.FilePath)).Prepend(_basis!.FilePath)
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             // Read leases can coexist. Keep the last accepted preview saveable if the new choice fails.
             var preparation = await PhotoFuseSession.TryPrepareFacesAsync(paths, token);
             next = preparation.Session;
@@ -229,28 +448,36 @@ public partial class PhotoFuseViewModel : ObservableObject, IDisposable
             }
             if (selections.Count != choices.Count)
                 throw new IOException("A selected face changed during rescanning. Discard replacements and start again.");
-            PhotoFusePreview? preview = null;
-            if (selections.Count != 0)
+            var areaSelections = new List<PhotoFuseAreaSelection>();
+            foreach (var (area, donor) in areas)
             {
-                var rendering = await next.TryPreviewFacesAsync(selections, token,
-                    Faces.Select(PhotoFuseFaceBounds.From).ToArray());
-                if (rendering.Preview is null)
+                int frame = paths.FindIndex(path => string.Equals(path, donor.Image.FilePath, StringComparison.OrdinalIgnoreCase));
+                if (next.SourceHashes[frame] != donor.Hash)
                 {
-                    Status = PhotoFuseStrings.Format("FuseReplacementFailed", rendering.Rejection);
+                    Status = PhotoFuseStrings.Get("FuseRegionDonorChanged");
                     return;
                 }
-                preview = rendering.Preview;
+                var donorFaces = (await _faces(donor.Image)).Where(PhotoFuseFaceMatcher.IsValid)
+                    .Select(PhotoFuseFaceBounds.From).Concat(donor.Faces).Distinct().ToArray();
+                areaSelections.Add(new(frame, area, donorFaces));
             }
-            DisplayPixels = preview?.CopyPixels() ?? _basePixels;
+            var rendering = await next.TryPreviewSelectionsAsync(selections, areaSelections, token,
+                Faces.Select(PhotoFuseFaceBounds.From).ToArray());
+            if (rendering.Preview is not { } preview)
+            {
+                Status = PhotoFuseStrings.Format("FuseReplacementFailed", rendering.Rejection);
+                return;
+            }
+            DisplayPixels = preview.CopyPixels();
             _selected.Clear();
             foreach (var choice in choices) _selected.Add(choice.Key, choice.Value);
+            _selectedAreas.Clear();
+            foreach (var choice in areas) _selectedAreas.Add(choice.Key, choice.Value);
             _session?.Dispose();
             _session = next;
             _preview = preview;
             next = null;
-            Status = HasChanges
-                ? PhotoFuseStrings.Get("FuseReplacementPreviewed")
-                : PhotoFuseStrings.Get("FuseOriginalRestored");
+            Status = PhotoFuseStrings.Get("FuseReplacementPreviewed");
             DisplayChanged?.Invoke(this, EventArgs.Empty);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -292,8 +519,7 @@ public partial class PhotoFuseViewModel : ObservableObject, IDisposable
         {
             _cancellation?.Dispose();
             _cancellation = new CancellationTokenSource();
-            var face = Faces.First(target => _selected.ContainsKey(target.Id));
-            await SelectCoreAsync(face, _selected[face.Id], _cancellation.Token);
+            await ReviewAsync(new(_selected), new(_selectedAreas), _cancellation.Token);
             if (_preview is null) throw new IOException(Status);
         }
         if (_preview is null) { Dispose(); return null; }
@@ -346,10 +572,17 @@ public partial class PhotoFuseViewModel : ObservableObject, IDisposable
         _session = null;
         _preview = null;
         _selected.Clear();
+        _selectedAreas.Clear();
         _replacements.Clear();
         Faces.Clear();
         DisplayPixels = null;
         _basePixels = null;
+        _searchBasis = null;
+        lock (_searchFrames)
+        {
+            _searchFrames.Clear();
+            _searchFrameBytes = 0;
+        }
         _baseHash = null;
         _basis = null;
         IsActive = false;

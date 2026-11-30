@@ -3,31 +3,13 @@ using System.IO.Compression;
 
 namespace PhotoLibrarian.Core.Services;
 
-internal sealed record PhotoFuseFaceReview(PhotoFuseFaceSelection[] Selections,
+internal sealed record PhotoFuseReview(PhotoFusePatchSelection[] Selections,
     PhotoFuseFaceBounds[] ProtectedFaces, bool[] MatchFacialPixels);
 
 internal static class PhotoFuseNativeComposer
 {
-    // Independent X/Y ratios account for rounding the two preview dimensions separately.
-    internal readonly record struct BaseToDonor(double XX, double XY, double YX, double YY, double X, double Y)
-    {
-        internal (double X, double Y) At(double x, double y) => (XX * x + XY * y + X, YX * x + YY * y + Y);
-
-        internal static BaseToDonor Lift(PhotoFuseTransform transform, int previewWidth, int previewHeight,
-            int width, int height)
-        {
-            double sx = width / (double)previewWidth, sy = height / (double)previewHeight;
-            var (sin, cos) = Math.SinCos(transform.Angle);
-            double inv = 1 / (1 + transform.ScaleDelta);
-            double xx = cos * inv, xy = sin * inv * sx / sy, yx = -sin * inv * sy / sx, yy = cos * inv;
-            double cx = (width - 1) / 2.0, cy = (height - 1) / 2.0;
-            double dx = cx + transform.X * sx, dy = cy + transform.Y * sy;
-            return new(xx, xy, yx, yy, cx - xx * dx - xy * dy, cy - yx * dx - yy * dy);
-        }
-    }
-
     internal sealed record NativeRegion(int Frame, int Left, int Top, int Width, int Height,
-        BaseToDonor Transform, string Mask);
+        PhotoFuseSampleMap Transform, string Mask);
     internal sealed record Result(NativeRegion? Region, string? Rejection);
 
     internal static byte[] ReadMask(PhotoFuseRegion region)
@@ -72,20 +54,24 @@ internal static class PhotoFuseNativeComposer
     }
 
     internal static Result Apply(BgraBitmapLock basis, BgraBitmapLock donor, int width, int height,
-        int previewWidth, int previewHeight, PhotoFuseRegion region, PhotoFuseFaceReview review, int index,
+        int previewWidth, int previewHeight, PhotoFuseRegion region, PhotoFuseReview review, int index,
         int[] occupied, long remainingMaskCharacters, CancellationToken token)
     {
         var alpha = ReadMask(region);
-        var transform = BaseToDonor.Lift(region.SubjectTransform!.Value, previewWidth, previewHeight, width, height);
+        var transform = PhotoFuseSampleMap.Lift(region.SubjectTransform!.Value, previewWidth, previewHeight, width, height);
         var selection = review.Selections[index];
         var face = selection.Target;
-        var source = selection.Donor;
+        string subject = selection.IsArea ? "region" : "face";
         int left = NativeEdge(region.Left, width, previewWidth);
         int top = NativeEdge(region.Top, height, previewHeight);
         int right = NativeEdge(region.Left + region.Width, width, previewWidth);
         int bottom = NativeEdge(region.Top + region.Height, height, previewHeight);
-        if (!CoresWithinCrop(transform, face, source, width, height, left, top, right, bottom))
-            return new(null, "The approved mask does not fully cover the selected face at full resolution.");
+        bool covers = selection.DonorFace is { } source
+            ? CoresWithinCrop(transform, face, source, width, height, left, top, right, bottom)
+            : Math.Ceiling(face.X * width) >= left && Math.Floor((face.X + face.Width) * width) < right &&
+              Math.Ceiling(face.Y * height) >= top && Math.Floor((face.Y + face.Height) * height) < bottom;
+        if (!covers)
+            return new(null, $"The approved mask does not fully cover the selected {subject} at full resolution.");
         if (!CheckAlignment(basis, donor, width, height, previewWidth, previewHeight, occupied,
             transform, review, index, token))
             return new(null, "This replacement does not align reliably at full resolution. Choose a different shot.");
@@ -107,15 +93,14 @@ internal static class PhotoFuseNativeComposer
                 int ix = PreviewCell(x, previewWidth, width) - region.Left;
                 byte weight = InterpolateMask(alpha, region.Width, region.Height, px, py, ix, iy);
                 var (sx, sy) = transform.At(x, y);
-                if (weight != 255 &&
-                    (PhotoFuseSeamFinder.WithinEllipse(x, y, face, width, height, 0.60) ||
-                     PhotoFuseSeamFinder.WithinEllipse(sx, sy, source, width, height, 0.60)))
-                    return new(null, "The approved mask does not fully cover the selected face at full resolution.");
+                if (weight != 255 && selection.InCore(x, y, sx, sy, width, height))
+                    return new(null, $"The approved mask does not fully cover the selected {subject} at full resolution.");
 
                 if (weight != 0)
                 {
                     if (x == 0 || y == 0 || x == width - 1 || y == height - 1 ||
-                        PhotoFuseSubjectAlignment.WithinOtherFace(x, y, review.ProtectedFaces, face, width, height) ||
+                        selection.HitsBaseFace(x, y, review.ProtectedFaces, width, height) ||
+                        selection.HitsDonorFace(sx, sy, width, height) ||
                         !PhotoFuseRegistration.Inside(sx, sy, width, height))
                         return new(null, "The full-resolution blend would cross an image edge or a protected face.");
 
@@ -153,9 +138,9 @@ internal static class PhotoFuseNativeComposer
     }
 
     private static Result MetadataBudgetExceeded() =>
-        new(null, "The full-resolution masks exceed the portable metadata budget. Restore some faces to their originals.");
+        new(null, "The full-resolution masks exceed the portable metadata budget. Restore some replacements to their originals.");
 
-    private static bool CoresWithinCrop(BaseToDonor map, PhotoFuseFaceBounds face, PhotoFuseFaceBounds source,
+    private static bool CoresWithinCrop(PhotoFuseSampleMap map, PhotoFuseFaceBounds face, PhotoFuseFaceBounds source,
         int width, int height, int left, int top, int right, int bottom)
     {
         double determinant = map.XX * map.YY - map.XY * map.YX;
@@ -176,8 +161,8 @@ internal static class PhotoFuseNativeComposer
     }
 
     private static bool CheckAlignment(BgraBitmapLock basis, BgraBitmapLock donor, int width, int height,
-        int previewWidth, int previewHeight, int[] occupied, BaseToDonor transform,
-        PhotoFuseFaceReview review, int index, CancellationToken token)
+        int previewWidth, int previewHeight, int[] occupied, PhotoFuseSampleMap transform,
+        PhotoFuseReview review, int index, CancellationToken token)
     {
         var selection = review.Selections[index];
         var face = selection.Target;
@@ -187,7 +172,10 @@ internal static class PhotoFuseNativeComposer
         int top = Math.Max(0, (int)Math.Ceiling((face.Y - face.Height * padding) * height));
         int right = Math.Min(width - 1, (int)Math.Floor((face.X + face.Width * (1 + padding)) * width));
         int bottom = Math.Min(height - 1, (int)Math.Floor((face.Y + face.Height * (1 + padding)) * height));
-        long count = 0, inliers = 0;
+        Span<long> counts = stackalloc long[selection.IsArea ? 4 : 1];
+        Span<long> inliers = stackalloc long[counts.Length];
+        counts.Clear();
+        inliers.Clear();
         for (int y = top; y <= bottom; y++)
         {
             token.ThrowIfCancellationRequested();
@@ -197,20 +185,17 @@ internal static class PhotoFuseNativeComposer
             {
                 // Compare only pixels that have not been (and will not be) replaced by another selection.
                 int owner = occupied[maskRow + PreviewCell(x, previewWidth, width)];
-                if ((owner != 0 && owner != index + 1) ||
-                    (!matchFace && PhotoFuseSubjectAlignment.WithinFace(x, y, face, width, height)) ||
-                    PhotoFuseSubjectAlignment.WithinOtherFace(x, y, review.ProtectedFaces, face, width, height))
-                    continue;
+                if (owner != 0 && owner != index + 1) continue;
                 var (sx, sy) = transform.At(x, y);
                 if (!PhotoFuseRegistration.Inside(sx, sy, width, height) ||
-                    (!matchFace && PhotoFuseSubjectAlignment.WithinFace(sx, sy, selection.Donor, width, height)))
+                    !selection.IsAlignmentSample(x, y, sx, sy, review.ProtectedFaces, width, height, matchFace))
                     continue;
-                count++;
-                if (new DonorSample(donor, sx, sy).AgreesWith(row.Slice(x * 4, 3))) inliers++;
+                int sector = selection.IsArea ? selection.ContextQuadrant(x, y, width, height) : 0;
+                counts[sector]++;
+                if (new DonorSample(donor, sx, sy).AgreesWith(row.Slice(x * 4, 3))) inliers[sector]++;
             }
         }
-        return count >= PhotoFuseSubjectAlignment.MinimumAgreementSamples &&
-            inliers >= count * PhotoFuseSubjectAlignment.ContextAgreement;
+        return PhotoFuseSubjectAlignment.HasContextAgreement(counts, inliers);
     }
 
     private static int NativeEdge(int edge, int nativeSize, int previewSize) =>

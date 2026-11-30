@@ -1,6 +1,6 @@
 # Photo Fuse
 
-Open a group photo in the **full-photo viewer**, then click **Photo Fuse** in the
+Open a photo in the **full-photo viewer**, then click **Photo Fuse** in the
 top command ribbon. The photo stays in the same viewer; there is no modal dialog
 or grid multi-selection requirement. Fuse reuses the current face scan or runs the
 app's existing local face scanner. Face boxes appear on the image and unnamed faces
@@ -25,6 +25,21 @@ replacement, so the flyout does not advertise a face that cannot actually be
 composited. Overlapping actual masks or a failed revalidation leave the accepted preview
 unchanged. Ordinary registration, seam, unsupported-format and pending-recipe
 rejections are explicit results, not exceptions used to control discovery.
+
+For something other than a face, click **Select region** in the viewer and drag
+a box around what you want to replace. With the keyboard, use the arrows to move
+the box, Shift+arrows to resize it, and Enter (**Find shots**) to search. Escape
+cancels drawing or the region search without discarding earlier replacements.
+Compare the **Original** and **Result** crops for each compatible shot before
+picking one to review in the full image. Select the outlined region again to
+find another shot or choose **Original**. You can review regions and faces
+together when their blend masks do not overlap.
+
+The whole drawn box is replaced, with an adaptive feather outside it. Leave room
+around the box for matching textured detail and a clean seam. Regions cannot
+replace a known face on either shot, extend to an image edge, or use a
+questionable alignment. The search uses nearby indexed stills and existing face
+boxes for donor exclusions; it does not write face tags.
 
 Use the viewer's normal zoom/1:1/pan controls to inspect eyes and seams. Click
 **Photo Fuse again** (the button reads **Save and exit Fuse**) to check and save
@@ -54,9 +69,16 @@ decide not to keep the replacements; it never writes a composite.
   facial pixels and other people's face boxes from that fit. Unrelated movement or
   parallax elsewhere in the image need not invalidate a locally reliable swap.
   Perspective/nonrigid changes around the chosen head remain unsupported.
+- A manual region uses the same local similarity fitter, but only on the
+  surroundings, not the pixels the user wants to replace. It also requires
+  distributed texture and independent RGB agreement in all four quadrants (at
+  least 100 RGB samples per quadrant with the same 70% agreement). The complete
+  box stays opaque within the cut; known base faces and donor face samples stay
+  outside the mask. Save rechecks these constraints, coverage, alignment and the
+  approved feather at native dimensions.
 - Local analysis is at most 256 pixels on its longest edge, with at most 4096
   spatially distributed fitting samples and 30 robust iterations per seed. Faces
-  must be at least 24 preview pixels across both dimensions. Similarity scale is
+  and regions need at least 24 preview pixels across both dimensions. Similarity scale is
   bounded to 0.75-1.33; correction motion is bounded to 35% of the smaller face
   dimension and 15 degrees around its initializer. At least 80 textured samples
   and 80% robust inliers are needed. Independent RGB checks require
@@ -83,8 +105,12 @@ decide not to keep the replacements; it never writes a composite.
   is chosen automatically. The base is not cropped or warped. Pixels outside
   the nonzero masks stay unchanged before encoding. Output is opaque 8-bit
   sRGB: PNG is lossless; JPEG uses **95% quality, 4:4:4 (no chroma subsampling)**.
-- Discovery holds only one base/donor pair at once. Each selection session has
-  a 192 MiB preview bitmap budget; replacing a choice temporarily holds the
+- Region searches reuse the decoded base and a workspace-only cache of donor
+  previews and motion hints (up to 128 MiB). A changed source or sidecar invalidates
+  the cached entry. Candidate checks run in parallel with a separate decoder limit;
+  neither limit caps the number of nearby shots searched. Accepting a choice
+  still reopens its sources and checks hashes and current metadata. Each selection
+  session has a 192 MiB preview bitmap budget; replacing a choice temporarily holds the
   previous accepted session too. Save keeps one native base bitmap, edited in
   place, and at most one native donor bitmap. It uses preview-sized mask work
   buffers and compresses the native alpha in chunks. There is no source-size
@@ -127,8 +153,8 @@ result. An indexing failure reports the saved path; it does not delete the copy.
 
 The new copy contains its own sRGB ICC profile and embedded PhotoLibrarian XMP
 (`https://photolibrarian.app/ns/photo-fuse/1.0/`): ordered source basenames and
-SHA-256 digests, actual per-face transforms, crop coordinates/frame indices
-(zero is the base), output dimensions, normalized orientation and a baked
+SHA-256 digests, actual per-replacement transforms, replacement kind, crop
+coordinates/frame indices (zero is the base), output dimensions, normalized orientation and a baked
 composite marker. Each crop includes its zlib/base64 row-major alpha8 mask.
 Version 3 describes the actual native output grid, with a base-to-donor affine
 map (`sx=XX*x+XY*y+X`, `sy=YX*x+YY*y+Y`) in oriented pixel centers. Version 2
@@ -187,6 +213,13 @@ preview and tagged export and records elapsed time and peak process working set.
 These are synthetic measurements, not guarantees for real faces, image codecs,
 hardware, memory pressure or arbitrary handheld bursts.
 
+`RegionSearchChecksTenCameraSizeJpegs` times a first and a different repeat
+region search through ten generated 24 MP JPEG candidates, including the
+comparison crops. `ReportLocalRegionSearch` uses the explicitly supplied
+`PHOTOLIBRARIAN_FUSE_TEST_PHOTO` to time two region searches against same-folder
+JPEGs within the capture-time window. The region timing test writes no images,
+metadata, or library data.
+
 The isolated `PhotoLibrarian.AccessibilityTests` host accepts `--photo-fuse` for
 full-viewer state tests or `--photo-fuse --preview` for interactive synthetic-only
 review (`--dark` selects Dark). It creates/cleans its own fixtures and never
@@ -194,7 +227,8 @@ initializes the user's library. Launch it through `winapp run` with an isolated
 test package identity.
 
 The isolated host exercises single-photo entry, discovered face boxes and nearby
-replacement thumbnails, preview/Original undo and new-copy save on exit. Core
+replacement thumbnails, region donor choice and cancellation, combined face and
+region review, Original restore, and new-copy save on exit. Core
 regressions additionally cover 12-candidate discovery, independently chosen faces
 from different donors, manual misses, stale donors, default recipes and a
 25-photo time-window query.

@@ -10,6 +10,7 @@
     AutomationProperties.Name="Full photo viewer"
     AutomationProperties.HelpText="Use Left and Right to browse photos. Tab moves to viewer controls and the ribbon."
     IsTabStop="True"
+    PreviewKeyDown="OnFuseRegionPreviewKeyDown"
     KeyDown="OnKeyDown">
 
     <UserControl.Resources>
@@ -54,6 +55,9 @@
                 <Setter Property="MinWidth" Value="0" />
                 <Setter Property="MinHeight" Value="0" />
             </Style>
+            <Style x:Key="FuseRegionOutlineStyle" TargetType="Button" BasedOn="{StaticResource FuseFaceButtonStyle}">
+                <Setter Property="BorderBrush" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+            </Style>
             <DataTemplate x:Key="FuseReplacementTemplate" x:DataType="viewModels:PersonTagDisplayItem">
                 <Grid ColumnSpacing="12" Padding="4">
                     <Grid.ColumnDefinitions>
@@ -64,6 +68,27 @@
                     <TextBlock Grid.Column="1" Text="{x:Bind Image.FileName, Mode=OneWay}"
                                TextWrapping="Wrap" VerticalAlignment="Center" />
                 </Grid>
+            </DataTemplate>
+            <DataTemplate x:Key="FuseAreaDonorTemplate" x:DataType="views:FuseAreaDonorItem">
+                <StackPanel Spacing="4" Padding="0,4">
+                    <TextBlock Text="{x:Bind FileName, Mode=OneTime}" TextWrapping="Wrap" />
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Uid="FuseRegionBeforeLabel" Style="{StaticResource CaptionTextBlockStyle}" />
+                            <Image Source="{x:Bind Before, Mode=OneTime}" Height="112" Stretch="Uniform"
+                                   HorizontalAlignment="Left" AutomationProperties.AccessibilityView="Raw" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock x:Uid="FuseRegionResultLabel" Style="{StaticResource CaptionTextBlockStyle}" />
+                            <Image Source="{x:Bind After, Mode=OneTime}" Height="112" Stretch="Uniform"
+                                   HorizontalAlignment="Left" AutomationProperties.AccessibilityView="Raw" />
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
             </DataTemplate>
             <Flyout x:Name="EffectsFlyout" Placement="Bottom" Closed="OnEffectsClosed">
                 <ScrollViewer MaxHeight="720" VerticalScrollBarVisibility="Auto">
@@ -367,6 +392,8 @@
                             PointerMoved="OnManualFacePointerMoved"
                             PointerReleased="OnManualFacePointerReleased"
                             PointerCanceled="OnManualFacePointerCanceled"
+                            PointerCaptureLost="OnManualFacePointerCanceled"
+                            SizeChanged="OnFuseRegionCanvasSizeChanged"
                             Visibility="Collapsed">
                         <Rectangle x:Name="ManualFaceRectangle"
                                    IsHitTestVisible="False"
@@ -544,12 +571,17 @@
                  AutomationProperties.AutomationId="FuseStatus"
                  IsOpen="False" IsClosable="False" Title="Photo Fuse"
                  Visibility="Collapsed">
-            <InfoBar.ActionButton>
-                <Button x:Uid="FuseDiscard"
-                        AutomationProperties.AutomationId="FuseDiscard"
-                        Content="Discard and exit"
-                        Click="OnFuseDiscardClick" />
-            </InfoBar.ActionButton>
+            <InfoBar.Content>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="FuseRegionButton" x:Uid="FuseRegionButton"
+                            AutomationProperties.AutomationId="FuseRegionButton"
+                            Click="OnFuseRegionClick" />
+                    <Button x:Name="FuseDiscardButton" x:Uid="FuseDiscard"
+                            AutomationProperties.AutomationId="FuseDiscard"
+                            Content="Discard and exit"
+                            Click="OnFuseDiscardClick" />
+                </StackPanel>
+            </InfoBar.Content>
         </InfoBar>
 
     </Grid>
