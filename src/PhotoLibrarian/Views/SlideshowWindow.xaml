@@ -72,6 +72,13 @@
                         AutomationProperties.AutomationId="SlideshowPause" />
                 <Button Content="Next" Command="{x:Bind ViewModel.NextCommand}"
                         AutomationProperties.AutomationId="SlideshowNext" />
+                <ToggleButton x:Uid="SlideshowShuffle"
+                              AutomationProperties.AutomationId="SlideshowShuffle"
+                              MinWidth="32" MinHeight="32" Padding="4"
+                              IsChecked="{x:Bind ViewModel.IsShuffled, Mode=OneWay}"
+                              Command="{x:Bind ViewModel.ToggleShuffleCommand}">
+                    <FontIcon Glyph="&#xE8B1;" Style="{StaticResource ToolbarIconStyle}" />
+                </ToggleButton>
                 <ComboBox x:Name="ThemePicker" MinWidth="168"
                           SelectionChanged="OnThemeSelectionChanged"
                           AutomationProperties.Name="Slideshow theme"

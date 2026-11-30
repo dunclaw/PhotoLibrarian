@@ -1,6 +1,7 @@
+// Copyright (c) Duncan Lawler. All Rights Reserved.
 namespace PhotoLibrarian.Core.Models;
 
-/// <summary>A fixed photo working set, independent of subsequent grid selection changes.</summary>
+/// <summary>A fixed photo working set, with grid order and an optional shuffled playback order.</summary>
 /// <remarks>
 /// Two or more selected photos restrict the slideshow to that selection, starting at the first one
 /// in display order. A single selected photo plays the whole filtered set starting at that photo.
@@ -9,10 +10,13 @@ namespace PhotoLibrarian.Core.Models;
 public sealed class SlideshowSequence
 {
     private readonly List<ImageEntry> _photos;
+    private int[]? _shuffledOrder;
 
     public int Count => _photos.Count;
     public int Index { get; private set; }
-    public ImageEntry? Current => Count == 0 ? null : _photos[Index];
+    public ImageEntry? Current => Count == 0 ? null : _photos[_shuffledOrder?[Index] ?? Index];
+    public bool CanShuffle => Count > 1;
+    public bool IsShuffled => _shuffledOrder is not null;
 
     public SlideshowSequence(
         IEnumerable<ImageEntry> filteredImages,
@@ -32,6 +36,24 @@ public sealed class SlideshowSequence
         var start = startingPath is null ? -1 : _photos.FindIndex(image =>
             string.Equals(image.FilePath, startingPath, StringComparison.OrdinalIgnoreCase));
         Index = Math.Max(0, start);
+    }
+
+    public void ToggleShuffle()
+    {
+        if (!CanShuffle) return;
+        if (_shuffledOrder is not null)
+        {
+            Index = _shuffledOrder[Index];
+            _shuffledOrder = null;
+            return;
+        }
+
+        var order = Enumerable.Range(0, Count).ToArray();
+        // Start the shuffled cycle at the current photo and randomize the remaining slots.
+        (order[0], order[Index]) = (order[Index], order[0]);
+        Random.Shared.Shuffle(order.AsSpan(1));
+        _shuffledOrder = order;
+        Index = 0;
     }
 
     public void Next()

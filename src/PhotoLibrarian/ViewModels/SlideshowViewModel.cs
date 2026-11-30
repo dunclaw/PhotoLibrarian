@@ -47,6 +47,7 @@ public partial class SlideshowViewModel : ObservableObject
     };
 
     public string PauseLabel => IsPaused ? "Resume" : "Pause";
+    public bool IsShuffled => _sequence.IsShuffled;
 
     public SlideshowViewModel(
         SlideshowSequence sequence,
@@ -83,6 +84,18 @@ public partial class SlideshowViewModel : ObservableObject
     [RelayCommand]
     private void TogglePause() => IsPaused = !IsPaused;
 
+    private bool CanToggleShuffle() => _sequence.CanShuffle;
+
+    [RelayCommand(CanExecute = nameof(CanToggleShuffle))]
+    private void ToggleShuffle()
+    {
+        if (_closed || !CanToggleShuffle()) return;
+
+        _sequence.ToggleShuffle();
+        UpdatePhotoLabel();
+        OnPropertyChanged(nameof(IsShuffled));
+    }
+
     [RelayCommand]
     private async Task NextAsync()
     {
@@ -108,7 +121,7 @@ public partial class SlideshowViewModel : ObservableObject
         _activeLoad = cancellation;
         previousLoad?.Cancel();
         IsLoading = true;
-        PhotoLabel = $"{entry.FileName} ({_sequence.Index + 1} / {_sequence.Count})";
+        UpdatePhotoLabel();
         Status = "Loading photo...";
 
         try
@@ -141,6 +154,12 @@ public partial class SlideshowViewModel : ObservableObject
             }
             cancellation.Dispose();
         }
+    }
+
+    private void UpdatePhotoLabel()
+    {
+        if (_sequence.Current is { } entry)
+            PhotoLabel = $"{entry.FileName} ({_sequence.Index + 1} / {_sequence.Count})";
     }
 
     public void Close()

@@ -20,6 +20,7 @@ Shortcuts and mouse interactions.
 | Flag / unflag selection | F (grid and viewer) |
 | Start full-screen slideshow | F11 (grid and viewer) |
 | Previous / next slideshow photo | Left / Up and Right / Down arrow keys |
+| Toggle slideshow shuffle | Tab to **Shuffle**, then press Space or Enter |
 | Exit slideshow | Esc or F11 |
 | Rate selected photos (0 clears; 1-5 sets) | 0-5 or Ctrl+1-Ctrl+5 |
 | Set / clear color label (Red / Yellow / Green / Blue) | 6 / 7 / 8 / 9 |
@@ -58,7 +59,13 @@ the grid shows them (including grouping) and videos are excluded:
 - **Grid, one photo selected:** plays the whole filtered set, starting at that photo.
 - **Grid, nothing selected:** plays the whole filtered set from the beginning.
 
-Photos wrap at either end. Use **Pause / Resume** and
+Photos wrap at either end. **Shuffle**, next to **Next**, starts a random
+playback order from the photo on screen. The order stays the same as you go
+forward, back, or let the slideshow advance on its own. Turn Shuffle off to
+return to grid order from that photo. It is unavailable with only one photo,
+and each new slideshow starts with Shuffle off.
+
+Use **Pause / Resume** and
 **Seconds per photo** (1-60 seconds, default 5) in the slideshow toolbar to control
 auto-advance. Each photo gets a full interval after loading or manual navigation.
 The interval is remembered until the app closes. Exiting returns to the unchanged
@@ -86,11 +93,12 @@ than advancing photos.
 
 Slideshow layout/selection regressions can be checked without a live library:
 `.\tools\Test-PhotoGridAccessibility.ps1 -Slideshow`. This runs the production
-slideshow window in the isolated WinUI host with generated landscape/portrait
-images, checks the toolbar height, centered layout, live theme changes,
+slideshow window in the isolated WinUI host with generated images, checks the
+toolbar height, centered layout, keyboard shuffle and playback order, live theme changes,
 pause/resume rendered frames, repeated full-duration Pan and Zoom transitions,
-rapid changes and close cancellation, and saves a Contemporary screenshot in the
-host's `AppX` output folder. It does not test Narrator or physical keyboard input.
+rapid changes and close cancellation, and saves screenshots in the host's `AppX`
+output folder. Keep the test window in the foreground for keyboard and autoplay
+checks. It does not test Narrator.
 
 Rating, color labels, rotation, tagging, rename, delete, and print act on the current grid selection
 (or the current photo when only one is selected). Rating and color-label shortcuts are ignored while an

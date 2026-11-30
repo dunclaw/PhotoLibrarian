@@ -82,6 +82,75 @@ public sealed class SlideshowTests
     }
 
     [Fact]
+    public void GroupedGridOrderAppliesToSelectionAndViewerStart()
+    {
+        var first = new ImageThumbnailViewModel(Photo("first.jpg"));
+        var second = new ImageThumbnailViewModel(Photo("second.jpg"));
+        var third = new ImageThumbnailViewModel(Photo("third.jpg"));
+        var fourth = new ImageThumbnailViewModel(Photo("fourth.jpg"));
+        var grid = new ImageGridViewModel(null!, null!, null!, null!, null!, null!, null!);
+        foreach (var item in new[] { first, second, third, fourth })
+            grid.Images.Add(item);
+        grid.GroupedImages.Add(new PhotoGroup { Header = "A", Items = [third, first] });
+        grid.GroupedImages.Add(new PhotoGroup { Header = "B", Items = [fourth, second] });
+
+        var selection = new SlideshowSequence(grid.DisplayedEntries, [second.Entry, fourth.Entry, third.Entry]);
+        Assert.Same(third.Entry, selection.Current);
+        selection.Next();
+        Assert.Same(fourth.Entry, selection.Current);
+        selection.Next();
+        Assert.Same(second.Entry, selection.Current);
+
+        var viewer = new SlideshowSequence(grid.DisplayedEntries, [], first.Entry.FilePath);
+        Assert.Same(first.Entry, viewer.Current);
+        viewer.Next();
+        Assert.Same(fourth.Entry, viewer.Current);
+        viewer.Previous();
+        viewer.Previous();
+        Assert.Same(third.Entry, viewer.Current);
+    }
+
+    [Fact]
+    public void ShuffleKeepsTheWorkingSetAndUsesOneOrderInBothDirectionsAndAcrossWrap()
+    {
+        var photos = Enumerable.Range(1, 5).Select(i => Photo($"photo{i}.jpg")).ToArray();
+        var video = Photo("video.mp4", MediaType.Video);
+        ImageEntry[] selectedInGridOrder = [photos[0], photos[1], photos[3], photos[4]];
+        var sequence = new SlideshowSequence(
+            [.. photos, video], [.. Enumerable.Reverse(selectedInGridOrder), video], photos[3].FilePath);
+
+        sequence.ToggleShuffle();
+
+        Assert.True(sequence.IsShuffled);
+        Assert.Same(photos[3], sequence.Current);
+        var shuffled = new List<ImageEntry?>();
+        for (var i = 0; i < sequence.Count; i++)
+        {
+            shuffled.Add(sequence.Current);
+            sequence.Next();
+        }
+        Assert.Equal(selectedInGridOrder.Length, shuffled.Count);
+        Assert.All(selectedInGridOrder, photo => Assert.Contains(photo, shuffled));
+        Assert.Same(shuffled[0], sequence.Current);
+        for (var i = shuffled.Count - 1; i >= 0; i--)
+        {
+            sequence.Previous();
+            Assert.Same(shuffled[i], sequence.Current);
+        }
+
+        sequence.Next();
+        var current = sequence.Current;
+        var gridIndex = Array.IndexOf(selectedInGridOrder, current);
+        sequence.ToggleShuffle();
+
+        Assert.False(sequence.IsShuffled);
+        Assert.Same(current, sequence.Current);
+        Assert.Equal(gridIndex, sequence.Index);
+        sequence.Next();
+        Assert.Same(selectedInGridOrder[(gridIndex + 1) % selectedInGridOrder.Length], sequence.Current);
+    }
+
+    [Fact]
     public void SelectedVideosDoNotFallBackToUnselectedPhotos()
     {
         var video = Photo("video.mp4", MediaType.Video);
@@ -106,13 +175,23 @@ public sealed class SlideshowTests
         Assert.Equal("photo.jpg", sequence.Current?.FileName);
     }
 
-    [Fact]
-    public void EmptySetIsSafe()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void ShuffleIsUnavailableWithoutMultiplePhotos(int photoCount)
     {
-        var sequence = new SlideshowSequence([], []);
+        var sequence = new SlideshowSequence(Enumerable.Repeat(Photo("photo.jpg"), photoCount), []);
+        var current = sequence.Current;
+        var vm = new SlideshowViewModel(sequence, 5);
+
+        Assert.False(vm.ToggleShuffleCommand.CanExecute(null));
+        vm.ToggleShuffleCommand.Execute(null);
+        sequence.ToggleShuffle();
         sequence.Next();
         sequence.Previous();
-        Assert.Null(sequence.Current);
+
+        Assert.False(vm.IsShuffled);
+        Assert.Same(current, sequence.Current);
     }
 
     [Theory]

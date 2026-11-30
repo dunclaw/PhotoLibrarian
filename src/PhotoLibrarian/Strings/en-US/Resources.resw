@@ -570,6 +570,12 @@ Backup: {3}
   <data name="ViewerInformationPane.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>Show or hide the tag and caption information pane (I)</value>
   </data>
+  <data name="SlideshowShuffle.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>Shuffle</value>
+  </data>
+  <data name="SlideshowShuffle.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>Shuffle photos or return to grid order</value>
+  </data>
   <data name="ManageFoldersDescription.Text" xml:space="preserve">
     <value>Add folders to your library. Removing a folder hides its photos unless another watched folder includes them. Photos and sidecars stay on disk; cached metadata is kept for re-adding the folder.</value>
   </data>
