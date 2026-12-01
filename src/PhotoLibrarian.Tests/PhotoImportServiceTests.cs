@@ -14,6 +14,10 @@ public sealed class PhotoImportServiceTests
     [Fact]
     public void RemovableMonitorReportsRepeatedFailureOnceUntilRecovery()
     {
+        var pollInterval = TimeSpan.FromMilliseconds(20);
+        var timerMock = new Mock<ITimer>();
+        timerMock.Setup(timer => timer.Change(pollInterval, pollInterval)).Returns(true);
+
         Action? tick = null;
         var timeProvider = new Mock<TimeProvider>();
         timeProvider
@@ -21,7 +25,7 @@ public sealed class PhotoImportServiceTests
                 It.IsAny<TimerCallback>(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan))
             .Callback((TimerCallback callback, object? state, TimeSpan _, TimeSpan _) =>
                 tick = () => callback(state))
-            .Returns(Mock.Of<ITimer>());
+            .Returns(timerMock.Object);
 
         var failing = true;
         var attempts = 0;
@@ -34,11 +38,13 @@ public sealed class PhotoImportServiceTests
                 throw new IOException("Synthetic scan failure");
             successes++;
             return [];
-        }, pollInterval: null, timeProvider: timeProvider.Object);
+        }, pollInterval, timeProvider.Object);
         monitor.ScanFailed += (_, _) => failures++;
         Assert.NotNull(tick);
 
+        timerMock.Verify(timer => timer.Change(pollInterval, pollInterval), Times.Never());
         monitor.Start();
+        timerMock.Verify(timer => timer.Change(pollInterval, pollInterval), Times.Once());
         Assert.Equal(1, failures);
         tick();
         tick();
