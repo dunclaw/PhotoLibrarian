@@ -1,0 +1,80 @@
+[
+  {
+    "File": "read-0.wav",
+    "Kind": "speech",
+    "Id": "a",
+    "Text": "Mister Quilter is the apostle of the middle classes and we are glad to welcome his gospel",
+    "HubRow": 0,
+    "HubId": "1272-128104-0000",
+    "Sha256": "799f78ed4beb4de7ceae3a809262d4ce242394342ccd1d58cef7d49dbc2def46"
+  },
+  {
+    "File": "read-1.wav",
+    "Kind": "speech",
+    "Id": "b",
+    "Text": "Nor is Mister Quilter's manner less interesting than his matter",
+    "HubRow": 1,
+    "HubId": "1272-128104-0001",
+    "Sha256": "473b1bb573e8f7cdcd639c6e318036236190107b66bfe6892286121a92d464c1"
+  },
+  {
+    "File": "read-voices.wav",
+    "Kind": "speech",
+    "Id": "c",
+    "Url": "https://download.pytorch.org/torchaudio/tutorial-assets/Lab41-SRI-VOiCES-src-sp0307-ch127535-sg0042.wav",
+    "Sha256": "c65fcd726d6b08c82c1e5dc7558f863cd8d483e3ed2f4a7bcf271dc1865ada14"
+  },
+  {
+    "File": "fan.mp3",
+    "Url": "https://cdn.freesound.org/previews/873/873739_16682330-hq.mp3",
+    "Sha256": "4ee14014f5b4c964d12a46827486b03a34455e787b01526dc3899cdbd2a52d53"
+  },
+  {
+    "File": "crowd.mp3",
+    "Url": "https://cdn.freesound.org/previews/457/457043_9159316-hq.mp3",
+    "Sha256": "623eacd59fcfbceb7aa8dde58f8cd6f41eb33a8009dd255b42b20ec0273b6544"
+  },
+  {
+    "File": "park-interview.mp3",
+    "Url": "https://cdn.freesound.org/previews/853/853187_18808320-hq.mp3",
+    "Sha256": "f95a16c716c7c1e9bf91e9fa160336c81da677a9d75f8f4b9a6b50e884987610"
+  },
+  {
+    "File": "camera.webm",
+    "Url": "https://upload.wikimedia.org/wikipedia/commons/transcoded/b/b0/Street_Interview.webm/Street_Interview.webm.240p.vp9.webm",
+    "Sha256": "00ab97a952c35bbbcf277db53b11f491b850e5b750b8b16e3edaea67b67b89ea"
+  },
+  {
+    "File": "music.mp3",
+    "Url": "https://cdn.freesound.org/previews/745/745885_16085323-hq.mp3",
+    "Sha256": "9615fb33018a894ce45e49e9d8e36d3dbda47e130588654f0b20b845e91c1ced"
+  },
+  {
+    "File": "birds.mp3",
+    "Url": "https://cdn.freesound.org/previews/798/798842_17200815-hq.mp3",
+    "Sha256": "1839c3ffb2da81d02ae5bb354999f55b61515508c319e720a9b5c57d2e24bca9"
+  },
+  {
+    "File": "sh.rnnn",
+    "Url": "https://raw.githubusercontent.com/GregorR/rnnoise-models/3eee541a283fd3b8f81b85b1748e3b9ccbefa04d/somnolent-hogwash-2018-09-01/sh.rnnn",
+    "Sha256": "70bb6685eb0c2a1d18e2918dca3fbfbd39317010b1802eb1b6ea73a92f3fdec0"
+  },
+  {
+    "File": "deep-filter.exe",
+    "Scope": "deep",
+    "Url": "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-pc-windows-msvc.exe",
+    "Sha256": "75e11fa16445f560cb6b021521ddb89e89270d13b83089705d98776f58fd7915"
+  },
+  {
+    "File": "dfn3.tar.gz",
+    "Scope": "deep",
+    "Url": "https://raw.githubusercontent.com/Rikorose/DeepFilterNet/978576aa8400552a4ce9730838c635aa30db5e61/models/DeepFilterNet3_onnx.tar.gz",
+    "Sha256": "c94d91f70911001c946e0fabb4aa9adc37045f45a03b56008cb0c8244cb63616"
+  },
+  {
+    "File": "ggml-tiny.en.bin",
+    "Scope": "asr",
+    "Url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.en.bin",
+    "Sha256": "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f"
+  }
+]
