@@ -960,7 +960,7 @@ public sealed class RemovableVolumeMonitor : IDisposable
     private readonly Func<IEnumerable<string>> _discoverSources;
     private readonly RemovableDeviceTracker _tracker = new();
     private readonly TimeSpan _pollInterval;
-    private readonly System.Threading.Timer _timer;
+    private readonly ITimer _timer;
     private readonly object _pollLock = new();
     private bool _started;
     private bool _disposed;
@@ -972,14 +972,22 @@ public sealed class RemovableVolumeMonitor : IDisposable
     public RemovableVolumeMonitor(
         Func<IEnumerable<string>>? discoverSources = null,
         TimeSpan? pollInterval = null)
+        : this(discoverSources, pollInterval, TimeProvider.System)
+    {
+    }
+
+    internal RemovableVolumeMonitor(
+        Func<IEnumerable<string>>? discoverSources,
+        TimeSpan? pollInterval,
+        TimeProvider timeProvider)
     {
         _discoverSources = discoverSources ?? DiscoverRemovableDcimRoots;
         _pollInterval = pollInterval ?? TimeSpan.FromSeconds(3);
-        _timer = new System.Threading.Timer(
+        _timer = timeProvider.CreateTimer(
             OnTimer,
             null,
-            System.Threading.Timeout.Infinite,
-            System.Threading.Timeout.Infinite);
+            Timeout.InfiniteTimeSpan,
+            Timeout.InfiniteTimeSpan);
     }
 
     public void Start()
