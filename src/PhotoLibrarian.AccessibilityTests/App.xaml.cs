@@ -147,6 +147,12 @@ public partial class App : Application
                 await RunVideoSoundtrackTestsAsync(Environment.GetCommandLineArgs().Contains("--preview"));
                 if (Environment.GetCommandLineArgs().Contains("--preview")) return;
             }
+            else if (Environment.GetCommandLineArgs().Contains("--video-saturation"))
+            {
+                bool preview = Environment.GetCommandLineArgs().Contains("--preview");
+                await RunVideoSaturationTestsAsync(preview);
+                if (preview) return;
+            }
             else if (Environment.GetCommandLineArgs().Contains("--viewer-context-menu"))
             {
                 await RunViewerContextMenuTestsAsync();
@@ -499,6 +505,68 @@ public partial class App : Application
         Control FindVideoCommand(string id) => toolbar.PrimaryCommands.OfType<Control>()
             .Concat(toolbar.SecondaryCommands.OfType<Control>())
             .Single(control => AutomationProperties.GetAutomationId(control) == id);
+    }
+
+    private async Task RunVideoSaturationTestsAsync(bool preview)
+    {
+        var ribbon = new TopRibbon { VerticalAlignment = VerticalAlignment.Top };
+        var layout = new Grid { Style = (Style)Resources["TestSurfaceStyle"] };
+        layout.RequestedTheme = Environment.GetCommandLineArgs().Contains("--dark") ? ElementTheme.Dark : ElementTheme.Light;
+        layout.Children.Add(ribbon);
+        _window = new Window { Title = "Video saturation toolbar test", Content = layout };
+        int width = Environment.GetCommandLineArgs().Contains("--compact") ? 950 : 1400;
+        _window.AppWindow.Resize(new SizeInt32(width, 360));
+        ribbon.SetPhotoContext(hasPhoto: true, editorActive: false);
+        ribbon.SetVideoMode(true);
+        _window.Activate();
+        await Task.Delay(150);
+
+        var toolbar = (CommandBar)FindControl(ribbon, "VideoEditToolbar");
+        var saturation = toolbar.SecondaryCommands.OfType<AppBarButton>()
+            .Single(button => AutomationProperties.GetAutomationId(button) == "VideoEditSaturation");
+        var export = toolbar.PrimaryCommands.OfType<AppBarButton>()
+            .Single(button => AutomationProperties.GetAutomationId(button) == "VideoEditExport");
+        var flyout = (Flyout)FlyoutBase.GetAttachedFlyout(saturation);
+        var slider = (Slider)flyout.Content;
+        int changes = 0;
+        ribbon.VideoEditOptionsChanged += (_, _) => changes++;
+
+        Check(ribbon.TryGetVideoEditOptions(out var initial) && initial.SaturationPercent == 100 &&
+            !ribbon.HasVideoEditChanges, "Saturation starts neutral and does not create an edit");
+        toolbar.IsOpen = true;
+        await Task.Delay(100);
+        var buttonPeer = FrameworkElementAutomationPeer.CreatePeerForElement(saturation);
+        Check(buttonPeer.GetName() == "Saturation" && buttonPeer.GetPattern(PatternInterface.Invoke) is IInvokeProvider,
+            "The video overflow exposes a named Saturation command with Invoke");
+        ((IInvokeProvider)buttonPeer.GetPattern(PatternInterface.Invoke)).Invoke();
+        await Task.Delay(100);
+        Check(ribbon.IsVideoOptionsFlyoutOpen && !toolbar.IsOpen && changes == 0,
+            "Opening Saturation dismisses the overflow without changing the edit");
+
+        var sliderPeer = FrameworkElementAutomationPeer.CreatePeerForElement(slider);
+        var range = (IRangeValueProvider)sliderPeer.GetPattern(PatternInterface.RangeValue);
+        Check(sliderPeer.GetName() == "Video saturation (percent)" &&
+            sliderPeer.GetAutomationId() == "VideoEditSaturationSlider" &&
+            range.Minimum == 0 && range.Maximum == 150 && range.Value == 100 && !range.IsReadOnly,
+            "Saturation exposes a named UI Automation percentage range");
+        ribbon.SetVideoEditState(false, preparing: false, hasPreview: true, progress: 100, status: "");
+        range.SetValue(0);
+        Check(ribbon.TryGetVideoEditOptions(out var mono) && mono.SaturationPercent == 0 &&
+            ribbon.HasVideoEditChanges && !export.IsEnabled && changes == 1,
+            "Setting monochrome immediately invalidates the prepared export");
+        if (preview) return;
+
+        ribbon.SetVideoEditState(true, preparing: true, hasPreview: false, progress: 0, status: "");
+        Check(saturation.IsEnabled && slider.IsEnabled, "Saturation can supersede an obsolete preview in progress");
+        range.SetValue(150);
+        Check(ribbon.TryGetVideoEditOptions(out var boosted) && boosted.SaturationPercent == 150 && changes == 2,
+            "The saturation boost is sent to the editor");
+        ribbon.SetVideoEditState(true, preparing: false, hasPreview: true, progress: 0, status: "");
+        Check(!saturation.IsEnabled && !slider.IsEnabled && !ribbon.IsVideoOptionsFlyoutOpen,
+            "Export locks and dismisses saturation controls");
+        ribbon.ExitVideoEditMode();
+        Check(ribbon.TryGetVideoEditOptions(out var reset) && reset.SaturationPercent == 100 &&
+            !ribbon.HasVideoEditChanges, "Reset restores neutral saturation");
     }
 
     private async Task RunViewerCommandTestsAsync()
