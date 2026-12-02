@@ -585,6 +585,119 @@ public sealed class VideoEditingTests : IDisposable
         Assert.Equal(sourceHash, SHA256.HashData(await File.ReadAllBytesAsync(Source, Token)));
     }
 
+    [Theory]
+    [InlineData(1u)]
+    [InlineData(2u)]
+    public async Task SaturationComposesWithTrimAndPreservesLumaColorMetadataAndPreparedBytes(uint range)
+    {
+        var color = new VideoColorMetadata(Range: range, Matrix: 2, Primaries: 5, Transfer: 5, ChromaSiting: 0);
+        await CreateFixtureAsync(0, withAudio: true, nv12Color: color);
+        Assert.True(color.IsPreservedIn(VideoColorMetadata.ReadEncoded(Source)));
+        byte[] sourceBytes = await File.ReadAllBytesAsync(Source, Token);
+        var trim = new VideoEditOptions(TrimStart: TimeSpan.FromSeconds(0.5), TrimEnd: TimeSpan.FromSeconds(1.5));
+        using var baseline = await VideoEditingService.CreateAsync(Source, trim, Token);
+        Assert.Equal(VideoPreviewPreparationResult.Ready, await baseline.PreparePreviewAsync(token: Token));
+        var original = ReadColorPatches(Source);
+        var originalAudio = ReadAudio(baseline.PreviewPath!);
+
+        foreach (int saturation in new[] { 0, 150 })
+        {
+            using var editing = await VideoEditingService.CreateAsync(Source, trim with { SaturationPercent = saturation }, Token);
+            Assert.Equal(VideoPreviewPreparationResult.Ready, await editing.PreparePreviewAsync(token: Token));
+            string destination = Path.Combine(_directory, $"saturation-{saturation}.mp4");
+            byte[] preview = await File.ReadAllBytesAsync(editing.PreviewPath!, Token);
+            await editing.ExportAsync(destination, Token);
+            Assert.Equal(preview, await File.ReadAllBytesAsync(destination, Token));
+            Assert.True(color.IsPreservedIn(VideoColorMetadata.ReadEncoded(destination)));
+
+            var edited = ReadColorPatches(destination);
+            for (int index = 0; index < original.Length; index++)
+            {
+                var (y, u, v) = original[index];
+                Assert.InRange(Math.Abs(edited[index].Y - y), 0, 3);
+                Assert.InRange(Math.Abs(edited[index].U - (128 + (u - 128) * saturation / 100d)), 0, 4);
+                Assert.InRange(Math.Abs(edited[index].V - (128 + (v - 128) * saturation / 100d)), 0, 4);
+            }
+
+            var outputFile = await StorageFile.GetFileFromPathAsync(destination);
+            Assert.InRange((await outputFile.Properties.GetVideoPropertiesAsync()).Duration.TotalSeconds, 0.9, 1.1);
+            var editedAudio = ReadAudio(destination);
+            Assert.Equal(originalAudio.Count, editedAudio.Count);
+            Assert.InRange(Math.Abs(editedAudio.End - originalAudio.End), 0, TimeSpan.FromMilliseconds(10).Ticks);
+            Assert.InRange(editedAudio.Level / originalAudio.Level, 0.98, 1.02);
+        }
+        Assert.Equal(sourceBytes, await File.ReadAllBytesAsync(Source, Token));
+        AssertNoTemporaryFiles();
+
+        (int Count, long End, double Level) ReadAudio(string path)
+        {
+            using var reader = new MediaFoundationFrameReader(path, 192, 128, includeAudio: true);
+            var samples = new List<short>();
+            long end = 0;
+            while (reader.Read(video: false, Token) is { } packet)
+            {
+                end = packet.Timestamp + packet.Duration;
+                for (int offset = 0; offset < packet.Data.Length; offset += sizeof(short))
+                    samples.Add(BitConverter.ToInt16(packet.Data, offset));
+            }
+            Assert.NotEmpty(samples);
+            return (samples.Count, end, Rms(samples));
+        }
+    }
+
+    [Theory]
+    [InlineData(1u, 0, 255, 175, 83)]
+    [InlineData(2u, 16, 240, 169, 88)]
+    public void Nv12SaturationScalesChromaPairsAround128WithoutChangingLuma(
+        uint range, byte uMin, byte vMax, byte pairedV, byte pairedU)
+    {
+        byte[] source = [0, 16, 64, 127, 128, 180, 235, 255, 108, 168, 128, 128];
+        byte[] adjusted = (byte[])source.Clone();
+        VideoToneAdjustment.ApplySaturationNv12(adjusted, 4, 2, 0, 100);
+        Assert.Equal(source, adjusted);
+        VideoToneAdjustment.ApplySaturationNv12(adjusted, 4, 2, range, 50);
+        Assert.Equal<byte>([118, 148, 128, 128], adjusted[8..]);
+        VideoToneAdjustment.ApplySaturationNv12(adjusted, 4, 2, range, 0);
+        Assert.Equal<byte>([128, 128, 128, 128], adjusted[8..]);
+        Assert.Equal(source[..8], adjusted[..8]);
+
+        byte[] nearLimits = [.. source[..8], 8, 172, 87, 243];
+        VideoToneAdjustment.ApplySaturationNv12(nearLimits, 4, 2, range, 150);
+        Assert.Equal<byte>([uMin, pairedV, pairedU, vMax], nearLimits[8..]);
+        Assert.Equal(source[..8], nearLimits[..8]);
+    }
+
+    [Fact]
+    public void SaturationOnlyUsesKnownRangesAndDoesNotInventColorTags()
+    {
+        var untagged = new VideoColorMetadata();
+        Assert.Equal(0u, untagged.Resolve(default, VideoFormatGuids.Mjpg).Range);
+        Assert.Equal(new VideoColorMetadata(2, 0, 0, 0, 0), untagged.Resolve(default, VideoFormatGuids.H264));
+        var native = new VideoColorMetadata(1, 2, 5, 5, 0);
+        Assert.Equal(native, untagged.Resolve(native, VideoFormatGuids.H264));
+        Assert.Equal(native with { Range = 2 }, (untagged with { Range = 2 }).Resolve(native, VideoFormatGuids.H264));
+        Assert.False(native.IsPreservedIn(native with { Matrix = 1 }));
+        Assert.False(native.IsPreservedIn(native with { Range = 2 }));
+        Assert.False((native with { Transfer = 15 }).IsSupportedDescription);
+        Assert.False((native with { Matrix = 12 }).IsSupportedDescription);
+    }
+
+    [Fact]
+    public async Task UnsupportedSaturationLeavesNoPreparedCopyAndDoesNotBlockNeutralEdits()
+    {
+        var wideGamut = new VideoColorMetadata(Range: 2, Matrix: 4, Primaries: 9, Transfer: 5, ChromaSiting: 0);
+        await CreateFixtureAsync(0, withAudio: false, nv12Color: wideGamut);
+        Assert.True(wideGamut.IsPreservedIn(VideoColorMetadata.ReadEncoded(Source)));
+
+        using var active = await VideoEditingService.CreateAsync(Source, new(SaturationPercent: 0), Token);
+        Assert.Equal(VideoPreviewPreparationResult.UnsupportedSaturationColor, await active.PreparePreviewAsync(token: Token));
+        Assert.Null(active.PreviewPath);
+        Assert.False(File.Exists(active.TemporaryPreviewPath));
+
+        using var neutral = await VideoEditingService.CreateAsync(Source, new(ClockwiseQuarterTurns: 1), Token);
+        Assert.Equal(VideoPreviewPreparationResult.Ready, await neutral.PreparePreviewAsync(token: Token));
+    }
+
     [Fact]
     public void Nv12ToneAdjustmentLeavesNeutralFramesUnchangedAndPreservesChroma()
     {
@@ -631,7 +744,8 @@ public sealed class VideoEditingTests : IDisposable
     {
         await CreateFixtureAsync(0, withAudio: true);
         using var editing = await VideoEditingService.CreateAsync(Source,
-            new(1, Brightness: 25, Contrast: 120, ReduceWindNoise: true, EnhanceSpeech: true), Token);
+            new(1, Brightness: 25, Contrast: 120, ReduceWindNoise: true, EnhanceSpeech: true,
+                SaturationPercent: 125), Token);
         byte[] source = await File.ReadAllBytesAsync(Source, Token);
         using var canceled = new CancellationTokenSource();
         canceled.Cancel();
@@ -667,6 +781,8 @@ public sealed class VideoEditingTests : IDisposable
             VideoEditingService.CreateAsync(Source, new(Brightness: 101), Token));
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
             VideoEditingService.CreateAsync(Source, new(Contrast: 201), Token));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            VideoEditingService.CreateAsync(Source, new(SaturationPercent: 151), Token));
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
             VideoEditingService.CreateAsync(Source, new(PlaybackSpeedPercent: 60), Token));
         string invalid = Path.Combine(_directory, "invalid.mp4");
@@ -775,6 +891,30 @@ public sealed class VideoEditingTests : IDisposable
 
     private static double AverageLuma(int[] values) => values.Average();
 
+    private (double Y, double U, double V)[] ReadColorPatches(string path)
+    {
+        const int width = 192, height = 128;
+        using var reader = new MediaFoundationFrameReader(path, width, height, includeAudio: false);
+        byte[] data = reader.Read(video: true, Token)!.Value.Data;
+        var patches = new (double Y, double U, double V)[4];
+        for (int patch = 0; patch < patches.Length; patch++)
+        {
+            int x = width / 4 + patch % 2 * width / 2;
+            int y = height / 4 + patch / 2 * height / 2;
+            int luma = 0, u = 0, v = 0;
+            for (int row = y - 8; row < y + 8; row += 2)
+            for (int col = x - 8; col < x + 8; col += 2)
+            {
+                int uv = width * height + row / 2 * width + col;
+                luma += data[row * width + col];
+                u += data[uv];
+                v += data[uv + 1];
+            }
+            patches[patch] = (luma / 64d, u / 64d, v / 64d);
+        }
+        return patches;
+    }
+
     private async Task<int[]> ReadQuadrantsAsync(MediaComposition composition, uint width, uint height)
     {
         using var image = await composition.GetThumbnailAsync(
@@ -796,10 +936,14 @@ public sealed class VideoEditingTests : IDisposable
     }
 
     private async Task CreateFixtureAsync(uint orientation, bool withAudio, uint? videoNominalRange = null,
-        Func<double, short>? audioSample = null)
+        Func<double, short>? audioSample = null, VideoColorMetadata? nv12Color = null)
     {
         const int width = 192, height = 128, frames = 48;
-        var video = VideoEncodingProperties.CreateUncompressed(MediaEncodingSubtypes.Bgra8, width, height);
+        bool nv12 = nv12Color is not null;
+        var video = VideoEncodingProperties.CreateUncompressed(
+            nv12 ? MediaEncodingSubtypes.Nv12 : MediaEncodingSubtypes.Bgra8, width, height);
+        nv12Color?.SetOn(video);
+        byte[]? patches = nv12 ? CreateNv12Patches(width, height) : null;
         video.FrameRate.Numerator = 24;
         video.FrameRate.Denominator = 1;
         var descriptor = new VideoStreamDescriptor(video);
@@ -814,8 +958,8 @@ public sealed class VideoEditingTests : IDisposable
             bool isVideo = args.Request.StreamDescriptor is VideoStreamDescriptor;
             int frame = isVideo ? videoIndex++ : audioIndex++;
             if (frame >= frames) return;
-            byte[] data = new byte[isVideo ? width * height * 4 : 4000];
-            if (isVideo)
+            byte[] data = isVideo && patches is not null ? patches : new byte[isVideo ? width * height * 4 : 4000];
+            if (isVideo && !nv12)
             {
                 for (int y = 0; y < height; y++)
                 for (int x = 0; x < width; x++)
@@ -829,7 +973,7 @@ public sealed class VideoEditingTests : IDisposable
                     data[offset + 3] = 255;
                 }
             }
-            else
+            else if (!isVideo)
             {
                 for (int sampleIndex = 0; sampleIndex < 2000; sampleIndex++)
                 {
@@ -852,6 +996,7 @@ public sealed class VideoEditingTests : IDisposable
         profile.Video.Properties[RotationKey] = orientation;
         if (videoNominalRange is { } range)
             profile.Video.Properties[VideoNominalRangeKey] = range;
+        nv12Color?.SetOn(profile.Video);
         if (!withAudio) profile.Audio = null;
         using var file = new FileStream(Source, FileMode.CreateNew, FileAccess.ReadWrite);
         using var output = file.AsRandomAccessStream();
@@ -859,5 +1004,21 @@ public sealed class VideoEditingTests : IDisposable
             .PrepareMediaStreamSourceTranscodeAsync(stream, output, profile).AsTask(Token);
         Assert.True(prepared.CanTranscode, prepared.FailureReason.ToString());
         await prepared.TranscodeAsync().AsTask(Token);
+    }
+
+    private static byte[] CreateNv12Patches(int width, int height)
+    {
+        int lumaLength = width * height;
+        var data = new byte[lumaLength * 3 / 2];
+        (byte Y, byte U, byte V)[] colors = [(54, 98, 152), (100, 148, 103), (150, 158, 128), (185, 128, 93)];
+        for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            var (luma, u, v) = colors[(y >= height / 2 ? 2 : 0) + (x >= width / 2 ? 1 : 0)];
+            data[y * width + x] = luma;
+            if ((y & 1) == 0)
+                data[lumaLength + y / 2 * width + x] = (x & 1) == 0 ? u : v;
+        }
+        return data;
     }
 }

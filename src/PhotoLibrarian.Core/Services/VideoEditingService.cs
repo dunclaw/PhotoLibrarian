@@ -18,12 +18,15 @@ public sealed record VideoEditOptions(
     string? SoundtrackPath = null,
     int AudioVolumePercent = 100,
     bool ReduceWindNoise = false,
-    bool EnhanceSpeech = false);
+    bool EnhanceSpeech = false,
+    int SaturationPercent = 100);
 
 public enum VideoPreviewPreparationResult
 {
     Ready,
-    UnsupportedSoundtrack
+    UnsupportedSoundtrack,
+    UnsupportedSaturationColor,
+    SaturationColorNotPreserved
 }
 
 /// <summary>Prepares one local MP4; preview and save use those exact bytes.</summary>
@@ -65,6 +68,8 @@ public sealed class VideoEditingService : IDisposable
             throw new ArgumentOutOfRangeException(nameof(options), "Brightness must be between -100 and 100.");
         if (options.Contrast is < 0 or > 200)
             throw new ArgumentOutOfRangeException(nameof(options), "Contrast must be between 0 and 200.");
+        if (options.SaturationPercent is < 0 or > 150)
+            throw new ArgumentOutOfRangeException(nameof(options), "Saturation must be between 0 and 150 percent.");
         if (options.PlaybackSpeedPercent is not (50 or 75 or 100))
             throw new ArgumentOutOfRangeException(nameof(options),
                 "Playback speed must be 50, 75, or 100 percent.");
@@ -136,14 +141,18 @@ public sealed class VideoEditingService : IDisposable
             }
             // Decode to an orientation-free stream. File-to-file transcoding may bake in the
             // input rotation and swap dimensions depending on the requested output rotation.
+            VideoColorMetadata? saturationColor;
             using (var input = new WindowsStabilizedVideoSource(
                        _source.Path, _profile, _sourceDuration, stabilizer, corrections, token,
                        _options.Brightness, _options.Contrast,
                        _options.TrimStart ?? TimeSpan.Zero, _options.TrimEnd,
                        _options.PlaybackSpeedPercent, soundtrack, _options.AudioVolumePercent,
-                       _options.ReduceWindNoise, _options.EnhanceSpeech))
-            using (var fileStream = new FileStream(_stagingPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+                       _options.ReduceWindNoise, _options.EnhanceSpeech, _options.SaturationPercent))
             {
+                saturationColor = input.SaturationColor;
+                if (_options.SaturationPercent != 100 && saturationColor is null)
+                    return VideoPreviewPreparationResult.UnsupportedSaturationColor;
+                using var fileStream = new FileStream(_stagingPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
                 _ownsStagingFile = true;
                 using var output = fileStream.AsRandomAccessStream();
                 var transcoder = new MediaTranscoder { AlwaysReencode = true, HardwareAccelerationEnabled = false };
@@ -165,6 +174,8 @@ public sealed class VideoEditingService : IDisposable
                 await output.FlushAsync().AsTask(token);
             }
             token.ThrowIfCancellationRequested();
+            if (saturationColor is { } color && !color.IsPreservedIn(VideoColorMetadata.ReadEncoded(_stagingPath)))
+                return VideoPreviewPreparationResult.SaturationColorNotPreserved;
             var file = await StorageFile.GetFileFromPathAsync(_stagingPath).AsTask(token);
             var encoded = await MediaEncodingProfile.CreateFromFileAsync(file).AsTask(token);
             var properties = await file.Properties.GetVideoPropertiesAsync().AsTask(token);

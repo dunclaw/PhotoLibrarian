@@ -219,11 +219,18 @@ public sealed partial class MainWindow
             });
             var result = await editing.PreparePreviewAsync(progress, token);
             EnsureVideoEditSourceIsCurrent(sourcePath, token);
-            if (result == VideoPreviewPreparationResult.UnsupportedSoundtrack)
+            string? unsupportedMessage = result switch
+            {
+                VideoPreviewPreparationResult.UnsupportedSoundtrack => "VideoEditUnsupportedSoundtrack",
+                VideoPreviewPreparationResult.UnsupportedSaturationColor => "VideoEditUnsupportedSaturationColor",
+                VideoPreviewPreparationResult.SaturationColorNotPreserved => "VideoEditSaturationColorNotPreserved",
+                _ => null
+            };
+            if (unsupportedMessage is not null)
             {
                 string? error = await ReleaseVideoEditPreviewAsync(restoreSource: false);
                 TopRibbon.SetVideoEditState(false, preparing: false, hasPreview: false, progress: 0,
-                    VideoEditStrings.Get("VideoEditUnsupportedSoundtrack"), error);
+                    VideoEditStrings.Get(unsupportedMessage), error);
                 return;
             }
 
