@@ -1,5 +1,6 @@
 // Copyright (c) Duncan Lawler. All Rights Reserved.
 using Microsoft.Data.Sqlite;
+using Moq;
 using PhotoLibrarian.Core.Data;
 using PhotoLibrarian.Core.Services;
 using XmpCore;
@@ -13,27 +14,56 @@ public sealed class PhotoImportServiceTests
     [Fact]
     public void RemovableMonitorReportsRepeatedFailureOnceUntilRecovery()
     {
-        var failing = 1;
+        var pollInterval = TimeSpan.FromMilliseconds(20);
+        var timerMock = new Mock<ITimer>();
+        timerMock.Setup(timer => timer.Change(pollInterval, pollInterval)).Returns(true);
+
+        Action? tick = null;
+        var timeProvider = new Mock<TimeProvider>();
+        timeProvider
+            .Setup(provider => provider.CreateTimer(
+                It.IsAny<TimerCallback>(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan))
+            .Callback((TimerCallback callback, object? state, TimeSpan _, TimeSpan _) =>
+                tick = () => callback(state))
+            .Returns(timerMock.Object);
+
+        var failing = true;
         var attempts = 0;
         var successes = 0;
         var failures = 0;
         using var monitor = new RemovableVolumeMonitor(() =>
         {
-            Interlocked.Increment(ref attempts);
-            if (Volatile.Read(ref failing) != 0)
+            attempts++;
+            if (failing)
                 throw new IOException("Synthetic scan failure");
-            Interlocked.Increment(ref successes);
+            successes++;
             return [];
-        }, TimeSpan.FromMilliseconds(20));
-        monitor.ScanFailed += (_, _) => Interlocked.Increment(ref failures);
+        }, pollInterval, timeProvider.Object);
+        monitor.ScanFailed += (_, _) => failures++;
+        Assert.NotNull(tick);
 
+        timerMock.Verify(timer => timer.Change(pollInterval, pollInterval), Times.Never());
         monitor.Start();
-        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref attempts) >= 4, TimeSpan.FromSeconds(5)));
-        Assert.Equal(1, Volatile.Read(ref failures));
-        Volatile.Write(ref failing, 0);
-        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref successes) >= 2, TimeSpan.FromSeconds(5)));
-        Volatile.Write(ref failing, 1);
-        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref failures) == 2, TimeSpan.FromSeconds(5)));
+        timerMock.Verify(timer => timer.Change(pollInterval, pollInterval), Times.Once());
+        Assert.Equal(1, failures);
+        tick();
+        tick();
+        tick();
+        Assert.Equal(4, attempts);
+        Assert.Equal(1, failures);
+
+        failing = false;
+        tick();
+        tick();
+        Assert.Equal(2, successes);
+        Assert.Equal(1, failures);
+
+        failing = true;
+        tick();
+        Assert.Equal(2, failures);
+        tick();
+        Assert.Equal(8, attempts);
+        Assert.Equal(2, failures);
     }
 
     [Fact]
