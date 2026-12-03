@@ -17,14 +17,44 @@ public static class CacheDatabaseSnapshot
         if (cancellationToken.IsCancellationRequested)
             return new(CacheSnapshotStatus.Cancelled);
 
+        string? stagedCopy = null;
         try
         {
-            using var source = database.CreateConnection();
-            return Copy(source, destinationPath, cancellationToken);
+            var fullDestinationPath = Path.GetFullPath(destinationPath);
+            if (File.Exists(fullDestinationPath))
+                return new(CacheSnapshotStatus.DestinationExists);
+
+            var stagingPath = Path.Combine(
+                Path.GetDirectoryName(fullDestinationPath)!,
+                $".PhotoLibrarian-index-{Guid.NewGuid():N}.partial");
+            CacheSnapshotResult result;
+            using (var source = database.CreateSnapshotConnection())
+            {
+                source.Open();
+                result = Copy(source, stagingPath, cancellationToken, standalone: true);
+                stagedCopy = result.CreatedPath;
+            }
+
+            if (result.Status == CacheSnapshotStatus.DestinationExists)
+                return new(CacheSnapshotStatus.Failed, Message: "Could not reserve a new staging file.");
+            if (result.Status != CacheSnapshotStatus.Success)
+                return result;
+            if (cancellationToken.IsCancellationRequested)
+                return new(CacheSnapshotStatus.Cancelled, stagedCopy);
+
+            try
+            {
+                File.Move(stagingPath, fullDestinationPath, overwrite: false);
+            }
+            catch (IOException) when (File.Exists(fullDestinationPath))
+            {
+                return new(CacheSnapshotStatus.DestinationExists, stagedCopy);
+            }
+            return new(CacheSnapshotStatus.Success, destinationPath);
         }
         catch (Exception exception) when (IsStorageFailure(exception))
         {
-            return new(CacheSnapshotStatus.Failed, Message: exception.Message);
+            return new(CacheSnapshotStatus.Failed, stagedCopy, exception.Message);
         }
     }
 
@@ -58,7 +88,8 @@ public static class CacheDatabaseSnapshot
     private static CacheSnapshotResult Copy(
         SqliteConnection source,
         string destinationPath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool standalone = false)
     {
         if (cancellationToken.IsCancellationRequested)
             return new(CacheSnapshotStatus.Cancelled);
@@ -88,6 +119,15 @@ public static class CacheDatabaseSnapshot
             source.BackupDatabase(destination);
             if (cancellationToken.IsCancellationRequested)
                 return new(CacheSnapshotStatus.Cancelled, destinationPath);
+
+            if (standalone)
+            {
+                // Publish a single file, independent of any WAL or shared-memory file.
+                using var command = destination.CreateCommand();
+                command.CommandText = "PRAGMA journal_mode=DELETE;";
+                if (!string.Equals(command.ExecuteScalar() as string, "delete", StringComparison.OrdinalIgnoreCase))
+                    return new(CacheSnapshotStatus.Failed, destinationPath, "Could not finalize a standalone SQLite backup.");
+            }
 
             var validationError = Validate(destination);
             if (cancellationToken.IsCancellationRequested)

@@ -115,6 +115,15 @@ public sealed partial class MainWindow : Window
     private async void OnAppWindowClosing(Microsoft.UI.Windowing.AppWindow sender,
         Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
     {
+        if (ViewModel.Settings.IsIndexBackupActive)
+        {
+            args.Cancel = true;
+            if (!ViewModel.Settings.IsOpen)
+                ViewModel.Settings.OpenCommand.Execute(null);
+            ViewModel.Settings.CancelIndexMaintenanceCommand.Execute(null);
+            return;
+        }
+
         if (!_photoFuseOpen) return;
         args.Cancel = true;
         if (_photoFuseFinishing) return;

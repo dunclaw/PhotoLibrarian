@@ -8,6 +8,7 @@ using PhotoLibrarian.Core.Services;
 using PhotoLibrarian.ML.Services;
 using PhotoLibrarian.Services;
 using System.Collections.ObjectModel;
+using System.Globalization;
 
 namespace PhotoLibrarian.ViewModels;
 
@@ -22,6 +23,7 @@ public partial class SettingsViewModel : ObservableObject
     private MapProvider _mapProvider;
     private Dictionary<string, AutoTagQualityStatus> _qualityStatuses = [];
     private bool _isInitializing;
+    private bool _stoppingIndexBackup;
     private CancellationTokenSource? _modelDownloadCancellation;
     private CancellationTokenSource? _indexMaintenanceCancellation;
 
@@ -33,6 +35,13 @@ public partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     public partial bool IsIndexMaintenanceRunning { get; set; }
+
+    [ObservableProperty]
+    internal partial bool IsIndexBackupActive { get; set; }
+
+    internal bool CanStartIndexMaintenance =>
+        !IsIndexMaintenanceRunning && !IsIndexBackupActive &&
+        !IsHierarchyTagCleanupRunning && !IsAutoTagCleanupRunning;
 
     [ObservableProperty]
     public partial bool IsHierarchyTagCleanupRunning { get; set; }
@@ -250,7 +259,7 @@ public partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private async Task RepairLibraryIndexAsync()
     {
-        if (IsIndexMaintenanceRunning)
+        if (!CanStartIndexMaintenance)
         {
             return;
         }
@@ -334,8 +343,105 @@ public partial class SettingsViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private async Task SaveIndexBackupAsync(
+        Func<Task<string?>> pickFolder,
+        CancellationToken cancellationToken)
+    {
+        if (_stoppingIndexBackup || !CanStartIndexMaintenance)
+            return;
+
+        IsIndexBackupActive = true;
+        try
+        {
+            var folderPath = await pickFolder();
+            if (cancellationToken.IsCancellationRequested)
+            {
+                IndexMaintenanceDiagnostics = "";
+                PresentIndexBackupResult(new(CacheSnapshotStatus.Cancelled));
+                return;
+            }
+            if (folderPath is null)
+                return;
+
+            IndexMaintenanceDiagnostics = "";
+            IndexMaintenanceProgress = 0;
+            IsIndexMaintenanceProgressIndeterminate = true;
+            IndexMaintenanceStatus = LibraryIndexMaintenanceStrings.Get("IndexBackupStarting");
+            IsIndexMaintenanceRunning = true;
+
+            var result = await Task.Run(() => BackupToFolder(folderPath, cancellationToken));
+            PresentIndexBackupResult(result);
+        }
+        catch (Exception exception)
+        {
+            IndexMaintenanceDiagnostics = "";
+            PresentIndexBackupResult(new(CacheSnapshotStatus.Failed, Message: exception.Message));
+        }
+        finally
+        {
+            IsIndexMaintenanceProgressIndeterminate = false;
+            IsIndexMaintenanceRunning = false;
+            IsIndexBackupActive = false;
+        }
+    }
+
+    private CacheSnapshotResult BackupToFolder(string folder, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return new(CacheSnapshotStatus.Cancelled);
+
+        if (!Path.IsPathFullyQualified(folder) || Path.GetPathRoot(folder) is not { Length: 3 } root ||
+            new DriveInfo(root).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram))
+        {
+            return new(CacheSnapshotStatus.Failed,
+                Message: LibraryIndexMaintenanceStrings.Get("IndexBackupLocalFolderRequired"));
+        }
+
+        var date = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var fileName = $"PhotoLibrarian-index-{date}-{Guid.NewGuid():N}.db";
+        return CacheDatabaseSnapshot.Backup(_db, Path.Combine(folder, fileName), cancellationToken);
+    }
+
+    private void PresentIndexBackupResult(CacheSnapshotResult result)
+    {
+        IndexMaintenanceStatus = result.Status switch
+        {
+            CacheSnapshotStatus.Success =>
+                LibraryIndexMaintenanceStrings.Format("IndexBackupSaved", result.CreatedPath),
+            CacheSnapshotStatus.Cancelled =>
+                LibraryIndexMaintenanceStrings.Get("IndexBackupCancelled"),
+            CacheSnapshotStatus.DestinationExists =>
+                LibraryIndexMaintenanceStrings.Get("IndexBackupDestinationExists"),
+            _ => LibraryIndexMaintenanceStrings.Format("IndexBackupFailed", result.Message)
+        };
+        if (result.Status != CacheSnapshotStatus.Success && result.CreatedPath is { } path)
+        {
+            IndexMaintenanceDiagnostics = LibraryIndexMaintenanceStrings.Format("IndexBackupUnpublished", path);
+        }
+        if (result.Status != CacheSnapshotStatus.Success)
+        {
+            PhotoLibrarian.Core.Diagnostics.DebugLog.WriteLine(
+                $"Index backup: {IndexMaintenanceStatus} {IndexMaintenanceDiagnostics}");
+        }
+    }
+
+    internal Task StopIndexBackupAsync()
+    {
+        _stoppingIndexBackup = true;
+        SaveIndexBackupCommand.Cancel();
+        return SaveIndexBackupCommand.ExecutionTask ?? Task.CompletedTask;
+    }
+
+    [RelayCommand]
     private void CancelIndexMaintenance()
     {
+        if (IsIndexBackupActive)
+        {
+            SaveIndexBackupCommand.Cancel();
+            if (IsIndexMaintenanceRunning)
+                IndexMaintenanceStatus = LibraryIndexMaintenanceStrings.Get("IndexBackupCancelling");
+            return;
+        }
         _indexMaintenanceCancellation?.Cancel();
     }
 

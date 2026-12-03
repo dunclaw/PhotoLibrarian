@@ -853,10 +853,7 @@ public partial class MainViewModel : ObservableObject
 
     public async Task CleanupHierarchicalTagsAsync()
     {
-        if (Settings.IsHierarchyTagCleanupRunning ||
-            Settings.IsAutoTagCleanupRunning ||
-            Settings.IsIndexMaintenanceRunning ||
-            IsIndexing)
+        if (!Settings.CanStartIndexMaintenance || IsIndexing)
         {
             Settings.HierarchyTagCleanupStatus =
                 LibraryIndexMaintenanceStrings.Get("HierarchyCleanupBusy");
@@ -939,6 +936,9 @@ public partial class MainViewModel : ObservableObject
     public async Task RemoveAllAutomaticTagsAsync(
         CancellationToken cancellationToken = default)
     {
+        if (Settings.IsIndexBackupActive)
+            return;
+
         Settings.IsAutoTagCleanupRunning = true;
         Settings.AutoTaggingStatus =
             "Stopping automatic tagging before removing generated tags…";
@@ -1446,6 +1446,7 @@ public partial class MainViewModel : ObservableObject
 
     public async Task CleanupAsync()
     {
+        await Settings.StopIndexBackupAsync();
         await EditHistory.WaitForIdleAsync();
         await ImageViewer.StopFileReadsAsync();
         Search.Cleanup();
