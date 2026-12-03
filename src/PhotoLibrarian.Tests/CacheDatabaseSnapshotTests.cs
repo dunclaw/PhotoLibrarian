@@ -10,6 +10,7 @@ public sealed class CacheDatabaseSnapshotTests
     [Fact]
     public async Task BackupAndRecoveryCopy_PreserveCommittedWalDataWithoutReplacingSource()
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
         var directory = CreateDirectory();
         try
         {
@@ -27,15 +28,30 @@ public sealed class CacheDatabaseSnapshotTests
                     VALUES ('photo.raw', 'photo.raw', '2020-01-01', 1);
                 INSERT INTO tags(image_id, tag) VALUES (last_insert_rowid(), 'cache-only');
                 """;
-            await command.ExecuteNonQueryAsync();
+            await command.ExecuteNonQueryAsync(cancellationToken);
+            Assert.True(new FileInfo(databasePath + "-wal").Length > 32);
 
-            var backup = CacheDatabaseSnapshot.Backup(database, backupPath);
-            Assert.Equal(CacheSnapshotStatus.Success, backup.Status);
-            Assert.Equal(backupPath, backup.CreatedPath);
+            using (var pending = writer.BeginTransaction())
+            {
+                command.Transaction = pending;
+                command.CommandText = "UPDATE tags SET tag = 'not-committed';";
+                await command.ExecuteNonQueryAsync(cancellationToken);
+
+                var backup = CacheDatabaseSnapshot.Backup(database, backupPath, cancellationToken);
+                Assert.Equal(CacheSnapshotStatus.Success, backup.Status);
+                Assert.Equal(backupPath, backup.CreatedPath);
+                Assert.False(File.Exists(backupPath + "-wal"));
+                Assert.False(File.Exists(backupPath + "-shm"));
+                Assert.Empty(Directory.GetFiles(directory, "*.partial*"));
+                Assert.Equal("delete", ReadScalar(backupPath, "PRAGMA journal_mode"));
+                Assert.Equal("cache-only", ReadScalar(backupPath, "SELECT tag FROM tags"));
+                pending.Rollback();
+                command.Transaction = null;
+            }
 
             command.CommandText = "UPDATE watched_folders SET path = 'changed'; DELETE FROM tags;";
-            await command.ExecuteNonQueryAsync();
-            var recovery = CacheDatabaseSnapshot.RecoverToNewFile(backupPath, recoveryPath);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+            var recovery = CacheDatabaseSnapshot.RecoverToNewFile(backupPath, recoveryPath, cancellationToken);
             Assert.Equal(CacheSnapshotStatus.Success, recovery.Status);
             Assert.Equal(recoveryPath, recovery.CreatedPath);
             Assert.Equal("original", ReadScalar(recoveryPath, "SELECT path FROM watched_folders"));
@@ -71,6 +87,7 @@ public sealed class CacheDatabaseSnapshotTests
             Assert.Equal(CacheSnapshotStatus.Cancelled,
                 CacheDatabaseSnapshot.Backup(database, cancelledPath, cancellation.Token).Status);
             Assert.False(File.Exists(cancelledPath));
+            Assert.Empty(Directory.GetFiles(directory, "*.partial*"));
         }
         finally
         {
@@ -124,6 +141,96 @@ public sealed class CacheDatabaseSnapshotTests
         finally
         {
             SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task BackupWithInvalidSchema_ReportsUnpublishedCopyWithoutDeletingOtherFiles()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var directory = CreateDirectory();
+        try
+        {
+            var sourcePath = Path.Combine(directory, "unrelated.db");
+            using (var connection = new SqliteConnection($"Data Source={sourcePath};Pooling=False"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = "CREATE TABLE unrelated (id INTEGER);";
+                command.ExecuteNonQuery();
+            }
+
+            var foreignPath = Path.Combine(directory, ".PhotoLibrarian-index-foreign.partial");
+            await File.WriteAllTextAsync(foreignPath, "keep", cancellationToken);
+            using var database = new CacheDatabase(sourcePath);
+            var destinationPath = Path.Combine(directory, "backup.db");
+            var result = CacheDatabaseSnapshot.Backup(database, destinationPath, cancellationToken);
+
+            Assert.Equal(CacheSnapshotStatus.InvalidSnapshot, result.Status);
+            Assert.NotEmpty(result.Message!);
+            var stagedPath = Assert.IsType<string>(result.CreatedPath);
+            Assert.Equal(directory, Path.GetDirectoryName(stagedPath));
+            Assert.EndsWith(".partial", stagedPath);
+            Assert.True(File.Exists(stagedPath));
+            Assert.False(File.Exists(destinationPath));
+            Assert.Equal("keep", await File.ReadAllTextAsync(foreignPath, cancellationToken));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task BackupThatCannotPublish_PreservesDestinationAndReportsStagedPath()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var directory = CreateDirectory();
+        try
+        {
+            using var database = new CacheDatabase(Path.Combine(directory, "cache.db"));
+            await database.InitializeAsync();
+            var destinationPath = Directory.CreateDirectory(Path.Combine(directory, "backup.db")).FullName;
+            var existingPath = Path.Combine(destinationPath, "keep.txt");
+            await File.WriteAllTextAsync(existingPath, "keep", cancellationToken);
+
+            var result = CacheDatabaseSnapshot.Backup(database, destinationPath, cancellationToken);
+
+            Assert.Equal(CacheSnapshotStatus.Failed, result.Status);
+            Assert.NotEmpty(result.Message!);
+            var stagedPath = Assert.IsType<string>(result.CreatedPath);
+            Assert.EndsWith(".partial", stagedPath);
+            Assert.True(File.Exists(stagedPath));
+            Assert.Equal("keep", await File.ReadAllTextAsync(existingPath, cancellationToken));
+            Assert.False(File.Exists(destinationPath));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void BackupDoesNotRecreateAnUnavailableSource()
+    {
+        var directory = CreateDirectory();
+        try
+        {
+            var databasePath = Path.Combine(directory, "missing.db");
+            using var database = new CacheDatabase(databasePath);
+            var result = CacheDatabaseSnapshot.Backup(database, Path.Combine(directory, "backup.db"),
+                TestContext.Current.CancellationToken);
+
+            Assert.Equal(CacheSnapshotStatus.Failed, result.Status);
+            Assert.NotEmpty(result.Message!);
+            Assert.Null(result.CreatedPath);
+            Assert.Empty(Directory.GetFileSystemEntries(directory));
+        }
+        finally
+        {
             Directory.Delete(directory, recursive: true);
         }
     }

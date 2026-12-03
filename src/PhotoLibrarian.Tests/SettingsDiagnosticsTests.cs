@@ -44,7 +44,7 @@ public sealed class SettingsDiagnosticsTests
         var settingsCode = File.ReadAllText(Path.Combine(assets, "SettingsPanel.xaml.cs"));
         Assert.Contains("RepairLibraryIndexButton.StartBringIntoView();", settingsCode);
         Assert.Contains("RepairLibraryIndexButton.Focus(FocusState.Programmatic);", settingsCode);
-        Assert.Contains("await ViewModel.RepairLibraryIndexCommand.ExecuteAsync(null);", settingsCode);
+        Assert.Contains("await viewModel.RepairLibraryIndexCommand.ExecuteAsync(null);", settingsCode);
     }
 
     [Fact]

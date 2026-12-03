@@ -413,6 +413,14 @@ public sealed class CacheDatabase : IDisposable
         return conn;
     }
 
+    internal SqliteConnection CreateSnapshotConnection() =>
+        new(new SqliteConnectionStringBuilder(_connectionString)
+        {
+            Mode = SqliteOpenMode.ReadOnly,
+            Cache = SqliteCacheMode.Private,
+            Pooling = false
+        }.ToString());
+
     private static void RegisterFunctions(SqliteConnection connection) =>
         connection.CreateFunction<string, string, bool, bool>(
             "is_watched_file", WatchedFolderScope.ContainsFile, isDeterministic: true);

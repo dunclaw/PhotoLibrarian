@@ -2,6 +2,7 @@
 
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -147,9 +148,8 @@ public sealed partial class SettingsPanel : UserControl
                     "IndexMaintenanceDatabaseSize",
                     ViewModel.ThumbnailCacheSizeMB);
             CachePathText.Text = ViewModel.CacheLocation;
-            RepairLibraryIndexButton.IsEnabled =
-                !ViewModel.IsIndexMaintenanceRunning &&
-                !ViewModel.IsHierarchyTagCleanupRunning;
+            RepairLibraryIndexButton.IsEnabled = ViewModel.CanStartIndexMaintenance;
+            SaveIndexBackupButton.IsEnabled = ViewModel.CanStartIndexMaintenance;
             CancelIndexMaintenanceButton.Visibility =
                 ViewModel.IsIndexMaintenanceRunning
                     ? Visibility.Visible
@@ -162,10 +162,15 @@ public sealed partial class SettingsPanel : UserControl
                 ViewModel.IsIndexMaintenanceProgressIndeterminate;
             IndexMaintenanceProgressBar.Value =
                 ViewModel.IndexMaintenanceProgress;
-            IndexMaintenanceStatusText.Text =
-                ViewModel.IndexMaintenanceStatus;
             IndexMaintenanceDiagnosticsText.Text =
                 ViewModel.IndexMaintenanceDiagnostics;
+            if (IndexMaintenanceStatusText.Text != ViewModel.IndexMaintenanceStatus)
+            {
+                IndexMaintenanceStatusText.Text = ViewModel.IndexMaintenanceStatus;
+                var peer = FrameworkElementAutomationPeer.FromElement(IndexMaintenanceStatusText) ??
+                    FrameworkElementAutomationPeer.CreatePeerForElement(IndexMaintenanceStatusText);
+                peer?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+            }
             AutoTaggingToggle.IsOn =
                 ViewModel.IsAutoTaggingEnabled;
             AutoTaggingToggle.IsEnabled =
@@ -344,13 +349,11 @@ public sealed partial class SettingsPanel : UserControl
             RemoveAutoTagsButton.IsEnabled =
                 !ViewModel.IsAutoTagCleanupRunning &&
                 !ViewModel.IsHierarchyTagCleanupRunning &&
+                !ViewModel.IsIndexBackupActive &&
                 !ViewModel.IsBenchmarkRunning &&
                 !ViewModel.IsModelImportRunning &&
                 !ViewModel.IsModelDownloadRunning;
-            HierarchyCleanupButton.IsEnabled =
-                !ViewModel.IsHierarchyTagCleanupRunning &&
-                !ViewModel.IsAutoTagCleanupRunning &&
-                !ViewModel.IsIndexMaintenanceRunning;
+            HierarchyCleanupButton.IsEnabled = ViewModel.CanStartIndexMaintenance;
             HierarchyCleanupStatusText.Text = ViewModel.HierarchyTagCleanupStatus;
             var hierarchyCleanupVisibility = ViewModel.IsHierarchyTagCleanupRunning
                 ? Visibility.Visible
@@ -369,23 +372,43 @@ public sealed partial class SettingsPanel : UserControl
         object sender,
         RoutedEventArgs e)
     {
-        if (ViewModel is null ||
+        if (ViewModel is not { CanStartIndexMaintenance: true } viewModel ||
             !await ConfirmAsync(
                 LibraryIndexMaintenanceStrings.Get(
                     "IndexMaintenanceConfirmTitle"),
                 LibraryIndexMaintenanceStrings.Get(
                     "IndexMaintenanceConfirmMessage"),
                 LibraryIndexMaintenanceStrings.Get(
-                    "IndexMaintenanceConfirmPrimary")))
+                    "IndexMaintenanceConfirmPrimary")) ||
+            !viewModel.CanStartIndexMaintenance)
         {
             return;
         }
 
-        await ViewModel.RepairLibraryIndexCommand.ExecuteAsync(null);
+        await viewModel.RepairLibraryIndexCommand.ExecuteAsync(null);
         if (App.ViewModel is not null)
         {
             await App.ViewModel.RefreshAfterIndexAsync();
         }
+    }
+
+    private async void OnSaveIndexBackup(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { CanStartIndexMaintenance: true } viewModel)
+            return;
+
+        await viewModel.SaveIndexBackupCommand.ExecuteAsync(PickIndexBackupFolderAsync);
+    }
+
+    private static async Task<string?> PickIndexBackupFolderAsync()
+    {
+        var folder = await App.FolderPickerService.PickFolderAsync(
+            Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary);
+        if (folder is null)
+            return null;
+
+        await App.LibraryInitialization;
+        return folder.Path;
     }
 
     private void OnCancelIndexMaintenance(

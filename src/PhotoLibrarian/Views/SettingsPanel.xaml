@@ -357,12 +357,17 @@
                                IsTextSelectionEnabled="True"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                TextWrapping="Wrap" />
+                    <Button x:Name="RepairLibraryIndexButton"
+                            x:Uid="IndexMaintenanceRepairButton"
+                            AutomationProperties.AutomationId="RepairLibraryIndexButton"
+                            HorizontalAlignment="Left"
+                            Click="OnRepairLibraryIndex" />
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button x:Name="RepairLibraryIndexButton"
-                                x:Uid="IndexMaintenanceRepairButton"
-                                AutomationProperties.AutomationId="RepairLibraryIndexButton"
+                        <Button x:Name="SaveIndexBackupButton"
+                                x:Uid="IndexBackupButton"
+                                AutomationProperties.AutomationId="SaveIndexBackupButton"
                                 HorizontalAlignment="Left"
-                                Click="OnRepairLibraryIndex" />
+                                Click="OnSaveIndexBackup" />
                         <Button x:Name="CancelIndexMaintenanceButton"
                                 x:Uid="IndexMaintenanceCancelButton"
                                 AutomationProperties.AutomationId="CancelIndexMaintenanceButton"
@@ -375,11 +380,14 @@
                                  Visibility="Collapsed" />
                     <TextBlock x:Name="IndexMaintenanceStatusText"
                                AutomationProperties.AutomationId="IndexMaintenanceStatusText"
+                               AutomationProperties.LiveSetting="Polite"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               IsTextSelectionEnabled="True"
                                TextWrapping="Wrap" />
                     <TextBlock x:Name="IndexMaintenanceDiagnosticsText"
                                AutomationProperties.AutomationId="IndexMaintenanceDiagnosticsText"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               IsTextSelectionEnabled="True"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                TextWrapping="Wrap" />
                 </StackPanel>

@@ -485,6 +485,16 @@ Backup: {3}
   <data name="IndexMaintenanceTitle.Text" xml:space="preserve"><value>Library index maintenance</value></data>
   <data name="IndexMaintenanceDescription.Text" xml:space="preserve"><value>Repair moves and remove stale index entries for files verified missing from accessible watched folders. Unavailable locations are retained. Photos and sidecars are never changed. This repairs the existing index, not a clean rebuild.</value></data>
   <data name="IndexMaintenanceRepairButton.Content" xml:space="preserve"><value>Repair library index</value></data>
+  <data name="IndexBackupButton.Content" xml:space="preserve"><value>Save index backup</value></data>
+  <data name="IndexBackupButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save a copy of the index, including file paths, metadata, and face data. This does not back up photos.</value></data>
+  <data name="IndexBackupStarting" xml:space="preserve"><value>Saving and checking the index backup…</value></data>
+  <data name="IndexBackupSaved" xml:space="preserve"><value>Index backup saved to {0}</value></data>
+  <data name="IndexBackupCancelling" xml:space="preserve"><value>Cancelling the index backup. Waiting for the current database operation to finish…</value></data>
+  <data name="IndexBackupCancelled" xml:space="preserve"><value>Index backup cancelled. No backup was published.</value></data>
+  <data name="IndexBackupDestinationExists" xml:space="preserve"><value>The backup filename is already in use. No existing file was changed. Try again to use a new name.</value></data>
+  <data name="IndexBackupFailed" xml:space="preserve"><value>Could not save an index backup: {0}</value></data>
+  <data name="IndexBackupLocalFolderRequired" xml:space="preserve"><value>Choose a folder on a local drive.</value></data>
+  <data name="IndexBackupUnpublished" xml:space="preserve"><value>An unpublished copy remains at {0}. It is not a recoverable backup.</value></data>
   <data name="ManageFoldersIndexMaintenanceButton.Content" xml:space="preserve"><value>Library index maintenance in Settings</value></data>
   <data name="IndexMaintenanceCancelButton.Content" xml:space="preserve"><value>Cancel</value></data>
   <data name="IndexMaintenanceDatabaseSize" xml:space="preserve"><value>Library database size: {0:N0} MB</value></data>

@@ -74,17 +74,30 @@ history are not modified. There is no automatic whole-cache backup for this
 incremental cleanup; a destructive rebuild and its recovery design remain out
 of scope.
 
-The core snapshot API provides a building block for that future workflow. It
-uses SQLite's backup API to include committed WAL data, checks the resulting
-database, and never overwrites an existing destination. Recovery creates a
-separate new file; it does not replace the live cache. Failed or cancelled
-copies may leave an incomplete file at the reported destination and must not
-be treated as a backup. Cancellation is observed before and after the
-synchronous SQLite copy, not during it. No Settings command currently invokes
-this API, and it does not coordinate live index writers or make a rebuild safe.
-In particular, old cache-only state and pending people exports require
-preservation, and unavailable folders cannot be reconstructed from their
-photos until those folders are accessible.
+## Save an index backup
+
+Use **Settings > Library index maintenance > Save index backup** and choose a
+folder on a local drive. PhotoLibrarian saves a uniquely named `.db` file and
+shows its path once the copy is validated. It does not overwrite an existing
+file. The snapshot includes committed changes in SQLite's write-ahead log
+(WAL); uncommitted changes are not included. It runs separately from
+**Repair library index** without pausing routine index writers.
+
+The database may contain full file paths, cached metadata such as tags and
+locations, and face index data including names and embeddings. Store it
+somewhere private. It is not a photo backup and does not replace photos and
+their portable metadata or sidecars. It does not change originals, sidecars,
+or the live index, and Settings does not restore or import snapshots.
+
+Cancel is observed before and after the synchronous SQLite copy, not during
+it. A close request during export asks it to cancel and leaves the window
+open so you can see the outcome. A failed or cancelled run may report an
+unpublished `.partial` file. Do not use it to recover the index; retry the
+backup after resolving the reported issue.
+
+A snapshot does not make a clean rebuild safe. Old cache-only state and
+pending people exports still require preservation, and unavailable folders
+cannot be reconstructed from their photos until those folders are accessible.
 
 ## Incremental recognition
 
