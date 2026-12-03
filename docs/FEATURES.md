@@ -69,6 +69,11 @@ the photo when moving it. Each changed recipe is one shared Undo/Redo step;
 no-op auto actions preserve Redo. **Adjust** can fine-tune or bake the recipe
 later. The source and full-resolution render have no new image-size limit.
 
+Viewer crop leaves the photo unchanged if resizing the source would invalidate
+pending spot-retouch strokes, or if a read-only photo's cropped copy would lose
+pending edits stored in a sidecar. Cropping does not bake or discard those edits
+to bypass the protection.
+
 ### Batch Auto-adjust
 
 Select multiple photos in the grid, right-click, and choose **Auto-adjust**.

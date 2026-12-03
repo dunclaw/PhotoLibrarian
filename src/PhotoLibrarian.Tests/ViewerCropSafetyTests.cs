@@ -1,0 +1,174 @@
+// Copyright (c) Duncan Lawler. All Rights Reserved.
+using PhotoLibrarian.Core.Models;
+using PhotoLibrarian.Core.Services;
+using PhotoLibrarian.Services;
+using Windows.Graphics.Imaging;
+using Xunit;
+
+namespace PhotoLibrarian.Tests;
+
+public sealed class ViewerCropSafetyTests
+{
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PendingRetouchBlocksViewerCropBeforeBackupEvenWhenItArrivesAfterPreflight(bool arrivingDuringApply)
+    {
+        await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync();
+        var photo = await library.AddPhotoAsync("retouch.png");
+        var path = photo.FilePath;
+        var token = TestContext.Current.CancellationToken;
+        var fixture = Path.Combine(library.Root, "with-retouch.png");
+        File.Copy(path, fixture);
+        await ImageEditService.WritePendingRecipeAsync(fixture, new EditParameters
+        {
+            RetouchStrokes = [new(32, 24, 2, [new(12, 12)])]
+        }, token);
+        var expected = await File.ReadAllBytesAsync(fixture, token);
+
+        var main = library.Main;
+        var changed = false;
+        if (arrivingDuringApply)
+        {
+            main.EditHistory.Changed += (_, _) =>
+            {
+                if (!main.EditHistory.IsBusy || changed) return;
+                File.Copy(fixture, path, overwrite: true);
+                changed = true;
+            };
+        }
+        else
+            File.Copy(fixture, path, overwrite: true);
+
+        await main.ApplyViewerCropAsync(path, new BitmapBounds { X = 6, Y = 5, Width = 20, Height = 14 });
+
+        Assert.Equal(arrivingDuringApply, changed);
+        Assert.Equal(ResourceStrings.Get("ViewerCropBlockedPendingRetouch"), main.StatusText);
+        await AssertNoCropAsync(library, path, expected, token);
+        var recipe = ImageEditService.ReadEditParameters(path);
+        Assert.Single(recipe.RetouchStrokes);
+        var rendered = await ViewerEffectService.RenderAsync(path, recipe, token);
+        Assert.Equal((32u, 24u), (rendered.Width, rendered.Height));
+    }
+
+    [Theory]
+    [InlineData(".tiff", false)]
+    [InlineData(".bmp", false)]
+    [InlineData(".tiff", true)]
+    public async Task ReadOnlyCropDoesNotProduceADerivativeThatWouldDropAnOwnedRecipe(
+        string extension, bool sidecarReadOnly)
+    {
+        await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync();
+        var path = Path.Combine(library.Photos, "source" + extension);
+        var token = TestContext.Current.CancellationToken;
+        await WicTestImage.CreateAsync(path, 32, 24);
+        await ImageEditService.WritePendingRecipeAsync(path,
+            new EditParameters { RotationAngle = 90, Brightness = .1, Effect = PhotoEffect.Sepia }, token);
+        var sidecar = Path.ChangeExtension(path, ".xmp");
+        var originalSidecar = await File.ReadAllBytesAsync(sidecar, token);
+        var original = await File.ReadAllBytesAsync(path, token);
+        var protectedPath = sidecarReadOnly ? sidecar : path;
+        var attributes = File.GetAttributes(protectedPath);
+        File.SetAttributes(protectedPath, attributes | FileAttributes.ReadOnly);
+        try
+        {
+            var bounds = new BitmapBounds { X = 5, Y = 18, Width = 13, Height = 10 };
+            await library.Main.ApplyViewerCropAsync(path, bounds);
+
+            Assert.Equal(ResourceStrings.Get("ViewerCropBlockedPendingSidecarRecipe"), library.Main.StatusText);
+            await AssertNoCropAsync(library, path, original, token);
+            Assert.Equal(originalSidecar, await File.ReadAllBytesAsync(sidecar, token));
+            var result = await CropService.CropImageAsync(path, bounds);
+            Assert.Equal(CropBlockReason.PendingSidecarRecipe, result.BlockReason);
+            Assert.Null(result.CopyPath);
+        }
+        finally
+        {
+            File.SetAttributes(protectedPath, attributes);
+        }
+    }
+
+    [Fact]
+    public async Task ReadOnlyPngCropStillCreatesASeparateCopyWithItsEmbeddedRecipe()
+    {
+        await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync();
+        var path = (await library.AddPhotoAsync("original.png")).FilePath;
+        var token = TestContext.Current.CancellationToken;
+        var recipe = new EditParameters { Brightness = .1, Effect = PhotoEffect.Sepia };
+        await ImageEditService.WritePendingRecipeAsync(path, recipe, token);
+        await MetadataWriterService.WriteCaptionAsync(path, "Fixture caption");
+        var original = await File.ReadAllBytesAsync(path, token);
+        var displayed = await ViewerEffectService.RenderAsync(path, recipe, token);
+        var bounds = new BitmapBounds { X = 4, Y = 7, Width = 19, Height = 11 };
+
+        var attributes = File.GetAttributes(path);
+        File.SetAttributes(path, attributes | FileAttributes.ReadOnly);
+        try
+        {
+            await library.Main.ApplyViewerCropAsync(path, bounds);
+
+            var copy = Path.Combine(library.Photos, "original-cropped.png");
+            Assert.NotNull(await library.Images.GetByPathAsync(copy));
+            Assert.Equal("Fixture caption", new MetadataReaderService().ReadMetadata(copy).Caption);
+            var saved = ImageEditService.ReadEditParameters(copy);
+            Assert.Equal(recipe.Brightness, saved.Brightness);
+            Assert.Equal(recipe.Effect, saved.Effect);
+            var cropped = await ViewerEffectService.RenderAsync(copy, saved, token);
+            Assert.Equal((bounds.Width, bounds.Height), (cropped.Width, cropped.Height));
+            var expected = new byte[bounds.Width * bounds.Height * 4];
+            for (var y = 0; y < bounds.Height; y++)
+            {
+                var row = (int)bounds.Width * 4;
+                Array.Copy(displayed.Pixels, (int)((bounds.Y + y) * displayed.Width + bounds.X) * 4,
+                    expected, y * row, row);
+            }
+            Assert.Equal(expected, cropped.Pixels);
+            Assert.Equal(original, await File.ReadAllBytesAsync(path, token));
+            Assert.False(library.Main.EditHistory.CanUndo);
+        }
+        finally
+        {
+            File.SetAttributes(path, attributes);
+        }
+    }
+
+    [Theory]
+    [InlineData(".tiff", false)]
+    [InlineData(".bmp", true)]
+    public async Task ReadOnlyCropStillCreatesACopyWithoutActiveSidecarEdits(string extension, bool neutralRecipe)
+    {
+        await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync();
+        var path = Path.Combine(library.Photos, "source" + extension);
+        var token = TestContext.Current.CancellationToken;
+        await WicTestImage.CreateAsync(path, 32, 24);
+        if (neutralRecipe)
+            await ImageEditService.WritePendingRecipeAsync(path, new EditParameters(), token);
+
+        var original = await File.ReadAllBytesAsync(path, token);
+        var attributes = File.GetAttributes(path);
+        File.SetAttributes(path, attributes | FileAttributes.ReadOnly);
+        try
+        {
+            await library.Main.ApplyViewerCropAsync(path, new BitmapBounds { X = 4, Y = 7, Width = 19, Height = 11 });
+
+            var copy = Path.Combine(library.Photos, "source-cropped" + extension);
+            Assert.NotNull(await library.Images.GetByPathAsync(copy));
+            Assert.Equal((19u, 11u), await WicTestImage.ReadSizeAsync(copy));
+            Assert.Equal(original, await File.ReadAllBytesAsync(path, token));
+            Assert.False(library.Main.EditHistory.CanUndo);
+        }
+        finally
+        {
+            File.SetAttributes(path, attributes);
+        }
+    }
+
+    private static async Task AssertNoCropAsync(StabilizedVideoLibraryTests.LibraryFixture library,
+        string path, byte[] original, CancellationToken token)
+    {
+        Assert.Equal(original, await File.ReadAllBytesAsync(path, token));
+        Assert.Empty(Directory.EnumerateFiles(library.Photos, "*-cropped*"));
+        Assert.Equal(0, library.Main.BackupService.GetTotalBackupSize());
+        Assert.False(library.Main.EditHistory.CanUndo);
+    }
+}

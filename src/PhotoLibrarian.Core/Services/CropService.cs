@@ -11,7 +11,14 @@ public readonly record struct CropResult(
     uint SourceWidth,
     uint SourceHeight,
     CropRectangle Bounds,
-    string? CopyPath = null);
+    string? CopyPath = null)
+{
+    public CropBlockReason BlockReason { get; init; }
+}
+
+public enum CropBlockReason { None, PendingRetouch, PendingSidecarRecipe, SourceReadOnly }
+
+public enum CropWriteMode { Automatic, ReplaceOriginal, CreateCopy }
 
 /// <summary>Crops images in oriented display coordinates and remaps sidecar face metadata.</summary>
 public static class CropService
@@ -22,12 +29,42 @@ public static class CropService
     public static bool IsSupported(string filePath) =>
         SupportedExtensions.Contains(Path.GetExtension(filePath));
 
-    public static async Task<CropResult> CropImageAsync(string filePath, BitmapBounds bounds)
+    public static Task<CropResult> CropImageAsync(string filePath, BitmapBounds bounds) =>
+        CropImageAsync(filePath, bounds, CropWriteMode.Automatic);
+
+    public static (bool CreateCopy, CropBlockReason BlockReason) CheckSource(
+        string filePath, CropWriteMode mode = CropWriteMode.Automatic)
     {
         if (!IsSupported(filePath))
             throw new NotSupportedException($"Crop not supported for {Path.GetExtension(filePath)}");
+        if (!Enum.IsDefined(mode))
+            throw new ArgumentOutOfRangeException(nameof(mode));
+
+        var sidecarPath = FaceMetadataStore.GetSidecarPathForImage(filePath);
+        var readOnly = new FileInfo(filePath).IsReadOnly ||
+            (File.Exists(sidecarPath) && new FileInfo(sidecarPath).IsReadOnly);
+        if (mode == CropWriteMode.ReplaceOriginal && readOnly)
+            return (false, CropBlockReason.SourceReadOnly);
+
+        var createCopy = mode == CropWriteMode.CreateCopy || readOnly;
+        var recipe = ImageEditService.ReadEditParameters(filePath, out var fromSidecar);
+        if (recipe.RetouchStrokes.Count > 0)
+            return (createCopy, CropBlockReason.PendingRetouch);
+        if (createCopy && fromSidecar && recipe.HasAdjustments)
+            return (true, CropBlockReason.PendingSidecarRecipe);
+
+        return (createCopy, CropBlockReason.None);
+    }
+
+    public static async Task<CropResult> CropImageAsync(
+        string filePath, BitmapBounds bounds, CropWriteMode mode)
+    {
         if (bounds.Width == 0 || bounds.Height == 0)
             throw new ArgumentException("Crop bounds must be non-empty", nameof(bounds));
+
+        var (createCopy, blockReason) = CheckSource(filePath, mode);
+        if (blockReason != CropBlockReason.None)
+            return new CropResult { BlockReason = blockReason };
 
         var decoded = await WindowsImagingCodec.DecodeAsync(filePath);
         var sourceWidth = decoded.Width;
@@ -39,9 +76,7 @@ public static class CropService
         var sidecar = PrepareRemappedSidecar(filePath, sourceWidth, sourceHeight, crop);
         var pixels = WindowsImagingCodec.Crop(decoded.Pixels, sourceWidth, sourceHeight, crop);
 
-        // A read-only original is the user's request not to modify it, so crop into a new file instead.
-        if (new FileInfo(filePath).IsReadOnly ||
-            (sidecar is not null && new FileInfo(sidecar.Value.Path).IsReadOnly))
+        if (createCopy)
         {
             var copyPath = await WriteCroppedCopyAsync(filePath, pixels, crop, sidecar?.Content);
             return new CropResult(crop.Width, crop.Height, sourceWidth, sourceHeight, crop, copyPath);

@@ -136,11 +136,14 @@ public sealed class ImageEditService
     /// <summary>
     /// Reads pending edit parameters from the photo when supported, otherwise from its owned sidecar.
     /// </summary>
-    public static EditParameters ReadEditParameters(string filePath)
+    public static EditParameters ReadEditParameters(string filePath) => ReadEditParameters(filePath, out _);
+
+    internal static EditParameters ReadEditParameters(string filePath, out bool fromSidecar)
     {
         MetadataWriterService.EnsureLegacyPhotoAccess(filePath);
         var sidecar = MetadataSidecarLocator.ResolveReadPath(
             filePath, MetadataSidecarLocator.OwnsPendingEditRecipe);
+        fromSidecar = sidecar is not null;
         var xmp = sidecar is not null
             ? LoadRecipeSidecar(sidecar)
             : SupportsEmbeddedRecipe(filePath)
