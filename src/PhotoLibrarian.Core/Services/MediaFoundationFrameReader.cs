@@ -17,6 +17,7 @@ internal sealed class MediaFoundationFrameReader : IDisposable
     private readonly IMFSourceReader _reader;
     private readonly int _width, _height;
     private readonly bool _inspectVideoColor;
+    private readonly bool _requireSourceColorMatch;
     private VideoColorMetadata _nativeVideoColor;
     private Guid _nativeVideoSubtype;
     private int _bufferWidth, _bufferHeight, _stride, _cropX, _cropY;
@@ -31,11 +32,12 @@ internal sealed class MediaFoundationFrameReader : IDisposable
     public uint SourceVideoNominalRange { get; private set; }
     public uint VideoNominalRange { get; private set; }
     public VideoColorMetadata VideoColor { get; private set; }
-    public bool SupportsSaturation { get; private set; }
+    public bool SupportsColorAdjustment { get; private set; }
 
     public MediaFoundationFrameReader(string sourcePath, int width, int height, bool includeAudio,
-        CancellationToken cancellationToken = default, bool inspectVideoColor = false)
-        : this(sourcePath, width, height, includeVideo: true, includeAudio, cancellationToken, inspectVideoColor)
+        CancellationToken cancellationToken = default, bool inspectVideoColor = false, bool requireSourceColorMatch = false)
+        : this(sourcePath, width, height, includeVideo: true, includeAudio, cancellationToken,
+            inspectVideoColor, requireSourceColorMatch)
     {
     }
 
@@ -45,13 +47,15 @@ internal sealed class MediaFoundationFrameReader : IDisposable
     }
 
     private MediaFoundationFrameReader(string sourcePath, int width, int height, bool includeVideo,
-        bool includeAudio, CancellationToken cancellationToken, bool inspectVideoColor = false)
+        bool includeAudio, CancellationToken cancellationToken, bool inspectVideoColor = false,
+        bool requireSourceColorMatch = false)
     {
         if (includeVideo && (width < 2 || height < 2 || (width & 1) != 0 || (height & 1) != 0))
             throw new NotSupportedException("This video's decoded dimensions or pixel layout are not supported.");
         _width = width;
         _height = height;
-        _inspectVideoColor = inspectVideoColor;
+        _inspectVideoColor = inspectVideoColor || requireSourceColorMatch;
+        _requireSourceColorMatch = requireSourceColorMatch;
         MFStartup().CheckError();
         IMFSourceReader? reader = null;
         try
@@ -211,11 +215,12 @@ internal sealed class MediaFoundationFrameReader : IDisposable
             var decoded = VideoColorMetadata.Read(type);
             var color = decoded.Resolve(_nativeVideoColor, _nativeVideoSubtype);
             bool supported = color.Range is 1 or 2 &&
-                _nativeVideoColor.IsSupportedDescription && decoded.IsSupportedDescription;
-            if (_hasVideoSample && (color != VideoColor || supported != SupportsSaturation))
-                throw new NotSupportedException("The decoded video changes color format during a saturation edit.");
+                _nativeVideoColor.IsSupportedDescription && decoded.IsSupportedDescription &&
+                (!_requireSourceColorMatch || _nativeVideoColor.IsPreservedIn(color));
+            if (_hasVideoSample && (color != VideoColor || supported != SupportsColorAdjustment))
+                throw new NotSupportedException("The decoded video changes color format during a color edit.");
             VideoColor = color;
-            SupportsSaturation = supported;
+            SupportsColorAdjustment = supported;
         }
 
         MFGetAttributeSize(type, MediaTypeAttributeKeys.FrameSize, out uint width, out uint height).CheckError();

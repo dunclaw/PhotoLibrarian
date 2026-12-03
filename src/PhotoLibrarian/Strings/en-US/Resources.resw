@@ -690,13 +690,20 @@ Backup: {3}
   <data name="VideoEditCancelHelp" xml:space="preserve"><value>Cancel the video preparation or export in progress.</value></data>
   <data name="VideoEditBrightnessSlider.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Lighten or darken the video.</value></data>
   <data name="VideoEditContrastSlider.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Increase or reduce the difference between light and dark areas.</value></data>
-  <data name="VideoEditSaturation.Label" xml:space="preserve"><value>Saturation</value></data>
-  <data name="VideoEditSaturation.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Change the video's color intensity.</value></data>
+  <data name="VideoEditColor.Label" xml:space="preserve"><value>Color</value></data>
+  <data name="VideoEditColor.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Adjust saturation or apply Sepia.</value></data>
   <data name="VideoEditSaturationSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Video saturation (percent)</value></data>
-  <data name="VideoEditSaturationSlider.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Adjust color intensity without changing brightness. 0% is black and white; 100% keeps the original colors.</value></data>
+  <data name="VideoEditSaturationSlider.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Adjust color intensity after Sepia. 0% is black and white; 100% leaves the current colors unchanged.</value></data>
   <data name="VideoEditSaturationValue" xml:space="preserve"><value>Saturation: {0}</value></data>
   <data name="VideoEditUnsupportedSaturationColor" xml:space="preserve"><value>Windows could not identify a supported color format and range for this saturation edit. Set saturation back to 100% to use other edits.</value></data>
   <data name="VideoEditSaturationColorNotPreserved" xml:space="preserve"><value>Windows could not preserve this video's color format or range in the edited copy. Set saturation back to 100% to use other edits.</value></data>
+  <data name="VideoEditSepia.Header" xml:space="preserve"><value>Sepia</value></data>
+  <data name="VideoEditSepia.OnContent" xml:space="preserve"><value>On</value></data>
+  <data name="VideoEditSepia.OffContent" xml:space="preserve"><value>Off</value></data>
+  <data name="VideoEditSepia.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Sepia</value></data>
+  <data name="VideoEditSepia.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Replace source colors with warm brown tones. Turn off to remove the tint without resetting other edits.</value></data>
+  <data name="VideoEditUnsupportedSepiaColor" xml:space="preserve"><value>Windows could not identify a supported SDR color format and range for Sepia. Turn Sepia off to use other edits.</value></data>
+  <data name="VideoEditSepiaColorNotPreserved" xml:space="preserve"><value>Windows could not preserve this video's color format or range in the Sepia preview. Turn Sepia off to use other edits.</value></data>
   <data name="VideoEditRotateLeft.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Rotate the video 90 degrees counterclockwise.</value></data>
   <data name="VideoEditResetRotation.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Restore the video's original orientation.</value></data>
   <data name="VideoEditRotateRight.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Rotate the video 90 degrees clockwise.</value></data>

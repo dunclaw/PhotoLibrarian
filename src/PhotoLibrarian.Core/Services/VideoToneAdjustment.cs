@@ -73,6 +73,38 @@ internal static class VideoToneAdjustment
         }
     }
 
+    internal static void ApplySepiaNv12(byte[] frame, int width, int height, uint nominalRange, CancellationToken token)
+    {
+        int chroma = GetLumaLength(frame, width, height);
+        var (minimum, maximum, peakCb, peakCr) = nominalRange switch
+        {
+            1 => (0, 255, 36, 27),
+            2 => (16, 235, 32, 24),
+            _ => throw new ArgumentOutOfRangeException(nameof(nominalRange), "Expected full- or limited-range NV12.")
+        };
+        int span = maximum - minimum;
+        const int center = 128;
+        for (int row = 0; row < height; row += 2)
+        {
+            token.ThrowIfCancellationRequested();
+            int top = row * width;
+            int bottom = top + width;
+            for (int col = 0; col < width; col += 2)
+            {
+                int a = frame[top + col], b = frame[top + col + 1];
+                int c = frame[bottom + col], d = frame[bottom + col + 1];
+                int darkest = Math.Min(Math.Min(a, b), Math.Min(c, d));
+                int brightest = Math.Max(Math.Max(a, b), Math.Max(c, d));
+
+                // Negative Cb and positive Cr give warm midtones in all supported SDR matrices.
+                // Fade the shared tint near black and white using all four luma samples.
+                int strength = 2 * Math.Max(0, Math.Min(darkest - minimum, maximum - brightest));
+                frame[chroma++] = (byte)(center - (peakCb * strength + span / 2) / span);
+                frame[chroma++] = (byte)(center + (peakCr * strength + span / 2) / span);
+            }
+        }
+    }
+
     private static int GetLumaLength(byte[] frame, int width, int height)
     {
         if (width <= 0 || (width & 1) != 0)

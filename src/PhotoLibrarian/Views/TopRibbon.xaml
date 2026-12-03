@@ -320,19 +320,24 @@
                     <AppBarButton x:Name="VideoAudioButton" x:Uid="VideoEditAudio" Icon="Volume"
                                   Click="OnVideoAudioClick" IsEnabled="False"
                                   AutomationProperties.AutomationId="VideoEditAudio" />
-                    <AppBarButton x:Name="VideoSaturationButton" x:Uid="VideoEditSaturation"
-                                  Click="OnVideoSaturationClick"
-                                  AutomationProperties.AutomationId="VideoEditSaturation">
+                    <AppBarButton x:Name="VideoColorButton" x:Uid="VideoEditColor"
+                                  Click="OnVideoColorClick"
+                                  AutomationProperties.AutomationId="VideoEditColor">
                         <AppBarButton.Icon>
                             <FontIcon Glyph="&#xE790;" />
                         </AppBarButton.Icon>
                         <FlyoutBase.AttachedFlyout>
-                            <Flyout x:Name="VideoSaturationFlyout" Placement="BottomEdgeAlignedRight">
-                                <Slider x:Name="VideoSaturationSlider" x:Uid="VideoEditSaturationSlider"
-                                        AutomationProperties.AutomationId="VideoEditSaturationSlider"
-                                        MinWidth="224" Minimum="0" Maximum="150" Value="100"
-                                        StepFrequency="1" SmallChange="1" LargeChange="10"
-                                        IsThumbToolTipEnabled="False" ValueChanged="OnVideoEditSliderChanged" />
+                            <Flyout x:Name="VideoColorFlyout" Placement="BottomEdgeAlignedRight">
+                                <StackPanel MinWidth="224" Spacing="8">
+                                    <Slider x:Name="VideoSaturationSlider" x:Uid="VideoEditSaturationSlider"
+                                            AutomationProperties.AutomationId="VideoEditSaturationSlider"
+                                            Minimum="0" Maximum="150" Value="100"
+                                            StepFrequency="1" SmallChange="1" LargeChange="10"
+                                            IsThumbToolTipEnabled="False" ValueChanged="OnVideoEditSliderChanged" />
+                                    <ToggleSwitch x:Name="VideoSepiaSwitch" x:Uid="VideoEditSepia"
+                                                  AutomationProperties.AutomationId="VideoEditSepia"
+                                                  Toggled="OnVideoSepiaToggled" />
+                                </StackPanel>
                             </Flyout>
                         </FlyoutBase.AttachedFlyout>
                     </AppBarButton>

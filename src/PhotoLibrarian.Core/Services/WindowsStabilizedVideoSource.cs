@@ -23,6 +23,7 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
     private readonly int _brightness;
     private readonly int _contrast;
     private readonly int _saturationPercent;
+    private readonly bool _sepia;
     private readonly int _width;
     private readonly int _height;
     private readonly long _trimStart;
@@ -34,7 +35,7 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
     private bool _disposed;
 
     public MediaStreamSource StreamSource { get; }
-    public VideoColorMetadata? SaturationColor { get; }
+    public VideoColorMetadata? ColorToPreserve { get; }
     public Exception? Failure { get; private set; }
 
     public WindowsStabilizedVideoSource(
@@ -43,7 +44,7 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
         CancellationToken cancellationToken, int brightness = 0, int contrast = 100,
         TimeSpan trimStart = default, TimeSpan? trimEnd = null, int playbackSpeedPercent = 100,
         VideoSoundtrackSource? soundtrack = null, int audioVolumePercent = 100,
-        bool reduceWindNoise = false, bool enhanceSpeech = false, int saturationPercent = 100)
+        bool reduceWindNoise = false, bool enhanceSpeech = false, int saturationPercent = 100, bool sepia = false)
     {
         if (playbackSpeedPercent is not (50 or 75 or 100))
             throw new ArgumentOutOfRangeException(nameof(playbackSpeedPercent));
@@ -56,6 +57,7 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
         _brightness = brightness;
         _contrast = contrast;
         _saturationPercent = saturationPercent;
+        _sepia = sepia;
         _trimStart = trimStart.Ticks;
         _trimEnd = trimEnd?.Ticks ?? long.MaxValue;
         _isTrimming = trimEnd is not null || trimStart != TimeSpan.Zero;
@@ -64,13 +66,13 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
         _height = height;
         _reader = new MediaFoundationFrameReader(sourcePath, width, height,
             includeAudio: profile.Audio is not null && soundtrack is null, cancellationToken,
-            inspectVideoColor: saturationPercent != 100);
+            inspectVideoColor: saturationPercent != 100, requireSourceColorMatch: sepia);
         try
         {
             var video = VideoEncodingProperties.CreateUncompressed(MediaEncodingSubtypes.Nv12, (uint)width, (uint)height);
-            if (saturationPercent != 100 && _reader.SupportsSaturation)
+            if ((sepia || saturationPercent != 100) && _reader.SupportsColorAdjustment)
             {
-                SaturationColor = _reader.VideoColor;
+                ColorToPreserve = _reader.VideoColor;
                 _reader.VideoColor.SetOn(video);
                 _reader.VideoColor.SetOn(profile.Video);
             }
@@ -162,9 +164,13 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
                     data = _stabilizer.Render(data, correction, _cancellationToken);
                 if (_brightness != 0 || _contrast != 100)
                     VideoToneAdjustment.ApplyBrightnessContrastNv12(
-                        data, _width, _height, SaturationColor?.Range ?? _reader.VideoNominalRange, _brightness, _contrast);
-                if (SaturationColor is { } color)
+                        data, _width, _height, ColorToPreserve?.Range ?? _reader.VideoNominalRange, _brightness, _contrast);
+                if (ColorToPreserve is { } color)
+                {
+                    if (_sepia)
+                        VideoToneAdjustment.ApplySepiaNv12(data, _width, _height, color.Range, _cancellationToken);
                     VideoToneAdjustment.ApplySaturationNv12(data, _width, _height, color.Range, _saturationPercent);
+                }
                 args.Request.Sample = CreateSample(data, sample);
             }
             catch (Exception ex)
