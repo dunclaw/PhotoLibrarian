@@ -227,6 +227,7 @@ public sealed partial class MainWindow
                 VideoPreviewPreparationResult.SaturationColorNotPreserved => "VideoEditSaturationColorNotPreserved",
                 VideoPreviewPreparationResult.UnsupportedSepiaColor => "VideoEditUnsupportedSepiaColor",
                 VideoPreviewPreparationResult.SepiaColorNotPreserved => "VideoEditSepiaColorNotPreserved",
+                VideoPreviewPreparationResult.UnsupportedFastPlayback => "VideoEditUnsupportedFastPlayback",
                 _ => null
             };
             if (failureMessageKey is not null)

@@ -41,6 +41,35 @@ internal sealed class MediaFoundationFrameReader : IDisposable
     {
     }
 
+    internal static bool HasEncodedFrameCount(string path, long expectedFrames, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (expectedFrames == 0) return false;
+        MFStartup().CheckError();
+        try
+        {
+            // Inspect native H.264 samples; no second video decode or frame buffers.
+            using var reader = MFCreateSourceReaderFromURL(path, null);
+            reader.SetStreamSelection(SourceReaderIndex.AllStreams, false);
+            reader.SetStreamSelection(SourceReaderIndex.FirstVideoStream, true);
+            long frames = 0;
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                using var sample = reader.ReadSample(SourceReaderIndex.FirstVideoStream, SourceReaderControlFlag.None,
+                    out _, out var flags, out _);
+                if ((flags & SourceReaderFlag.Error) != 0)
+                    throw new InvalidDataException("Windows could not verify the edited video frames.");
+                if (sample is not null && ++frames > expectedFrames) return false;
+                if ((flags & SourceReaderFlag.EndOfStream) != 0) return frames == expectedFrames;
+            }
+        }
+        finally
+        {
+            MFShutdown().CheckError();
+        }
+    }
+
     public MediaFoundationFrameReader(string audioPath, CancellationToken cancellationToken)
         : this(audioPath, 0, 0, includeVideo: false, includeAudio: true, cancellationToken)
     {

@@ -32,7 +32,8 @@ public enum VideoPreviewPreparationResult
     SaturationColorNotPreserved,
     UnsupportedSepiaColor,
     SepiaColorNotPreserved,
-    SoundtrackUnavailable
+    SoundtrackUnavailable,
+    UnsupportedFastPlayback
 }
 
 /// <summary>Prepares one local MP4; preview and save use those exact bytes.</summary>
@@ -40,6 +41,7 @@ public sealed class VideoEditingService : IDisposable
 {
     public static IReadOnlyList<string> SoundtrackExtensions { get; } = Array.AsReadOnly(new[] { ".wav", ".mp3" });
 
+    private const int NoMatchingEncoder = unchecked((int)0xC00DA412); // MF_E_TRANSCODE_NO_MATCHING_ENCODER
     private static readonly Guid RotationKey = new("C380465D-2271-428C-9B83-ECEA3B4A85C1");
     private readonly StorageFile _source;
     private readonly MediaEncodingProfile _profile;
@@ -76,9 +78,9 @@ public sealed class VideoEditingService : IDisposable
             throw new ArgumentOutOfRangeException(nameof(options), "Contrast must be between 0 and 200.");
         if (options.SaturationPercent is < 0 or > 150)
             throw new ArgumentOutOfRangeException(nameof(options), "Saturation must be between 0 and 150 percent.");
-        if (options.PlaybackSpeedPercent is not (50 or 75 or 100))
+        if (options.PlaybackSpeedPercent is not (50 or 75 or 100 or 150 or 200))
             throw new ArgumentOutOfRangeException(nameof(options),
-                "Playback speed must be 50, 75, or 100 percent.");
+                "Playback speed must be 50, 75, 100, 150, or 200 percent.");
         if (options.AudioVolumePercent is < 0 or > 100)
             throw new ArgumentOutOfRangeException(nameof(options), "Audio volume must be between 0 and 100 percent.");
         token.ThrowIfCancellationRequested();
@@ -117,6 +119,11 @@ public sealed class VideoEditingService : IDisposable
         using var sourceLock = new FileStream(_source.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
         _metadata = await VideoDerivativeMetadata.ReadAsync(_source, token);
         bool preparedSuccessfully = false;
+        var frameRate = _profile.Video.FrameRate;
+        uint sourceRateNumerator = frameRate.Numerator;
+        uint sourceRateDenominator = frameRate.Denominator;
+        int sourceProfileId = _profile.Video.ProfileId;
+        bool faster = _options.PlaybackSpeedPercent > 100;
         try
         {
             string? soundtrackPath = _options.SoundtrackPath;
@@ -157,9 +164,20 @@ public sealed class VideoEditingService : IDisposable
                     _source.Path, _profile, _sourceDuration, stabilizer, progress, token);
                 if (progress is not null) encodeProgress = new EncodingProgress(progress);
             }
+            // Analyze motion at the source cadence, but give the encoder enough frame slots
+            // for the shortened timestamps. Keep the existing cadence for normal and slow edits.
+            if (faster)
+            {
+                if (!TrySetFastFrameRate(frameRate, _options.PlaybackSpeedPercent))
+                    return VideoPreviewPreparationResult.UnsupportedFastPlayback;
+                // The default H.264 profile adds a frame of presentation delay on Windows.
+                // Baseline has no reordered frames, so short trims show both boundary frames.
+                _profile.Video.ProfileId = H264ProfileIds.Baseline;
+            }
             // Decode to an orientation-free stream. File-to-file transcoding may bake in the
             // input rotation and swap dimensions depending on the requested output rotation.
             VideoColorMetadata? colorToPreserve;
+            long submittedFrames;
             using (var input = new WindowsStabilizedVideoSource(
                        _source.Path, _profile, _sourceDuration, stabilizer, corrections, token,
                        _options.Brightness, _options.Contrast,
@@ -180,10 +198,18 @@ public sealed class VideoEditingService : IDisposable
                 var prepared = await transcoder.PrepareMediaStreamSourceTranscodeAsync(input.StreamSource, output, _profile)
                     .AsTask(token);
                 if (!prepared.CanTranscode)
+                {
+                    if (faster) return VideoPreviewPreparationResult.UnsupportedFastPlayback;
                     throw new InvalidOperationException($"Windows could not edit this video ({prepared.FailureReason}).");
+                }
                 try
                 {
                     await prepared.TranscodeAsync().AsTask(token, encodeProgress);
+                }
+                catch (Exception) when (input.UnsupportedFastCadence)
+                {
+                    token.ThrowIfCancellationRequested();
+                    return VideoPreviewPreparationResult.UnsupportedFastPlayback;
                 }
                 catch (Exception) when (input.Failure is not null)
                 {
@@ -192,6 +218,9 @@ public sealed class VideoEditingService : IDisposable
                 }
                 if (input.Failure is { } failure)
                     throw new InvalidOperationException($"Windows could not decode this video: {failure.Message}", failure);
+                if (input.UnsupportedFastCadence)
+                    return VideoPreviewPreparationResult.UnsupportedFastPlayback;
+                submittedFrames = input.SubmittedFastFrames;
                 await output.FlushAsync().AsTask(token);
             }
             token.ThrowIfCancellationRequested();
@@ -205,6 +234,14 @@ public sealed class VideoEditingService : IDisposable
             var file = await StorageFile.GetFileFromPathAsync(_stagingPath).AsTask(token);
             var encoded = await MediaEncodingProfile.CreateFromFileAsync(file).AsTask(token);
             var properties = await file.Properties.GetVideoPropertiesAsync().AsTask(token);
+            if (faster)
+            {
+                // Windows may report the encoded rate as the reciprocal of a whole-tick period.
+                if (encoded.Video.FrameRate is not { Numerator: > 0, Denominator: > 0 } actualRate ||
+                    Math.Abs(GetFramePeriod(actualRate) - GetFramePeriod(frameRate)) > 1 ||
+                    !MediaFoundationFrameReader.HasEncodedFrameCount(_stagingPath, submittedFrames, token))
+                    return VideoPreviewPreparationResult.UnsupportedFastPlayback;
+            }
             if (new FileInfo(_stagingPath).Length == 0 ||
                 encoded.Video.Width != _profile.Video.Width || encoded.Video.Height != _profile.Video.Height ||
                 (encoded.Audio is null) != (_profile.Audio is null) ||
@@ -224,6 +261,10 @@ public sealed class VideoEditingService : IDisposable
         {
             throw new OperationCanceledException("Video preparation canceled.", ex, token);
         }
+        catch (COMException ex) when (faster && ex.HResult == NoMatchingEncoder)
+        {
+            return VideoPreviewPreparationResult.UnsupportedFastPlayback;
+        }
         catch (COMException ex)
         {
             throw new InvalidOperationException($"Windows could not edit this video (0x{ex.HResult:X8}). " +
@@ -231,6 +272,12 @@ public sealed class VideoEditingService : IDisposable
         }
         finally
         {
+            if (faster)
+            {
+                frameRate.Numerator = sourceRateNumerator;
+                frameRate.Denominator = sourceRateDenominator;
+                _profile.Video.ProfileId = sourceProfileId;
+            }
             if (!preparedSuccessfully && _ownsStagingFile)
             {
                 File.Delete(_stagingPath);
@@ -238,6 +285,24 @@ public sealed class VideoEditingService : IDisposable
             }
         }
     }, token);
+
+    private static double GetFramePeriod(MediaRatio rate) =>
+        (double)TimeSpan.TicksPerSecond * rate.Denominator / rate.Numerator;
+
+    private static bool TrySetFastFrameRate(MediaRatio frameRate, int playbackSpeedPercent)
+    {
+        ulong numerator = (ulong)frameRate.Numerator * (playbackSpeedPercent == 150 ? 3u : 2u);
+        ulong denominator = (ulong)frameRate.Denominator * (playbackSpeedPercent == 150 ? 2u : 1u);
+        ulong divisor = numerator, remainder = denominator;
+        while (remainder != 0)
+            (divisor, remainder) = (remainder, divisor % remainder);
+        numerator /= divisor;
+        denominator /= divisor;
+        if (numerator > uint.MaxValue || denominator > uint.MaxValue) return false;
+        frameRate.Numerator = (uint)numerator;
+        frameRate.Denominator = (uint)denominator;
+        return true;
+    }
 
     private sealed class EncodingProgress(IProgress<double> progress) : IProgress<double>
     {

@@ -151,8 +151,10 @@ public sealed class VideoWorkflowTests
         var speed = Assert.Single(content.Descendants(presentation + "ComboBox").Where(element =>
             (string?)element.Attribute("AutomationProperties.AutomationId") == "VideoEditSpeed"));
         Assert.Equal("2", (string?)speed.Attribute("SelectedIndex"));
-        Assert.Equal(["50", "75", "100"], speed.Elements(presentation + "ComboBoxItem")
+        var speeds = speed.Elements(presentation + "ComboBoxItem").ToArray();
+        Assert.Equal(["50", "75", "100", "150", "200"], speeds
             .Select(element => (string?)element.Attribute("Tag")).ToArray());
+        Assert.All(speeds, item => Assert.Contains($"{(string?)item.Attribute(x + "Uid")}.Content", resources));
         Assert.Contains(resources, key => key == "VideoEditSpeedLabel.Text");
 
         var trimRange = Assert.Single(content.Descendants().Where(element =>
