@@ -1,17 +1,37 @@
 # Library index maintenance
 
-Use **Settings > Library index maintenance > Repair library index** to scan
-the configured watched folders. **Manage Library Folders** also links to this
-section of Settings. The operation reads local files and updates
-the existing SQLite database incrementally; it does not drop, recreate, or
-vacuum the database. Newly discovered or changed media is indexed through the
-normal indexing service.
+**Manage Library Folders** links to **Settings > Library index maintenance**.
+Start with **Check library index** to see what can be verified before deciding
+whether to repair.
 
 The persistence contract is **files and associated metadata are authoritative;
 SQLite is a rebuildable index/cache**, not a separate library that must be
 copied to move the photos. Tags, flags, and people assignments are written to
 the media or its XMP sidecar; duplicate hashes, thumbnails, and recognition
 embeddings are derived caches. Always move associated sidecars with the photos.
+
+## Check the library index
+
+**Check library index** compares a read-only snapshot of indexed paths with a
+live scan of the watched folders, honoring each folder's subfolder setting.
+It counts indexed files confirmed missing and supported files found but not
+indexed. An incomplete check reports paths that were unavailable,
+inaccessible, or skipped, such as symbolic links or reparse points. It does
+not count unverified paths as missing. Canceling does not show final counts.
+A close request during the check cancels it and keeps Settings available for
+the result.
+
+The check does not write to the index, photos, or sidecars. It does not match
+moves, decide which entries to remove, or predict the number of changes repair
+would make. Files and the index can change during or after the scan, so
+**Repair library index** always scans again. Check, repair, and index backup
+actions in Settings run separately.
+
+## Repair the library index
+
+**Repair library index** reads local files and updates the existing SQLite
+database incrementally; it does not drop, recreate, or vacuum the database.
+Newly discovered or changed media is indexed through the normal indexing service.
 
 Repair removes stale entries for files verified missing from accessible watched
 folders, after attempting exact-identity move repair and indexing available

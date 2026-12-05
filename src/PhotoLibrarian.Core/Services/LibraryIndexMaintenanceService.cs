@@ -1,4 +1,5 @@
 // Copyright (c) Duncan Lawler. All Rights Reserved.
+using Microsoft.Data.Sqlite;
 using PhotoLibrarian.Core.Data;
 using PhotoLibrarian.Core.Models;
 using System.Security.Cryptography;
@@ -25,6 +26,63 @@ public sealed class LibraryIndexMaintenanceService
         _fileSystem = fileSystem ?? new PhysicalLibraryMaintenanceFileSystem();
     }
 
+    public async Task<LibraryIndexCheckResult> CheckAsync(
+        IProgress<LibraryIndexMaintenanceProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (Interlocked.Exchange(ref _isRunning, 1) != 0)
+        {
+            return new(LibraryIndexCheckStatus.Busy, []);
+        }
+
+        var issues = new List<LibraryIndexMaintenanceIssue>();
+        try
+        {
+            var (watchedFolders, indexedPaths) = await ReadIndexPathsAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (watchedFolders.Count == 0)
+            {
+                return new(LibraryIndexCheckStatus.NoWatchedFolders, []);
+            }
+
+            var scan = ScanWatchedFolders(watchedFolders, issues, progress, cancellationToken);
+            var missing = 0;
+            foreach (var path in indexedPaths)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (IsConfirmedMissing(path, watchedFolders, scan))
+                {
+                    missing++;
+                }
+            }
+
+            var unindexed = 0;
+            foreach (var path in scan.FilesFound)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!indexedPaths.Contains(path))
+                {
+                    unindexed++;
+                }
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            return new(
+                issues.Count == 0 ? LibraryIndexCheckStatus.Completed : LibraryIndexCheckStatus.Incomplete,
+                issues,
+                missing,
+                unindexed);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new(LibraryIndexCheckStatus.Cancelled, issues);
+        }
+        finally
+        {
+            Volatile.Write(ref _isRunning, 0);
+        }
+    }
+
     public async Task<LibraryIndexMaintenanceResult> ReconcileAsync(
         IProgress<LibraryIndexMaintenanceProgress>? progress = null,
         CancellationToken cancellationToken = default)
@@ -36,14 +94,6 @@ public sealed class LibraryIndexMaintenanceService
         }
 
         var issues = new List<LibraryIndexMaintenanceIssue>();
-        var directoriesScanned = new HashSet<string>(
-            StringComparer.OrdinalIgnoreCase);
-        var filesFound = new HashSet<string>(
-            StringComparer.OrdinalIgnoreCase);
-        var filesSeen = new HashSet<string>(
-            StringComparer.OrdinalIgnoreCase);
-        var pathsWithErrors = new HashSet<string>(
-            StringComparer.OrdinalIgnoreCase);
         var repairedMoves = 0;
         var updatedFiles = 0;
         var confirmedMissing = 0;
@@ -71,35 +121,11 @@ public sealed class LibraryIndexMaintenanceService
                     group => group.First(),
                     StringComparer.OrdinalIgnoreCase);
 
-            for (var index = 0; index < watchedFolders.Count; index++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var folder = watchedFolders[index];
-                progress?.Report(new LibraryIndexMaintenanceProgress(
-                    LibraryIndexMaintenanceStage.ScanningFolders,
-                    index,
-                    watchedFolders.Count,
-                    folder.Path));
-                ScanFolder(
-                    folder,
-                    directoriesScanned,
-                    filesFound,
-                    filesSeen,
-                    pathsWithErrors,
-                    issues,
-                    progress,
-                    cancellationToken);
-            }
+            var scan = ScanWatchedFolders(watchedFolders, issues, progress, cancellationToken);
 
             var missingEntries = imageEntries
                 .Where(entry => IsInWatchedFolders(entry.FilePath, watchedFolders) &&
-                    IsConfirmedMissing(
-                        entry.FilePath,
-                        watchedFolders,
-                        directoriesScanned,
-                        filesFound,
-                        filesSeen,
-                        pathsWithErrors))
+                    IsConfirmedMissing(entry.FilePath, watchedFolders, scan))
                 .ToList();
             confirmedMissing = missingEntries.Count;
 
@@ -113,7 +139,7 @@ public sealed class LibraryIndexMaintenanceService
             {
                 var (repairedPaths, verificationComplete) = await RepairUniqueMovesAsync(
                     repairCandidates,
-                    filesFound,
+                    scan.FilesFound,
                     entriesByPath,
                     issues,
                     progress,
@@ -129,7 +155,7 @@ public sealed class LibraryIndexMaintenanceService
                     "Move matching and missing-entry cleanup were skipped because some locations or files could not be verified. Resolve the reported issues and retry."));
             }
 
-            var candidateFiles = filesFound
+            var candidateFiles = scan.FilesFound
                 .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
             totalFiles = candidateFiles.Length;
@@ -217,17 +243,13 @@ public sealed class LibraryIndexMaintenanceService
             IReadOnlyList<WatchedFolder> folders)
         {
             // Repeat enumeration after indexing: storage may have disappeared or files returned.
-            var rescanned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var errors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var rescan = new FolderScan();
             foreach (var folder in folders)
             {
-                ScanFolder(folder, rescanned, found, seen, errors, issues, progress,
-                    cancellationToken);
+                ScanFolder(folder, rescan, issues, progress, cancellationToken);
             }
             var removable = missing.Where(entry => IsConfirmedMissing(
-                entry.FilePath, folders, rescanned, found, seen, errors)).ToList();
+                entry.FilePath, folders, rescan)).ToList();
             if (removable.Count == 0) return;
 
             progress?.Report(new LibraryIndexMaintenanceProgress(
@@ -309,7 +331,41 @@ public sealed class LibraryIndexMaintenanceService
         CancellationToken cancellationToken)
     {
         using var connection = _database.CreateConnection();
+        return await ReadWatchedFoldersAsync(connection, cancellationToken);
+    }
+
+    private async Task<(List<WatchedFolder> Folders, HashSet<string> Paths)> ReadIndexPathsAsync(
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var connection = _database.CreateSnapshotConnection();
+        await connection.OpenAsync(cancellationToken);
+        // Read one index snapshot, but release it before touching watched storage.
+        using var transaction = connection.BeginTransaction(deferred: true);
+        var folders = await ReadWatchedFoldersAsync(connection, cancellationToken, transaction);
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (folders.Count != 0)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "SELECT file_path FROM images";
+            using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                paths.Add(reader.GetString(0));
+            }
+        }
+        return (folders, paths);
+    }
+
+    private static async Task<List<WatchedFolder>> ReadWatchedFoldersAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken,
+        SqliteTransaction? transaction = null)
+    {
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText =
             "SELECT path, include_sub FROM watched_folders ORDER BY path";
         using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -323,12 +379,27 @@ public sealed class LibraryIndexMaintenanceService
         return folders;
     }
 
+    private FolderScan ScanWatchedFolders(
+        IReadOnlyList<WatchedFolder> folders,
+        List<LibraryIndexMaintenanceIssue> issues,
+        IProgress<LibraryIndexMaintenanceProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        var scan = new FolderScan();
+        for (var index = 0; index < folders.Count; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var folder = folders[index];
+            progress?.Report(new LibraryIndexMaintenanceProgress(
+                LibraryIndexMaintenanceStage.ScanningFolders, index, folders.Count, folder.Path));
+            ScanFolder(folder, scan, issues, progress, cancellationToken);
+        }
+        return scan;
+    }
+
     private void ScanFolder(
         WatchedFolder folder,
-        HashSet<string> directoriesScanned,
-        HashSet<string> filesFound,
-        HashSet<string> filesSeen,
-        HashSet<string> pathsWithErrors,
+        FolderScan scan,
         List<LibraryIndexMaintenanceIssue> issues,
         IProgress<LibraryIndexMaintenanceProgress>? progress,
         CancellationToken cancellationToken)
@@ -357,8 +428,8 @@ public sealed class LibraryIndexMaintenanceService
                     if ((_fileSystem.GetAttributes(path) & FileAttributes.ReparsePoint) == 0)
                         continue;
 
-                    pathsWithErrors.Add(directory);
-                    pathsWithErrors.Add(path);
+                    scan.PathsWithErrors.Add(directory);
+                    scan.PathsWithErrors.Add(path);
                     issues.Add(new LibraryIndexMaintenanceIssue(
                         LibraryIndexMaintenanceIssueKind.ReparsePointSkipped,
                         path,
@@ -375,10 +446,10 @@ public sealed class LibraryIndexMaintenanceService
                     cancellationToken.ThrowIfCancellationRequested();
                     entries.Add(entry);
                 }
-                directoriesScanned.Add(directory);
+                scan.DirectoriesScanned.Add(directory);
                 progress?.Report(new LibraryIndexMaintenanceProgress(
                     LibraryIndexMaintenanceStage.ScanningFolders,
-                    directoriesScanned.Count,
+                    scan.DirectoriesScanned.Count,
                     0,
                     directory));
             }
@@ -390,8 +461,8 @@ public sealed class LibraryIndexMaintenanceService
             catch (Exception exception) when (
                 exception is UnauthorizedAccessException or IOException)
             {
-                pathsWithErrors.Add(directory);
-                pathsWithErrors.Add(pathBeingRead);
+                scan.PathsWithErrors.Add(directory);
+                scan.PathsWithErrors.Add(pathBeingRead);
                 issues.Add(new LibraryIndexMaintenanceIssue(
                     exception is UnauthorizedAccessException
                         ? LibraryIndexMaintenanceIssueKind.AccessDenied
@@ -413,11 +484,11 @@ public sealed class LibraryIndexMaintenanceService
                     {
                         if ((attributes & FileAttributes.Directory) != 0)
                         {
-                            pathsWithErrors.Add(entry);
+                            scan.PathsWithErrors.Add(entry);
                         }
                         else
                         {
-                            filesSeen.Add(entry);
+                            scan.FilesSeen.Add(entry);
                         }
                         issues.Add(new LibraryIndexMaintenanceIssue(
                             LibraryIndexMaintenanceIssueKind.ReparsePointSkipped,
@@ -434,18 +505,18 @@ public sealed class LibraryIndexMaintenanceService
                     }
                     else if (FolderScannerService.IsSupportedFile(entry))
                     {
-                        filesSeen.Add(entry);
-                        filesFound.Add(entry);
+                        scan.FilesSeen.Add(entry);
+                        scan.FilesFound.Add(entry);
                     }
                     else if ((attributes & FileAttributes.Directory) == 0)
                     {
-                        filesSeen.Add(entry);
+                        scan.FilesSeen.Add(entry);
                     }
                 }
                 catch (Exception exception) when (
                     exception is UnauthorizedAccessException or IOException)
                 {
-                    pathsWithErrors.Add(entry);
+                    scan.PathsWithErrors.Add(entry);
                     issues.Add(new LibraryIndexMaintenanceIssue(
                         exception is UnauthorizedAccessException
                             ? LibraryIndexMaintenanceIssueKind.AccessDenied
@@ -708,14 +779,11 @@ public sealed class LibraryIndexMaintenanceService
     private static bool IsConfirmedMissing(
         string filePath,
         IReadOnlyList<WatchedFolder> watchedFolders,
-        IReadOnlySet<string> directoriesScanned,
-        IReadOnlySet<string> filesFound,
-        IReadOnlySet<string> filesSeen,
-        IReadOnlySet<string> pathsWithErrors)
+        FolderScan scan)
     {
-        if (filesFound.Contains(filePath) ||
-            filesSeen.Contains(filePath) ||
-            pathsWithErrors.Contains(filePath))
+        if (scan.FilesFound.Contains(filePath) ||
+            scan.FilesSeen.Contains(filePath) ||
+            scan.PathsWithErrors.Contains(filePath))
         {
             return false;
         }
@@ -737,13 +805,13 @@ public sealed class LibraryIndexMaintenanceService
             while (directory is not null &&
                 IsDirectoryWithin(directory, folder.Path))
             {
-                if (pathsWithErrors.Any(errorPath =>
+                if (scan.PathsWithErrors.Any(errorPath =>
                     IsDirectoryWithin(directory, errorPath)))
                 {
                     return false;
                 }
 
-                if (directoriesScanned.Contains(directory))
+                if (scan.DirectoriesScanned.Contains(directory))
                 {
                     return true;
                 }
@@ -788,6 +856,14 @@ public sealed class LibraryIndexMaintenanceService
             StringComparison.OrdinalIgnoreCase);
 
     private sealed record WatchedFolder(string Path, bool IncludeSubfolders);
+
+    private sealed class FolderScan
+    {
+        public HashSet<string> DirectoriesScanned { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> FilesFound { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> FilesSeen { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> PathsWithErrors { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
 }
 
 public interface ILibraryMaintenanceFileSystem
@@ -812,6 +888,21 @@ public sealed record LibraryIndexMaintenanceProgress(
     int Current,
     int Total,
     string Path);
+
+public sealed record LibraryIndexCheckResult(
+    LibraryIndexCheckStatus Status,
+    IReadOnlyList<LibraryIndexMaintenanceIssue> Issues,
+    int? ConfirmedMissingFiles = null,
+    int? UnindexedFiles = null);
+
+public enum LibraryIndexCheckStatus
+{
+    Completed,
+    Incomplete,
+    NoWatchedFolders,
+    Cancelled,
+    Busy
+}
 
 public sealed record LibraryIndexMaintenanceResult(
     int UpdatedFiles,

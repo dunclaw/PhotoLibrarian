@@ -65,8 +65,8 @@ public sealed partial class SettingsPanel : UserControl
         DispatcherQueue.TryEnqueue(() =>
         {
             if (ViewModel?.IsOpen != true) return;
-            RepairLibraryIndexButton.StartBringIntoView();
-            RepairLibraryIndexButton.Focus(FocusState.Programmatic);
+            CheckLibraryIndexButton.StartBringIntoView();
+            CheckLibraryIndexButton.Focus(FocusState.Programmatic);
         });
     }
 
@@ -149,6 +149,7 @@ public sealed partial class SettingsPanel : UserControl
                     "IndexMaintenanceDatabaseSize",
                     ViewModel.ThumbnailCacheSizeMB);
             CachePathText.Text = ViewModel.CacheLocation;
+            CheckLibraryIndexButton.IsEnabled = ViewModel.CanStartIndexMaintenance;
             RepairLibraryIndexButton.IsEnabled = ViewModel.CanStartIndexMaintenance;
             SaveIndexBackupButton.IsEnabled = ViewModel.CanStartIndexMaintenance;
             CheckIndexBackupButton.IsEnabled = ViewModel.CanStartIndexMaintenance;
@@ -349,9 +350,7 @@ public sealed partial class SettingsPanel : UserControl
                 !ViewModel.IsModelImportRunning &&
                 !ViewModel.IsModelDownloadRunning;
             RemoveAutoTagsButton.IsEnabled =
-                !ViewModel.IsAutoTagCleanupRunning &&
-                !ViewModel.IsHierarchyTagCleanupRunning &&
-                !ViewModel.IsIndexBackupActive &&
+                ViewModel.CanStartIndexMaintenance &&
                 !ViewModel.IsBenchmarkRunning &&
                 !ViewModel.IsModelImportRunning &&
                 !ViewModel.IsModelDownloadRunning;
@@ -368,6 +367,12 @@ public sealed partial class SettingsPanel : UserControl
         {
             _isUpdatingDisplay = false;
         }
+    }
+
+    private async void OnCheckLibraryIndex(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is { CanStartIndexMaintenance: true } viewModel)
+            await viewModel.CheckLibraryIndexCommand.ExecuteAsync(null);
     }
 
     private async void OnRepairLibraryIndex(
