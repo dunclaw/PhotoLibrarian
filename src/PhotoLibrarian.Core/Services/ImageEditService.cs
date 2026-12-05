@@ -56,6 +56,7 @@ public sealed class ImageEditService
     public async Task SaveEditParametersAsync(string filePath, EditParameters parameters)
     {
         MetadataWriterService.EnsureLegacyPhotoAccess(filePath);
+        ValidateVignetteSupport(filePath, parameters);
         // Backup original first
         await _backupService.BackupOriginalAsync(filePath);
         await SavePendingRecipeAtomicallyAsync(filePath, parameters);
@@ -71,6 +72,9 @@ public sealed class ImageEditService
 
     public static bool SupportsEmbeddedRecipe(string filePath) =>
         MetadataWriterService.SupportsEmbeddedWrite(filePath, MetadataWriteProperty.PendingEditRecipe);
+
+    public static bool SupportsVignetteRecipe(string filePath) =>
+        Path.GetExtension(filePath).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png";
 
     /// <summary>Atomically keeps a portable RAW preview recipe without touching sensor bytes.</summary>
     public static async Task SaveRawPreviewRecipeAsync(string filePath, EditParameters parameters,
@@ -95,6 +99,7 @@ public sealed class ImageEditService
         CancellationToken cancellationToken = default)
     {
         var snapshot = parameters.Clone();
+        ValidateVignetteSupport(filePath, snapshot);
         await RawRecipeWrites.WaitAsync(cancellationToken);
         try
         {
@@ -158,8 +163,16 @@ public sealed class ImageEditService
             xmp.GetPropertyString(EditParameters.XmpNamespace, "pledit:RawDevelopment") != RawDevelopmentService.RecipeVersion)
             throw new NotSupportedException("The RAW recipe uses an unsupported development version.");
         var parameters = EditParametersSerializer.ReadFromXmp(xmp, rejectUnsupportedProperties: true);
+        ValidateVignetteSupport(filePath, parameters);
         if (RawToneMappingService.IsRaw(filePath)) RawToneMappingService.ValidateRecipe(parameters);
         return parameters;
+    }
+
+    public static void ValidateVignetteSupport(string filePath, EditParameters parameters)
+    {
+        if (parameters.Vignette is null) throw new InvalidDataException("Vignette settings are missing.");
+        if (!parameters.Vignette.IsDefault && !SupportsVignetteRecipe(filePath))
+            throw new NotSupportedException("Vignette recipes are supported only for JPEG (.jpg, .jpeg) and PNG.");
     }
 
     private static void WriteEmbeddedRecipe(string filePath, EditParameters parameters)

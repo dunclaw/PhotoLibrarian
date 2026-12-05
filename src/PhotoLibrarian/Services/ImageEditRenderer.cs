@@ -183,6 +183,7 @@ public static class ImageEditRenderer
     {
         if (!IsSupported(filePath))
             throw new NotSupportedException($"Editing not supported for {Path.GetExtension(filePath)}");
+        ImageEditService.ValidateVignetteSupport(filePath, parameters);
 
         var loaded = await TryLoadOrientedAsync(device, filePath, cancellationToken);
         if (loaded.Bitmap is null) throw new InvalidDataException(loaded.Profile.Message);

@@ -262,22 +262,37 @@ the existing reduced-decode path. This preserves sampling in source pixels
 at the cost of a full-resolution upload. Existing platform resource limits
 apply; no megapixel cutoff or new tiled engine is introduced.
 
-### #194 Vignette and Grain primitives: not activated
+### #194 Post-crop Vignette and inactive Grain
 
 The GPU post-crop primitive and its CPU reference use complete, continuous
 output dimensions and global pixel centers and footprints, not
 viewport/tile-local coordinates.
 Negative Vignette amount darkens and positive brightens; feather and roundness
 control the centered elliptical falloff. Highlight priority protects bright
-values when darkening. Grain is a seeded two-scale lattice field; size is
+values when darkening. Amount zero bypasses the effect exactly. The raster
+graph applies Vignette after the pending rotation, using the current file's
+oriented pixels (including any already-baked crop). Legacy `Crop` fields do
+not resize or reframe the mask. Cropping retains the pending recipe and
+re-centers the mask in the new frame; it does not bake the prior vignette.
+Format padding around rotated content is composited separately from the
+photo's pixels, as before.
+
+The editor, comparison and histogram, recipe thumbnails, and viewer and copy
+rendering share this graph; active vignette thumbnails retain the original
+oriented size through rendering before reduction. Saves preserve the source
+pixels and use the shared XMP transaction (`VignetteVersion`, `VignetteV1`).
+Vignette is an independent preset group for `.jpg`, `.jpeg` and `.png` only.
+RAW, TIFF, BMP and other extensions do not support it; presets report skipped
+Vignette on those targets. Existing presets and recipes do not acquire an
+implicit vignette.
+
+Grain remains inactive. It is a seeded two-scale lattice field; size is
 relative to the cropped output's shorter dimension and roughness blends the
 finer scale. Analytically integrating the bilinear field over each pixel box
 keeps proportional resolutions consistent and suppresses subpixel aliasing.
 Both currently use an axis-aligned footprint and an explicit global origin
 and local-pixel-to-output scale. The GPU primitive's scene coordinates are
-independent of later presentation translation/zoom. A geometry-hook adapter
-must deliberately handle its affine footprint instead of discarding
-scale/shear; it is not yet implemented. The reference reports invalid input,
+independent of later presentation translation/zoom. The reference reports invalid input,
 unrepresentable lattice coordinates and cancellation explicitly; the GPU
 factory reports invalid input and unrepresentable integer/float sampling
 precision with no effect image. These are actual arithmetic checks, not
@@ -285,7 +300,7 @@ dimension cutoffs. The CPU reference is not a production export path.
 Exact noise integration visits the lattice cells within a pixel footprint, so
 large footprints and very small Grain sizes can be expensive. Production
 activation still needs cancellation/resource scheduling and representative
-hardware acceptance; these inactive primitives do not establish a bounded
+hardware acceptance; the Grain primitive does not establish a bounded
 GPU dispatch latency.
 
 Focused generated-fixture tests cover signed behavior, highlight/alpha safety,
@@ -293,17 +308,16 @@ fine-band versus edge responses, two-dimensional source halos, stable seeds,
 global-coordinate partition invariance, relative grain scale and integrated
 footprints. They also exercise 12 MP and 24 MP source rendering without a
 dimension cutoff. These are not real-photo quality approval, constant-memory
-proof, integrated preview/export parity for the new effects, ARM64 validation,
-or activation of the procedural shader in production consumers. GPU/CPU
+proof, or ARM64 validation. GPU/CPU
 comparisons allow at most one RGB byte of shader precision difference and
 require exact alpha. Additional tests cover full 32-bit seeds, translated and
 zoomed presentation, identical global-coordinate output tiles, reduced-output
 footprints, the minimum Grain size on a small odd image and a 24 MP post-output
 render. A synthetic embedded-linear-ICC fixture also verifies the primitives
 consume the shared decoder's converted working pixels, preserve alpha and
-leave the tagged source unchanged. Vignette and Grain are not available in
-the editor or recipes. Their final geometry integration and production
-preview/export acceptance remain activation gates.
+leave the tagged source unchanged. Integrated Vignette fixtures exercise
+the viewer crop transaction, EXIF and pending rotation, reduced recipe/preset
+previews, embedded persistence, editor and file undo/redo, and copy rendering.
 
 ### #119 model-free denoising comparison: no-go
 

@@ -117,9 +117,10 @@ public sealed class ViewerCommandAccessibilityTests
             Assert.NotNull(typeof(ImageViewerOverlay).GetMethod(
                 handler!, BindingFlags.Instance | BindingFlags.NonPublic));
 
-        Assert.Equal(EditSettingGroup.All & ~EditSettingGroup.RawDevelopment,
+        Assert.Equal((EditSettingGroup.All & ~EditSettingGroup.RawDevelopment) | EditSettingGroup.Vignette,
             EditSettingGroupDialog.AvailableForPhoto("photo.png"));
         Assert.Equal(EditSettingGroup.All,
             EditSettingGroupDialog.AvailableForPhoto("photo.dng"));
+        Assert.False(EditSettingGroupDialog.AvailableForPhoto("photo.tiff").HasFlag(EditSettingGroup.Vignette));
     }
 }

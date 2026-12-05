@@ -119,6 +119,38 @@ public sealed class EditRecipeComposerTests
     }
 
     [Fact]
+    public void VignetteIsIndependentOfLegacyGroupsAndUnsupportedTargets()
+    {
+        var current = new EditParameters { Contrast = 0.3 };
+        var preset = new EditParameters
+        {
+            Contrast = -0.4,
+            Vignette = new() { Amount = -1, Feather = 0.75, Roundness = 0.5, HighlightPriority = 1 }
+        };
+        var selected = EditRecipeComposer.SelectGroups(preset, EditSettingGroup.Vignette);
+        Assert.Equal(preset.Vignette, selected.Vignette);
+        Assert.Equal(0, selected.Contrast);
+
+        var blend = EditRecipeComposer.Compose(
+            current, selected, EditSettingGroup.Vignette, 50, "photo.PNG", sameSource: false);
+        Assert.Equal(new VignetteSettings
+            { Amount = -0.5, Feather = 0.625, Roundness = 0.25, HighlightPriority = 0.75 }, blend.Parameters.Vignette);
+        Assert.Equal(current.Contrast, blend.Parameters.Contrast);
+
+        foreach (var path in new[] { "photo.dng", "photo.tiff", "photo.bmp", "photo.jfif" })
+        {
+            var result = EditRecipeComposer.Compose(
+                current, preset, EditSettingGroup.Vignette | EditSettingGroup.Tone, 100, path, sameSource: false);
+            Assert.Equal([EditSettingGroup.Vignette], result.SkippedGroups);
+            Assert.True(result.Parameters.Vignette.IsDefault);
+            Assert.Equal(preset.Contrast, result.Parameters.Contrast, 12);
+        }
+        var legacy = EditRecipeComposer.Compose(
+            blend.Parameters, new(), EditSettingGroup.All, 100, "photo.png", sameSource: true);
+        Assert.Equal(blend.Parameters.Vignette, legacy.Parameters.Vignette);
+    }
+
+    [Fact]
     public void CurvesAndColorAdjustmentsRemainValidAtTwoHundredPercent()
     {
         var current = new EditParameters

@@ -83,7 +83,8 @@ public static class ImageExportService
         var recipe = ImageEditService.ReadEditParameters(sourcePath);
         ImageExportPixels? rendered = null;
         var hasPendingMonochrome = recipe.Effect == PhotoEffect.BlackAndWhite;
-        if (!recipe.ToneCurves.IsDefault || !recipe.ColorAdjustments.IsDefault || hasPendingMonochrome)
+        var hasPendingVignette = recipe.Vignette.Amount != 0;
+        if (!recipe.ToneCurves.IsDefault || !recipe.ColorAdjustments.IsDefault || hasPendingMonochrome || hasPendingVignette)
         {
             if (renderRecipe is null)
             {
@@ -91,6 +92,7 @@ public static class ImageExportService
                 if (!recipe.ToneCurves.IsDefault) unsupported.Add("tone curve");
                 if (!recipe.ColorAdjustments.IsDefault) unsupported.Add("pending color adjustment");
                 if (hasPendingMonochrome) unsupported.Add("black-and-white");
+                if (hasPendingVignette) unsupported.Add("vignette");
                 var unsupportedRecipe = string.Join(" and ", unsupported);
                 throw new NotSupportedException($"This export cannot render {unsupportedRecipe} recipes.");
             }

@@ -267,7 +267,7 @@ public sealed partial class ImageViewerOverlay
             preset.Parameters,
             preset.Groups,
             amount,
-            RawToneMappingService.IsRaw(entry.FilePath),
+            entry.FilePath,
             sameSource);
     }
 

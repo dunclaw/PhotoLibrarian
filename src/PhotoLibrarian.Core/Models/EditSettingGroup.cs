@@ -14,6 +14,8 @@ public enum EditSettingGroup
     Geometry = 1 << 6,
     Retouch = 1 << 7,
     RawDevelopment = 1 << 8,
+    Vignette = 1 << 9,
+    // Preserve what existing preset catalogs encode as "All".
     All = Tone | Color | Effect | Detail | ToneCurves | ColorAdjustments |
         Geometry | Retouch | RawDevelopment
 }

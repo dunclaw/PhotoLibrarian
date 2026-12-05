@@ -1,6 +1,7 @@
 // Copyright (c) Duncan Lawler. All Rights Reserved.
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using PhotoLibrarian.Core.Models;
 using PhotoLibrarian.Core.Services;
 using PhotoLibrarian.Diagnostics;
@@ -37,6 +38,10 @@ public sealed class PhotoPresetStore
     {
         WriteIndented = true,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver
+        {
+            Modifiers = { OmitNeutralVignette }
+        },
         Converters = { new JsonStringEnumConverter() }
     };
 
@@ -46,6 +51,13 @@ public sealed class PhotoPresetStore
     public PhotoPresetStore(string? path = null)
     {
         _path = path ?? AppDataPaths.PresetCatalogFile;
+    }
+
+    private static void OmitNeutralVignette(JsonTypeInfo type)
+    {
+        if (type.Type == typeof(EditParameters))
+            type.Properties.Single(property => property.Name == nameof(EditParameters.Vignette)).ShouldSerialize =
+                (_, value) => value is VignetteSettings { IsDefault: false };
     }
 
     public PhotoPresetCatalogResult Load()
@@ -159,7 +171,7 @@ public sealed class PhotoPresetStore
             preset.Name != preset.Name.Trim())
             throw new InvalidDataException("A preset must have a valid identifier and a non-empty trimmed name.");
         if (preset.Groups == EditSettingGroup.None ||
-            (preset.Groups & ~EditSettingGroup.All) != 0)
+            (preset.Groups & ~(EditSettingGroup.All | EditSettingGroup.Vignette)) != 0)
             throw new InvalidDataException("A preset must select supported setting groups.");
         if (preset.Parameters is null)
             throw new InvalidDataException("The preset recipe is missing.");

@@ -348,6 +348,9 @@ public sealed partial class ImageEditorView : UserControl
         ToolTipService.SetToolTip(SaveBtn, isRaw ? ViewModel!.SaveDisabledReason : "Save edits");
         RawPreviewPanel.Visibility = isRaw ? Visibility.Visible : Visibility.Collapsed;
         RasterAdjustmentsPanel.Visibility = isRaw ? Visibility.Collapsed : Visibility.Visible;
+        VignettePanel.Visibility = ViewModel?.ImagePath is { } vignettePath &&
+            ImageEditService.SupportsVignetteRecipe(vignettePath) ? Visibility.Visible : Visibility.Collapsed;
+        VignettePanel.IsEnabled = ViewModel?.CanEditVignette == true;
         AutoBtn.IsEnabled = !isRaw && !isSaving;
         ResetBtn.IsEnabled = !isSaving;
         RevertBtn.Visibility = !isRaw && ViewModel?.HasBackup == true ? Visibility.Visible : Visibility.Collapsed;
@@ -1027,7 +1030,8 @@ public sealed partial class ImageEditorView : UserControl
         [
             ExposureSlider, BrightnessSlider, ContrastSlider, HighlightsSlider, ShadowsSlider,
             SaturationSlider, TemperatureSlider, TintSlider, ClaritySlider, MidtonesSlider,
-            DehazeSlider, TextureSlider
+            DehazeSlider, TextureSlider, VignetteAmountSlider, VignetteFeatherSlider,
+            VignetteHighlightPrioritySlider
         ];
         foreach (var slider in centered)
         {
@@ -1057,6 +1061,7 @@ public sealed partial class ImageEditorView : UserControl
             RotationSlider, RawExposureSlider, RawWhitePointSlider,
             ColorMixerHueSlider, ColorMixerSaturationSlider, ColorMixerLuminanceSlider,
             .. MonochromeMixSliders,
+            VignetteAmountSlider, VignetteFeatherSlider, VignetteRoundnessSlider, VignetteHighlightPrioritySlider,
             ShadowAmountSlider, MidtoneAmountSlider, HighlightAmountSlider,
             ColorGradingBlendingSlider, ColorGradingBalanceSlider
         ];
@@ -1075,6 +1080,8 @@ public sealed partial class ImageEditorView : UserControl
                     "UnsharpMaskRadius" => "Unsharp-mask radius",
                     "UnsharpMaskThreshold" => "Unsharp-mask threshold",
                     var name when name.StartsWith("Monochrome", StringComparison.Ordinal) => "Black and white mix",
+                    var name when name.StartsWith("Vignette", StringComparison.Ordinal) =>
+                        EditorEffectStrings.Get("EditGroupVignette"),
                     var label => label
                 });
             }), true);
@@ -1127,6 +1134,22 @@ public sealed partial class ImageEditorView : UserControl
                 return;
             }
 
+        }
+
+        var vignette = ViewModel.Vignette;
+        var changedVignette = sender switch
+        {
+            var control when ReferenceEquals(control, VignetteAmountSlider) => vignette with { Amount = e.NewValue },
+            var control when ReferenceEquals(control, VignetteFeatherSlider) => vignette with { Feather = e.NewValue },
+            var control when ReferenceEquals(control, VignetteRoundnessSlider) => vignette with { Roundness = e.NewValue },
+            var control when ReferenceEquals(control, VignetteHighlightPrioritySlider) =>
+                vignette with { HighlightPriority = e.NewValue },
+            _ => null
+        };
+        if (changedVignette is not null)
+        {
+            ViewModel.SetVignette(changedVignette);
+            return;
         }
 
         ViewModel.Brightness = BrightnessSlider.Value;
@@ -1569,6 +1592,10 @@ public sealed partial class ImageEditorView : UserControl
         ClaritySlider.Value = ViewModel.Clarity;
         DehazeSlider.Value = ViewModel.Dehaze;
         TextureSlider.Value = ViewModel.Texture;
+        VignetteAmountSlider.Value = ViewModel.Vignette.Amount;
+        VignetteFeatherSlider.Value = ViewModel.Vignette.Feather;
+        VignetteRoundnessSlider.Value = ViewModel.Vignette.Roundness;
+        VignetteHighlightPrioritySlider.Value = ViewModel.Vignette.HighlightPriority;
         SharpnessSlider.Value = ViewModel.Sharpness;
         NoiseReductionSlider.Value = ViewModel.NoiseReduction;
         AdvancedSharpeningCheckBox.IsChecked =

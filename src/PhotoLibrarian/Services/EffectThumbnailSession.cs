@@ -82,6 +82,7 @@ internal sealed class EffectThumbnailSession
             parameters = parameters.Clone();
             parameters.Dehaze = parameters.Texture = 0;
         }
+        ImageEditService.ValidateVignetteSupport(path, parameters);
 
         if (parameters.RetouchStrokes.Count > 0)
         {
@@ -120,8 +121,9 @@ internal sealed class EffectThumbnailSession
     {
         if (!ImageEditRenderer.IsSupported(path))
             throw new NotSupportedException("Effect thumbnails require a supported raster photo.");
-        // The fine band is defined in original source pixels; render it before thumbnail reduction.
-        var decodeDimension = parameters.Dehaze != 0 || parameters.Texture != 0
+        ImageEditService.ValidateVignetteSupport(path, parameters);
+        // Keep the original detail sampling and final rotated extent before thumbnail reduction.
+        var decodeDimension = parameters.Dehaze != 0 || parameters.Texture != 0 || parameters.Vignette.Amount != 0
             ? uint.MaxValue : checked((uint)maximumDimension);
         var decoded = await RasterImageDecoder.DecodeAsync(path, decodeDimension, token);
         if (!decoded.Profile.IsSupported) throw new InvalidDataException(decoded.Profile.Message);

@@ -193,6 +193,7 @@
   <data name="EditGroupGeometry" xml:space="preserve"><value>Geometry and crop</value></data>
   <data name="EditGroupRetouch" xml:space="preserve"><value>Retouch (same photo only)</value></data>
   <data name="EditGroupRawDevelopment" xml:space="preserve"><value>RAW development</value></data>
+  <data name="EditGroupVignette" xml:space="preserve"><value>Vignette</value></data>
   <data name="EditPresetsUnavailable" xml:space="preserve"><value>Presets are unavailable.</value></data>
   <data name="EditPresetsEmpty" xml:space="preserve"><value>No presets saved yet.</value></data>
   <data name="EditPresetsCount" xml:space="preserve"><value>{0} preset(s). Favorites appear first.</value></data>
@@ -956,5 +957,18 @@ Backup: {3}
   <data name="EditorTextureLabel.Text" xml:space="preserve"><value>Texture</value></data>
   <data name="EditorTextureControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Texture</value></data>
   <data name="EditorTextureControl.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Increase or soften fine detail without using the sharpening control.</value></data>
+  <data name="EditorVignettePanel.Header" xml:space="preserve"><value>Vignette</value></data>
+  <data name="EditorVignetteAmountLabel.Text" xml:space="preserve"><value>Amount</value></data>
+  <data name="EditorVignetteAmount.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Vignette amount</value></data>
+  <data name="EditorVignetteAmount.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Darken the edges with negative values, or brighten them with positive values.</value></data>
+  <data name="EditorVignetteFeatherLabel.Text" xml:space="preserve"><value>Feather</value></data>
+  <data name="EditorVignetteFeather.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Vignette feather</value></data>
+  <data name="EditorVignetteFeather.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Increase for a softer transition toward the edges.</value></data>
+  <data name="EditorVignetteRoundnessLabel.Text" xml:space="preserve"><value>Roundness</value></data>
+  <data name="EditorVignetteRoundness.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Vignette roundness</value></data>
+  <data name="EditorVignetteRoundness.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Move from an ellipse fitted to the photo toward a circle.</value></data>
+  <data name="EditorVignetteHighlightPriorityLabel.Text" xml:space="preserve"><value>Highlight priority</value></data>
+  <data name="EditorVignetteHighlightPriority.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Vignette highlight priority</value></data>
+  <data name="EditorVignetteHighlightPriority.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Protect bright areas when darkening the edges.</value></data>
   <data name="EditorRawRasterDetailNote.Text" xml:space="preserve"><value>Only these RAW controls apply. Raster adjustments, including Dehaze and Texture, are retained in the recipe but are not applied to RAW preview or export.</value></data>
 </root>

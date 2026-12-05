@@ -35,6 +35,8 @@ public static class RawToneMappingService
     {
         ArgumentNullException.ThrowIfNull(parameters);
         ValidateRecipe(parameters);
+        if (!parameters.Vignette.IsDefault)
+            throw new NotSupportedException("Vignette is a raster adjustment and cannot be rendered in RAW development.");
         if (width <= 0 || height <= 0 ||
             linearProPhotoRgb.Length % 3 != 0 || (long)width * height != linearProPhotoRgb.Length / 3)
             throw new ArgumentException("RAW render dimensions must be positive and match the RGB sample buffer.");

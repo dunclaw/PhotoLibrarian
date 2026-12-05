@@ -189,7 +189,7 @@ public partial class MainViewModel
                     source,
                     groups,
                     amountPercent,
-                    RawToneMappingService.IsRaw(target.FilePath),
+                    target.FilePath,
                     sourceIdentity is not null && sourceIdentity == targetIdentity);
                 if (composed.SkippedGroups.Count > 0)
                     details.Add(string.Format(CultureInfo.CurrentCulture,

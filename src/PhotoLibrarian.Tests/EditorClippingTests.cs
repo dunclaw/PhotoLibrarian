@@ -83,6 +83,21 @@ public sealed class EditorClippingTests
     }
 
     [Fact]
+    public void DiagnosticsSampleVignetteAfterTheOtherAdjustments()
+    {
+        using var device = new CanvasDevice(forceSoftwareRenderer: true);
+        using var source = Bitmap(device, [255, 255, 255, 255, 128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255]);
+        var parameters = new EditParameters
+        {
+            Vignette = new() { Amount = -1, Feather = 1, Roundness = 1, HighlightPriority = 0 }
+        };
+        Assert.True(EditorPreviewAnalysis.Render(source, new(), false).HasHighlights);
+        Assert.False(EditorPreviewAnalysis.Render(source, parameters, false).HasHighlights);
+        Assert.Equal(Render(device, source, parameters, false, false),
+            Render(device, source, parameters, false, true));
+    }
+
+    [Fact]
     public void ComparisonMarksOnlyAfterAndRotationPaddingIsNotClipped()
     {
         using var device = new CanvasDevice(forceSoftwareRenderer: true);

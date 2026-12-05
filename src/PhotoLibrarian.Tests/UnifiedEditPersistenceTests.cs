@@ -514,6 +514,60 @@ public sealed class UnifiedEditPersistenceTests
     }
 
     [Fact]
+    public async Task VignetteEditorSaveUndoRedoAndResetPreserveMetadataAndSourcePixels()
+    {
+        await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync();
+        var photo = await library.AddPhotoAsync("vignette-history.png");
+        var main = library.Main;
+        var path = photo.FilePath;
+        var token = TestContext.Current.CancellationToken;
+        await MetadataWriterService.WriteCaptionAsync(path, "Keep this caption");
+        await ImageEditService.WritePendingRecipeAsync(
+            path, new EditParameters { Exposure = 0.4, RotationAngle = 90 }, token);
+        var source = await RenderQualityFixtures.ReadPngPixelsAsync(path);
+        var original = await File.ReadAllBytesAsync(path, token);
+        var vm = main.ImageEditor;
+        await vm.OpenForEditAsync(photo);
+        var settings = new VignetteSettings { Amount = -0.6, Feather = 0.8, Roundness = 0.3, HighlightPriority = 0.25 };
+
+        Assert.True(vm.CanEditVignette);
+        vm.BeginEdit("Vignette");
+        vm.SetVignette(settings with { Amount = -0.1 });
+        vm.SetVignette(settings);
+        vm.EndEdit();
+        Assert.Single(vm.UndoHistory);
+        vm.UndoCommand.Execute(null);
+        Assert.True(vm.Vignette.IsDefault);
+        Assert.False(vm.HasChanges);
+        vm.RedoCommand.Execute(null);
+        Assert.Equal(settings, vm.Vignette);
+
+        static Task<(uint, uint)> NoBake(string _, EditParameters __) =>
+            throw new InvalidOperationException("Saving a vignette must not bake pixels.");
+        Assert.True(await vm.SaveAsync(NoBake), main.StatusText);
+        var saved = await File.ReadAllBytesAsync(path, token);
+        Assert.Equal(EditHistoryStatus.Applied, (await main.EditHistory.UndoAsync()).Status);
+        Assert.Equal(original, await File.ReadAllBytesAsync(path, token));
+        Assert.Equal(EditHistoryStatus.Applied, (await main.EditHistory.RedoAsync()).Status);
+        Assert.Equal(saved, await File.ReadAllBytesAsync(path, token));
+        await vm.OpenForEditAsync(photo);
+        Assert.Equal(settings, vm.Vignette);
+        Assert.Equal(0.4, vm.Exposure);
+        Assert.Equal(90, vm.RotationAngle);
+        Assert.Equal(source, await RenderQualityFixtures.ReadPngPixelsAsync(path));
+
+        vm.SetVignette(new());
+        Assert.True(await vm.SaveAsync(NoBake), main.StatusText);
+        var reset = ImageEditService.ReadEditParameters(path);
+        Assert.True(reset.Vignette.IsDefault);
+        Assert.Equal(0.4, reset.Exposure);
+        Assert.Equal(90, reset.RotationAngle);
+        Assert.Equal("Keep this caption", new MetadataReaderService().ReadMetadata(path).Caption);
+        Assert.Equal(source, await RenderQualityFixtures.ReadPngPixelsAsync(path));
+        Assert.False(File.Exists(Path.ChangeExtension(path, ".xmp")));
+    }
+
+    [Fact]
     public async Task SyncCopiesOnlySelectedGroupsAcrossTheSelectionAsOneUndoableEdit()
     {
         await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync();
