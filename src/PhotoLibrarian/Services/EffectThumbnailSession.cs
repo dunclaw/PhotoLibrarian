@@ -161,9 +161,9 @@ internal sealed class EffectThumbnailSession
                 session.Clear(ImageEditRenderer.GetBackgroundColor(path));
                 ImageEditRenderPass.Draw(session, source, parameters, new Vector2(width, height), transform);
             }
-            var (croppedWidth, croppedHeight, croppedPixels) = ApplyCrop(
-                target.GetPixelBytes(), outputWidth, outputHeight, parameters.Crop);
-            result.Add(new EffectThumbnail(effect, croppedWidth, croppedHeight, croppedPixels));
+            // The raster render pass uses the file's current pixel bounds. Legacy Crop fields
+            // do not tell us whether those pixels were already cropped.
+            result.Add(new EffectThumbnail(effect, outputWidth, outputHeight, target.GetPixelBytes()));
             token.ThrowIfCancellationRequested();
         }
         return result;

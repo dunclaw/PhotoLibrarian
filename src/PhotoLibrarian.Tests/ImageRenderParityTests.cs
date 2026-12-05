@@ -6,6 +6,7 @@ using PhotoLibrarian.Services;
 using System.Numerics;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
 using Xunit;
 
 namespace PhotoLibrarian.Tests;
@@ -123,6 +124,98 @@ public sealed class ImageRenderParityTests : IDisposable
             EffectThumbnailSession.RenderRecipeThumbnailAsync(path, recipe, size, cancelled.Token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             ViewerEffectService.RenderAsync(path, recipe, cancelled.Token));
+    }
+
+    [Theory]
+    [InlineData(true, 0, 88, 88, 60)]
+    [InlineData(true, 0, 44, 44, 30)]
+    [InlineData(false, 90, 128, 80, 128)]
+    [InlineData(false, 90, 64, 40, 64)]
+    public async Task LegacyCropFieldsDoNotReframeRasterThumbnails(
+        bool bakeCrop, double angle, int maximumDimension, int expectedWidth, int expectedHeight)
+    {
+        var path = Path.Combine(_directory, "legacy-crop.png");
+        var token = TestContext.Current.CancellationToken;
+        await RenderQualityFixtures.WriteImageAsync(path, 128, 80,
+            RenderQualityFixtures.CreatePixels(RenderQualityFixtureKind.Gradient, 128, 80));
+        if (bakeCrop)
+        {
+            var baked = await CropService.CropImageAsync(path,
+                new BitmapBounds { X = 21, Y = 7, Width = 88, Height = 60 });
+            Assert.Equal((88u, 60u), (baked.Width, baked.Height));
+        }
+        var baseline = new EditParameters { Effect = PhotoEffect.BlackAndWhite, RotationAngle = angle };
+        var legacy = baseline.Clone();
+        legacy.Crop = new CropRect { Left = .25, Top = .125, Width = .5, Height = .5 };
+        await ImageEditService.WritePendingRecipeAsync(path, legacy, token);
+        var original = await File.ReadAllBytesAsync(path, token);
+        var stored = ImageEditService.ReadEditParameters(path);
+
+        var viewer = await ViewerEffectService.RenderAsync(path, stored, token);
+        var expectedViewer = await ViewerEffectService.RenderAsync(path, baseline, token);
+        Assert.Equal(bakeCrop ? (88u, 60u) : (80u, 128u), (viewer.Width, viewer.Height));
+        Assert.Equal(expectedViewer.Pixels, viewer.Pixels);
+
+        using var device = CreateGraphicsDevice();
+        using var source = await ImageEditRenderer.LoadOrientedAsync(device, path);
+        var sourceSize = new Vector2(source.SizeInPixels.Width, source.SizeInPixels.Height);
+        var extent = EditEffectGraph.ComputeOutputExtent(sourceSize.X, sourceSize.Y, angle);
+        var scale = (float)expectedWidth / viewer.Width;
+        var transform = Matrix3x2.CreateTranslation(extent.Offset) * Matrix3x2.CreateScale(scale);
+        using var editor = new CanvasRenderTarget(device, expectedWidth, expectedHeight, 96);
+        using (var session = editor.CreateDrawingSession())
+        {
+            session.Clear(Microsoft.UI.Colors.Transparent);
+            ImageEditRenderPass.Draw(session, source, stored, sourceSize, transform);
+        }
+        using var comparison = new CanvasRenderTarget(device, expectedWidth, expectedHeight, 96);
+        using (var session = comparison.CreateDrawingSession())
+        {
+            session.Clear(Microsoft.UI.Colors.Transparent);
+            EditorComparisonRenderer.Draw(session, source, source, stored, EditorComparisonMode.After,
+                new EditorViewport(), new Vector2(expectedWidth, expectedHeight), .5f);
+        }
+        Assert.Equal(editor.GetPixelBytes(), comparison.GetPixelBytes());
+        if (scale == 1)
+            Assert.Equal(viewer.Pixels, editor.GetPixelBytes());
+
+        var thumbnail = await EffectThumbnailSession.RenderRecipeThumbnailAsync(path, stored, maximumDimension, token);
+        var expected = await EffectThumbnailSession.RenderRecipeThumbnailAsync(path, baseline, maximumDimension, token);
+        Assert.Equal((expectedWidth, expectedHeight), (thumbnail.Width, thumbnail.Height));
+        Assert.Equal(expected.Pixels, thumbnail.Pixels);
+        if (scale == 1)
+            Assert.Equal(viewer.Pixels, thumbnail.Pixels);
+
+        var gallery = Assert.IsAssignableFrom<IReadOnlyList<EffectThumbnail>>(
+            await new EffectThumbnailSession().RequestAsync(path, stored));
+        var selected = Assert.Single(gallery, item => item.Effect == stored.Effect);
+        Assert.Equal(((int)viewer.Width, (int)viewer.Height), (selected.Width, selected.Height));
+        Assert.Equal(viewer.Pixels, selected.Pixels);
+
+        var thumbnailPng = await RecipeThumbnailService.GetThumbnailStreamAsync(path, maximumDimension, token);
+        Assert.NotNull(thumbnailPng);
+        using var stream = new InMemoryRandomAccessStream();
+        await stream.WriteAsync(thumbnailPng.AsBuffer()).AsTask(token);
+        stream.Seek(0);
+        var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(token);
+        Assert.Equal(((uint)expectedWidth, (uint)expectedHeight), (decoder.PixelWidth, decoder.PixelHeight));
+        var pixels = await decoder.GetPixelDataAsync().AsTask(token);
+        Assert.Equal(thumbnail.Pixels, pixels.DetachPixelData());
+
+        var export = await ImageExportService.ExportAsync([path], _directory,
+            new ImageExportOptions { Size = maximumDimension, Quality = 100 }, cancellationToken: token,
+            renderRecipe: async (file, recipe, ct) =>
+            {
+                var rendered = await ViewerEffectService.RenderAsync(file, recipe, ct);
+                Assert.Equal((viewer.Width, viewer.Height), (rendered.Width, rendered.Height));
+                Assert.Equal(viewer.Pixels, rendered.Pixels);
+                return new(rendered.Width, rendered.Height, rendered.Pixels);
+            });
+        Assert.Empty(export.Failures);
+        Assert.Equal(((uint)expectedWidth, (uint)expectedHeight),
+            await WicTestImage.ReadSizeAsync(Assert.Single(export.ExportedPaths)));
+        Assert.Equal(original, await File.ReadAllBytesAsync(path, token));
+        Assert.True(EditRecipeComposer.ContentEquals(legacy, ImageEditService.ReadEditParameters(path)));
     }
 
     [Fact]
