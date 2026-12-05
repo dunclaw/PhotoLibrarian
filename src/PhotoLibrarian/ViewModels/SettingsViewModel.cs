@@ -24,10 +24,9 @@ public partial class SettingsViewModel : ObservableObject
     private MapProvider _mapProvider;
     private Dictionary<string, AutoTagQualityStatus> _qualityStatuses = [];
     private bool _isInitializing;
-    private bool _stoppingIndexBackup;
+    private bool _stoppingIndexMaintenance;
     private bool _checkingIndexBackup;
     private CancellationTokenSource? _modelDownloadCancellation;
-    private CancellationTokenSource? _indexMaintenanceCancellation;
 
     [ObservableProperty]
     public partial bool IsOpen { get; set; }
@@ -42,7 +41,7 @@ public partial class SettingsViewModel : ObservableObject
     internal partial bool IsIndexBackupActive { get; set; }
 
     internal bool CanStartIndexMaintenance =>
-        !IsIndexMaintenanceRunning && !IsIndexBackupActive &&
+        !_stoppingIndexMaintenance && !IsIndexMaintenanceRunning && !IsIndexBackupActive &&
         !IsHierarchyTagCleanupRunning && !IsAutoTagCleanupRunning;
 
     [ObservableProperty]
@@ -259,26 +258,34 @@ public partial class SettingsViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task RepairLibraryIndexAsync()
+    private Task CheckLibraryIndexAsync(CancellationToken cancellationToken) =>
+        RunIndexScanAsync(check: true, cancellationToken);
+
+    [RelayCommand]
+    private Task RepairLibraryIndexAsync(CancellationToken cancellationToken) =>
+        RunIndexScanAsync(check: false, cancellationToken);
+
+    private async Task RunIndexScanAsync(bool check, CancellationToken cancellationToken)
     {
         if (!CanStartIndexMaintenance)
         {
             return;
         }
 
-        using var cancellation = new CancellationTokenSource();
-        _indexMaintenanceCancellation = cancellation;
         IsIndexMaintenanceRunning = true;
         IsIndexMaintenanceProgressIndeterminate = true;
         IndexMaintenanceProgress = 0;
         IndexMaintenanceDiagnostics = "";
         IndexMaintenanceStatus =
-            LibraryIndexMaintenanceStrings.Get("IndexMaintenanceStarting");
+            LibraryIndexMaintenanceStrings.Get(check ? "IndexCheckStarting" : "IndexMaintenanceStarting");
         try
         {
             var progress = new Progress<LibraryIndexMaintenanceProgress>(
                 update =>
                 {
+                    if (check && cancellationToken.IsCancellationRequested)
+                        return;
+
                     IsIndexMaintenanceProgressIndeterminate =
                         update.Stage is
                             LibraryIndexMaintenanceStage.ScanningFolders or
@@ -286,8 +293,9 @@ public partial class SettingsViewModel : ObservableObject
                     IndexMaintenanceProgress = update.Total > 0
                         ? 100d * update.Current / update.Total
                         : 0;
-                    IndexMaintenanceStatus =
-                        LibraryIndexMaintenanceStrings.Format(
+                    IndexMaintenanceStatus = check
+                        ? LibraryIndexMaintenanceStrings.Format("IndexCheckScanning", update.Path)
+                        : LibraryIndexMaintenanceStrings.Format(
                             "IndexMaintenanceProgress",
                             LibraryIndexMaintenanceStrings.GetStageName(
                                 update.Stage),
@@ -295,22 +303,17 @@ public partial class SettingsViewModel : ObservableObject
                             update.Total,
                             update.Path);
                 });
-            var result = await Task.Run(
-                () => _indexMaintenanceService.ReconcileAsync(
-                    progress,
-                    cancellation.Token));
-            var diagnostics = result.Issues.Take(10).Select(
-                LibraryIndexMaintenanceStrings.FormatIssue).ToList();
-            if (result.Issues.Count > diagnostics.Count)
+            if (check)
             {
-                diagnostics.Add(
-                    LibraryIndexMaintenanceStrings.Format(
-                        "IndexMaintenanceAdditionalDiagnostics",
-                        result.Issues.Count - diagnostics.Count));
+                var checkResult = await Task.Run(
+                    () => _indexMaintenanceService.CheckAsync(progress, cancellationToken));
+                PresentIndexCheck(checkResult);
+                return;
             }
-            IndexMaintenanceDiagnostics = string.Join(
-                Environment.NewLine,
-                diagnostics);
+
+            var result = await Task.Run(
+                () => _indexMaintenanceService.ReconcileAsync(progress, cancellationToken));
+            PresentIndexScanDiagnostics(result.Issues, check: false);
 
             var resultKey = result.Cancelled
                 ? "IndexMaintenanceCancelled"
@@ -332,16 +335,46 @@ public partial class SettingsViewModel : ObservableObject
                 $"Library index maintenance failed: {exception}");
             IndexMaintenanceStatus =
                 LibraryIndexMaintenanceStrings.Format(
-                    "IndexMaintenanceFailed",
+                    check ? "IndexCheckFailed" : "IndexMaintenanceFailed",
                     exception.Message);
         }
         finally
         {
-            _indexMaintenanceCancellation = null;
             IsIndexMaintenanceRunning = false;
             IsIndexMaintenanceProgressIndeterminate = false;
-            LoadSettings();
+            if (!check)
+                LoadSettings();
         }
+    }
+
+    private void PresentIndexCheck(LibraryIndexCheckResult result)
+    {
+        PresentIndexScanDiagnostics(result.Issues, check: true);
+        IndexMaintenanceStatus = LibraryIndexMaintenanceStrings.Format(
+            result.Status switch
+            {
+                LibraryIndexCheckStatus.Completed => "IndexCheckCompleted",
+                LibraryIndexCheckStatus.Incomplete => "IndexCheckIncomplete",
+                LibraryIndexCheckStatus.NoWatchedFolders => "IndexCheckNoWatchedFolders",
+                LibraryIndexCheckStatus.Cancelled => "IndexCheckCancelled",
+                LibraryIndexCheckStatus.Busy => "IndexCheckBusy",
+                _ => throw new ArgumentOutOfRangeException(nameof(result))
+            },
+            result.ConfirmedMissingFiles, result.UnindexedFiles, result.Issues.Count);
+    }
+
+    private void PresentIndexScanDiagnostics(
+        IReadOnlyList<LibraryIndexMaintenanceIssue> issues, bool check)
+    {
+        var diagnostics = issues.Take(10).Select(issue => check
+            ? LibraryIndexMaintenanceStrings.FormatCheckIssue(issue)
+            : LibraryIndexMaintenanceStrings.FormatIssue(issue)).ToList();
+        if (issues.Count > diagnostics.Count)
+        {
+            diagnostics.Add(LibraryIndexMaintenanceStrings.Format(
+                "IndexMaintenanceAdditionalDiagnostics", issues.Count - diagnostics.Count));
+        }
+        IndexMaintenanceDiagnostics = string.Join(Environment.NewLine, diagnostics);
     }
 
     [RelayCommand]
@@ -361,7 +394,7 @@ public partial class SettingsViewModel : ObservableObject
         bool check,
         CancellationToken cancellationToken)
     {
-        if (_stoppingIndexBackup || !CanStartIndexMaintenance)
+        if (!CanStartIndexMaintenance)
             return;
 
         _checkingIndexBackup = check;
@@ -467,12 +500,16 @@ public partial class SettingsViewModel : ObservableObject
             PhotoLibrarian.Core.Diagnostics.DebugLog.WriteLine($"Index backup check: {IndexMaintenanceStatus}");
     }
 
-    internal Task StopIndexBackupAsync()
+    internal Task StopIndexMaintenanceAsync()
     {
-        _stoppingIndexBackup = true;
+        _stoppingIndexMaintenance = true;
+        CheckLibraryIndexCommand.Cancel();
+        RepairLibraryIndexCommand.Cancel();
         SaveIndexBackupCommand.Cancel();
         CheckIndexBackupCommand.Cancel();
         return Task.WhenAll(
+            CheckLibraryIndexCommand.ExecutionTask ?? Task.CompletedTask,
+            RepairLibraryIndexCommand.ExecutionTask ?? Task.CompletedTask,
             SaveIndexBackupCommand.ExecutionTask ?? Task.CompletedTask,
             CheckIndexBackupCommand.ExecutionTask ?? Task.CompletedTask);
     }
@@ -491,7 +528,15 @@ public partial class SettingsViewModel : ObservableObject
                     _checkingIndexBackup ? "IndexBackupCheckCancelling" : "IndexBackupCancelling");
             return;
         }
-        _indexMaintenanceCancellation?.Cancel();
+        if (CheckLibraryIndexCommand.IsRunning)
+        {
+            CheckLibraryIndexCommand.Cancel();
+            IndexMaintenanceStatus = LibraryIndexMaintenanceStrings.Get("IndexCheckCancelling");
+        }
+        else
+        {
+            RepairLibraryIndexCommand.Cancel();
+        }
     }
 
     public void SelectProfile(string profileId)

@@ -936,7 +936,7 @@ public partial class MainViewModel : ObservableObject
     public async Task RemoveAllAutomaticTagsAsync(
         CancellationToken cancellationToken = default)
     {
-        if (Settings.IsIndexBackupActive)
+        if (!Settings.CanStartIndexMaintenance)
             return;
 
         Settings.IsAutoTagCleanupRunning = true;
@@ -1446,7 +1446,7 @@ public partial class MainViewModel : ObservableObject
 
     public async Task CleanupAsync()
     {
-        await Settings.StopIndexBackupAsync();
+        await Settings.StopIndexMaintenanceAsync();
         await EditHistory.WaitForIdleAsync();
         await ImageViewer.StopFileReadsAsync();
         Search.Cleanup();

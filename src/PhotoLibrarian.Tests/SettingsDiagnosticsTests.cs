@@ -7,8 +7,11 @@ namespace PhotoLibrarian.Tests;
 
 public sealed class SettingsDiagnosticsTests
 {
-    [Fact]
-    public void IndexBackupCheckUsesTheAccessibleMaintenanceStatusAndLocalizedLabel()
+    [Theory]
+    [InlineData("CheckIndexBackupButton", "OnCheckIndexBackup")]
+    [InlineData("CheckLibraryIndexButton", "OnCheckLibraryIndex")]
+    public void IndexChecksUseTheAccessibleMaintenanceStatusAndLocalizedLabels(
+        string automationId, string handler)
     {
         XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
         var assets = Path.Combine(AppContext.BaseDirectory, "TestAssets");
@@ -16,8 +19,8 @@ public sealed class SettingsDiagnosticsTests
         var resources = XDocument.Load(Path.Combine(assets, "Resources.resw"));
         var button = Assert.Single(settings.Descendants(), element =>
             element.Name.LocalName == "Button" &&
-            (string?)element.Attribute("AutomationProperties.AutomationId") == "CheckIndexBackupButton");
-        Assert.Equal("OnCheckIndexBackup", (string?)button.Attribute("Click"));
+            (string?)element.Attribute("AutomationProperties.AutomationId") == automationId);
+        Assert.Equal(handler, (string?)button.Attribute("Click"));
         Assert.Contains(button.Parent!.Parent!.Elements(), element =>
             (string?)element.Attribute(xaml + "Name") == "IndexMaintenanceStatusText" &&
             (string?)element.Attribute("AutomationProperties.LiveSetting") == "Polite");
@@ -61,8 +64,8 @@ public sealed class SettingsDiagnosticsTests
         Assert.Contains("ViewModel.Settings.OpenCommand.Execute(null);", handler);
         Assert.Contains("SettingsPanel.FocusIndexMaintenance();", handler);
         var settingsCode = File.ReadAllText(Path.Combine(assets, "SettingsPanel.xaml.cs"));
-        Assert.Contains("RepairLibraryIndexButton.StartBringIntoView();", settingsCode);
-        Assert.Contains("RepairLibraryIndexButton.Focus(FocusState.Programmatic);", settingsCode);
+        Assert.Contains("CheckLibraryIndexButton.StartBringIntoView();", settingsCode);
+        Assert.Contains("CheckLibraryIndexButton.Focus(FocusState.Programmatic);", settingsCode);
         Assert.Contains("await viewModel.RepairLibraryIndexCommand.ExecuteAsync(null);", settingsCode);
     }
 

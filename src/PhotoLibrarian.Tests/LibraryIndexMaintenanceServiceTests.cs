@@ -3,6 +3,9 @@ using Microsoft.Data.Sqlite;
 using PhotoLibrarian.Core.Data;
 using PhotoLibrarian.Core.Models;
 using PhotoLibrarian.Core.Services;
+using PhotoLibrarian.ML.Services;
+using PhotoLibrarian.Services;
+using PhotoLibrarian.ViewModels;
 using System.Security.Cryptography;
 using Xunit;
 
@@ -10,6 +13,253 @@ namespace PhotoLibrarian.Tests;
 
 public sealed class LibraryIndexMaintenanceServiceTests
 {
+    [Fact]
+    public async Task Check_DistinguishesDriftFromUnverifiedLocationsWithoutWriting()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var token = TestContext.Current.CancellationToken;
+            var online = Directory.CreateDirectory(Path.Combine(root, "online")).FullName;
+            var overlap = Directory.CreateDirectory(Path.Combine(online, "overlap")).FullName;
+            var denied = Directory.CreateDirectory(Path.Combine(online, "denied")).FullName;
+            var skipped = Directory.CreateDirectory(Path.Combine(online, "skipped")).FullName;
+            var offline = Directory.CreateDirectory(Path.Combine(root, "offline")).FullName;
+            var fileSystem = new CallbackFileSystem((path, _) =>
+            {
+                if (path == denied)
+                    throw new UnauthorizedAccessException("Synthetic access denial.");
+            }, path => File.GetAttributes(path) |
+                (path == skipped ? FileAttributes.ReparsePoint : 0));
+            using var library = await TestLibrary.CreateAsync(root, fileSystem);
+            foreach (var folder in new[] { online, overlap, offline })
+                await library.AddWatchedFolderAsync(folder);
+
+            var plain = Path.Combine(online, "plain.png");
+            var protectedPath = Path.Combine(online, "protected.png");
+            var pending = Path.Combine(online, "pending.png");
+            var newPath = Path.Combine(overlap, "new.png");
+            var offlinePath = Path.Combine(offline, "offline.png");
+            var deniedPath = Path.Combine(denied, "denied.png");
+            var skippedPath = Path.Combine(skipped, "skipped.png");
+            foreach (var path in new[] { plain, protectedPath, pending, offlinePath, deniedPath, skippedPath })
+            {
+                await WicTestImage.CreateAsync(path, 16, 12);
+                await library.IndexAsync(path);
+            }
+
+            var protectedImage = (await library.Images.GetByPathAsync(protectedPath))!;
+            var pendingImage = (await library.Images.GetByPathAsync(pending))!;
+            await SeedDatabaseOnlyStateAsync(library, protectedImage.Id);
+            await SeedExactHashAsync(library, protectedImage, protectedPath);
+            using var connection = library.Database.CreateConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE images SET face_metadata_export_required = 1 WHERE id = $id";
+            command.Parameters.AddWithValue("$id", pendingImage.Id);
+            await command.ExecuteNonQueryAsync(token);
+            var sidecar = Path.ChangeExtension(pending, ".xmp");
+            await File.WriteAllTextAsync(sidecar, "<synthetic-sidecar/>", token);
+            File.Move(protectedPath, newPath);
+            File.Delete(plain);
+            File.Delete(deniedPath);
+            File.Delete(skippedPath);
+            Directory.Move(offline, Path.Combine(root, "disconnected"));
+
+            command.CommandText = "PRAGMA data_version";
+            var databaseVersion = await command.ExecuteScalarAsync(token);
+            var photoBytes = await File.ReadAllBytesAsync(pending, token);
+            var sidecarBytes = await File.ReadAllBytesAsync(sidecar, token);
+            var sidecarModified = File.GetLastWriteTimeUtc(sidecar);
+            var watchedFiles = Directory.GetFiles(online, "*", SearchOption.AllDirectories).Order().ToArray();
+
+            for (var retry = 0; retry < 2; retry++)
+            {
+                var result = await library.Maintenance.CheckAsync(cancellationToken: token);
+
+                Assert.Equal(LibraryIndexCheckStatus.Incomplete, result.Status);
+                Assert.Equal(2, result.ConfirmedMissingFiles);
+                Assert.Equal(1, result.UnindexedFiles);
+                Assert.Equal(3, result.Issues.Count);
+                Assert.Contains(result.Issues, issue =>
+                    issue.Kind == LibraryIndexMaintenanceIssueKind.FolderUnavailable && issue.Path == offline);
+                Assert.Contains(result.Issues, issue =>
+                    issue.Kind == LibraryIndexMaintenanceIssueKind.AccessDenied && issue.Path == denied);
+                Assert.Contains(result.Issues, issue =>
+                    issue.Kind == LibraryIndexMaintenanceIssueKind.ReparsePointSkipped && issue.Path == skipped);
+
+                Assert.Equal(databaseVersion, await command.ExecuteScalarAsync(token));
+                Assert.Equal(6, await library.Images.GetCountAsync());
+                Assert.Null(await library.Images.GetByPathAsync(newPath));
+                Assert.Equal(protectedImage.Id, (await library.Images.GetByPathAsync(protectedPath))!.Id);
+                Assert.Equal(3, await CountDatabaseOnlyStateAsync(library.Database, protectedImage.Id));
+                Assert.True((await library.Images.GetByPathAsync(pending))!.FaceMetadataExportRequired);
+                Assert.Equal(photoBytes, await File.ReadAllBytesAsync(pending, token));
+                Assert.Equal(sidecarBytes, await File.ReadAllBytesAsync(sidecar, token));
+                Assert.Equal(sidecarModified, File.GetLastWriteTimeUtc(sidecar));
+                Assert.Equal(watchedFiles, Directory.GetFiles(online, "*", SearchOption.AllDirectories).Order());
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Check_InterruptedEnumerationDoesNotReportUnverifiedCounts(bool cancel)
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var token = TestContext.Current.CancellationToken;
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var watched = Directory.CreateDirectory(Path.Combine(root, "watched")).FullName;
+            var fileSystem = new InterruptedFileSystem(watched, cancel ? cancellation : null);
+            using var library = await TestLibrary.CreateAsync(root, fileSystem);
+            await library.AddWatchedFolderAsync(watched);
+            var missing = Path.Combine(watched, "missing.png");
+            var discovered = Path.Combine(watched, "discovered.png");
+            await WicTestImage.CreateAsync(missing, 16, 12);
+            await library.IndexAsync(missing);
+            File.Move(missing, discovered);
+
+            var result = await library.Maintenance.CheckAsync(cancellationToken: cancellation.Token);
+
+            if (cancel)
+            {
+                Assert.Equal(LibraryIndexCheckStatus.Cancelled, result.Status);
+                Assert.Null(result.ConfirmedMissingFiles);
+                Assert.Null(result.UnindexedFiles);
+            }
+            else
+            {
+                Assert.Equal(LibraryIndexCheckStatus.Incomplete, result.Status);
+                Assert.Equal(0, result.ConfirmedMissingFiles);
+                Assert.Equal(0, result.UnindexedFiles);
+                var issue = Assert.Single(result.Issues);
+                Assert.Equal(LibraryIndexMaintenanceIssueKind.FolderUnavailable, issue.Kind);
+                Assert.Equal(watched, issue.Path);
+            }
+
+            fileSystem.Interrupt = false;
+            var retried = await library.Maintenance.CheckAsync(cancellationToken: token);
+            Assert.Equal(LibraryIndexCheckStatus.Completed, retried.Status);
+            Assert.Equal(1, retried.ConfirmedMissingFiles);
+            Assert.Equal(1, retried.UnindexedFiles);
+            Assert.NotNull(await library.Images.GetByPathAsync(missing));
+            Assert.Null(await library.Images.GetByPathAsync(discovered));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Check_AndRepairShareTheMaintenanceGate()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var token = TestContext.Current.CancellationToken;
+            using var library = await TestLibrary.CreateAsync(root);
+            var noFolders = await library.Maintenance.CheckAsync(cancellationToken: token);
+            Assert.Equal(LibraryIndexCheckStatus.NoWatchedFolders, noFolders.Status);
+            Assert.Null(noFolders.ConfirmedMissingFiles);
+            Assert.Null(noFolders.UnindexedFiles);
+            await library.AddWatchedFolderAsync(root);
+
+            Task<LibraryIndexMaintenanceResult>? repairDuringCheck = null;
+            var check = await library.Maintenance.CheckAsync(
+                new InlineProgress<LibraryIndexMaintenanceProgress>(_ =>
+                {
+                    repairDuringCheck ??= library.Maintenance.ReconcileAsync(cancellationToken: token);
+                }), token);
+            Assert.Equal(LibraryIndexCheckStatus.Completed, check.Status);
+            Assert.NotNull(repairDuringCheck);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => repairDuringCheck);
+
+            Task<LibraryIndexCheckResult>? checkDuringRepair = null;
+            var repair = await library.Maintenance.ReconcileAsync(
+                new InlineProgress<LibraryIndexMaintenanceProgress>(_ =>
+                {
+                    checkDuringRepair ??= library.Maintenance.CheckAsync(cancellationToken: token);
+                }), token);
+            Assert.True(repair.Succeeded);
+            Assert.NotNull(checkDuringRepair);
+            Assert.Equal(LibraryIndexCheckStatus.Busy, (await checkDuringRepair).Status);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Check_SettingsShutdownCancelsAndWaitsForTheActiveScan()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            using var release = new ManualResetEventSlim();
+            var scanning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var token = TestContext.Current.CancellationToken;
+            var watched = Directory.CreateDirectory(Path.Combine(root, "watched")).FullName;
+            var fileSystem = new CallbackFileSystem((_, _) =>
+            {
+                scanning.TrySetResult();
+                release.Wait(token);
+            });
+            using var library = await TestLibrary.CreateAsync(root, fileSystem);
+            await library.AddWatchedFolderAsync(watched);
+            using var sessions = new OnnxSessionManager(Path.Combine(root, "models"));
+            var models = new AutoTagModelManager(sessions);
+            var settings = new SettingsViewModel(
+                library.Database, new AutoTaggingSettingsStore(Path.Combine(root, "settings.json")),
+                models, new AutoTagBenchmarkProcessor(models, new AutoTaggingService(sessions, models)),
+                library.Maintenance);
+            var check = settings.CheckLibraryIndexCommand.ExecuteAsync(null);
+            Task? stopping = null;
+            try
+            {
+                await scanning.Task.WaitAsync(TimeSpan.FromSeconds(15), token);
+                Assert.True(settings.IsIndexMaintenanceRunning);
+                Assert.True(settings.IsIndexMaintenanceProgressIndeterminate);
+                Assert.False(settings.CanStartIndexMaintenance);
+                var pickerOpened = false;
+                Func<Task<string?>> pickPath = () =>
+                {
+                    pickerOpened = true;
+                    return Task.FromResult<string?>(null);
+                };
+                await settings.SaveIndexBackupCommand.ExecuteAsync(pickPath);
+                await settings.CheckIndexBackupCommand.ExecuteAsync(pickPath);
+                Assert.False(pickerOpened);
+                await settings.RepairLibraryIndexCommand.ExecuteAsync(null);
+                Assert.True(settings.IsIndexMaintenanceRunning);
+
+                stopping = settings.StopIndexMaintenanceAsync();
+                Assert.True(settings.CheckLibraryIndexCommand.IsCancellationRequested);
+                Assert.False(stopping.IsCompleted);
+            }
+            finally
+            {
+                release.Set();
+                await (stopping ?? check).WaitAsync(token);
+            }
+
+            Assert.False(settings.IsIndexMaintenanceRunning);
+            Assert.False(settings.CanStartIndexMaintenance);
+            Assert.Equal(LibraryIndexMaintenanceStrings.Get("IndexCheckCancelled"), settings.IndexMaintenanceStatus);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task Reconcile_ConfirmedMissingRetainsDatabaseOnlyStateAndReportsPath()
     {

@@ -39,6 +39,21 @@ internal static class LibraryIndexMaintenanceStrings
             issue.Path,
             issue.Message);
 
+    public static string FormatCheckIssue(LibraryIndexMaintenanceIssue issue) =>
+        Format(
+            "IndexMaintenanceIssue",
+            issue.Kind switch
+            {
+                LibraryIndexMaintenanceIssueKind.FolderUnavailable => Get("IndexCheckFolderUnavailable"),
+                LibraryIndexMaintenanceIssueKind.AccessDenied => Get("IndexCheckAccessDenied"),
+                LibraryIndexMaintenanceIssueKind.FolderScanFailed => Get("IndexCheckFolderScanFailed"),
+                LibraryIndexMaintenanceIssueKind.FileReadFailed => Get("IndexCheckEntryReadFailed"),
+                LibraryIndexMaintenanceIssueKind.ReparsePointSkipped => Get("IndexCheckReparsePointSkipped"),
+                _ => GetIssueKindName(issue.Kind)
+            },
+            issue.Path,
+            issue.Message);
+
     private static string GetIssueKindName(
         LibraryIndexMaintenanceIssueKind kind) =>
         Get(kind switch

@@ -115,7 +115,7 @@ public sealed partial class MainWindow : Window
     private async void OnAppWindowClosing(Microsoft.UI.Windowing.AppWindow sender,
         Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
     {
-        if (ViewModel.Settings.IsIndexBackupActive)
+        if (ViewModel.Settings.IsIndexBackupActive || ViewModel.Settings.CheckLibraryIndexCommand.IsRunning)
         {
             args.Cancel = true;
             if (!ViewModel.Settings.IsOpen)

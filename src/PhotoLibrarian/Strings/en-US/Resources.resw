@@ -489,7 +489,23 @@ Backup: {3}
   <data name="DiagnosticsBenchmarkButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Run image benchmark</value></data>
   <data name="DiagnosticsBenchmarkButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Run the WIC image benchmark and write timing details to the debug output.</value></data>
   <data name="IndexMaintenanceTitle.Text" xml:space="preserve"><value>Library index maintenance</value></data>
-  <data name="IndexMaintenanceDescription.Text" xml:space="preserve"><value>Repair moves and remove stale index entries for files verified missing from accessible watched folders. Unavailable locations are retained. Photos and sidecars are never changed. This repairs the existing index, not a clean rebuild.</value></data>
+  <data name="IndexMaintenanceDescription.Text" xml:space="preserve"><value>Check watched folders for differences without making changes, or repair the existing index without changing photos or sidecars.</value></data>
+  <data name="IndexMaintenanceCheckButton.Content" xml:space="preserve"><value>Check library index</value></data>
+  <data name="IndexMaintenanceCheckButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Look for missing indexed files, unindexed files, and watched locations that could not be verified. This does not run repair.</value></data>
+  <data name="IndexCheckStarting" xml:space="preserve"><value>Reading the library index…</value></data>
+  <data name="IndexCheckScanning" xml:space="preserve"><value>Checking: {0}</value></data>
+  <data name="IndexCheckCompleted" xml:space="preserve"><value>Check complete. Confirmed missing: {0:N0}. Found but not indexed: {1:N0}. This check made no changes. The library may change before repair.</value></data>
+  <data name="IndexCheckIncomplete" xml:space="preserve"><value>Check incomplete: {2:N0} scan issue(s). In verified locations, confirmed missing: {0:N0}. Found but not indexed: {1:N0}. Review the diagnostics below. This check made no changes; the library may change before repair.</value></data>
+  <data name="IndexCheckNoWatchedFolders" xml:space="preserve"><value>No watched folders to check. Add a watched folder first.</value></data>
+  <data name="IndexCheckCancelling" xml:space="preserve"><value>Cancelling the library index check…</value></data>
+  <data name="IndexCheckCancelled" xml:space="preserve"><value>Library index check cancelled before it finished. This check made no changes.</value></data>
+  <data name="IndexCheckBusy" xml:space="preserve"><value>Library index maintenance is already running. Try again when it finishes.</value></data>
+  <data name="IndexCheckFailed" xml:space="preserve"><value>Could not check the library index: {0}. This check made no changes.</value></data>
+  <data name="IndexCheckFolderUnavailable" xml:space="preserve"><value>Folder unavailable</value></data>
+  <data name="IndexCheckAccessDenied" xml:space="preserve"><value>Access denied</value></data>
+  <data name="IndexCheckFolderScanFailed" xml:space="preserve"><value>Could not finish scanning folder</value></data>
+  <data name="IndexCheckEntryReadFailed" xml:space="preserve"><value>Could not read file or folder attributes</value></data>
+  <data name="IndexCheckReparsePointSkipped" xml:space="preserve"><value>Symbolic link or reparse point skipped</value></data>
   <data name="IndexMaintenanceRepairButton.Content" xml:space="preserve"><value>Repair library index</value></data>
   <data name="IndexBackupButton.Content" xml:space="preserve"><value>Save index backup</value></data>
   <data name="IndexBackupButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save a copy of the index, including file paths, metadata, and face data. This does not back up photos.</value></data>
