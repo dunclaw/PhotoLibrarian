@@ -205,6 +205,16 @@
                                     MinWidth="224" Minimum="0" Maximum="100" Value="100"
                                     StepFrequency="1" SmallChange="1" LargeChange="10"
                                     IsThumbToolTipEnabled="False" ValueChanged="OnVideoEditSliderChanged" />
+                            <CheckBox x:Name="VideoKeepOriginalAudioBox" x:Uid="VideoEditKeepOriginalAudio"
+                                      AutomationProperties.AutomationId="VideoEditKeepOriginalAudio"
+                                      Checked="OnVideoKeepOriginalAudioChanged" Unchecked="OnVideoKeepOriginalAudioChanged"
+                                      Visibility="Collapsed" />
+                            <Slider x:Name="VideoOriginalAudioBalanceSlider" x:Uid="VideoEditOriginalAudioBalance"
+                                    AutomationProperties.AutomationId="VideoEditOriginalAudioBalance"
+                                    Minimum="0" Maximum="100" Value="50"
+                                    StepFrequency="1" SmallChange="1" LargeChange="10"
+                                    IsThumbToolTipEnabled="False" ValueChanged="OnVideoAudioBalanceChanged"
+                                    Visibility="Collapsed" />
                             <CheckBox x:Name="VideoReduceWindBox" x:Uid="VideoEditReduceWindNoise"
                                       AutomationProperties.AutomationId="VideoEditReduceWindNoise"
                                       Checked="OnVideoEditAudioChanged" Unchecked="OnVideoEditAudioChanged"

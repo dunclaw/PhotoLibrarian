@@ -4,7 +4,7 @@ using Vortice.MediaFoundation;
 
 namespace PhotoLibrarian.Core.Services;
 
-/// <summary>Streams a replacement track on the edited video's timeline, independent of source trim and speed.</summary>
+/// <summary>Streams music on the edited video's timeline, independent of source trim and speed.</summary>
 internal sealed class VideoSoundtrackSource : IDisposable
 {
     private readonly MediaFoundationFrameReader _reader;

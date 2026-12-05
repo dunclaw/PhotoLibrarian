@@ -27,6 +27,7 @@ internal sealed class MediaFoundationFrameReader : IDisposable
 
     public uint AudioRate { get; }
     public uint AudioChannels { get; }
+    public uint AudioChannelMask { get; }
     public Guid NativeAudioSubtype { get; }
     public uint AudioBitsPerSample { get; }
     public uint SourceVideoNominalRange { get; private set; }
@@ -122,6 +123,8 @@ internal sealed class MediaFoundationFrameReader : IDisposable
                 using var audio = reader.GetCurrentMediaType(SourceReaderIndex.FirstAudioStream);
                 AudioRate = audio.GetUInt32(MediaTypeAttributeKeys.AudioSamplesPerSecond);
                 AudioChannels = audio.GetUInt32(MediaTypeAttributeKeys.AudioNumChannels);
+                if (AudioChannels > 2 && audio.GetUInt32(MediaTypeAttributeKeys.AudioChannelMask, out uint mask).Success)
+                    AudioChannelMask = mask;
                 if (!includeVideo)
                     AudioBitsPerSample = audio.GetUInt32(MediaTypeAttributeKeys.AudioBitsPerSample);
             }

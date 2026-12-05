@@ -372,6 +372,8 @@ public partial class App : Application
         var audioControls = ((StackPanel)audioFlyout.Content).Children.OfType<Control>()
             .ToDictionary(control => AutomationProperties.GetAutomationId(control));
         var volumeSlider = (Slider)audioControls["VideoEditVolumeSlider"];
+        var keepOriginal = (CheckBox)audioControls["VideoEditKeepOriginalAudio"];
+        var balance = (Slider)audioControls["VideoEditOriginalAudioBalance"];
         var wind = (CheckBox)audioControls["VideoEditReduceWindNoise"];
         var speech = (CheckBox)audioControls["VideoEditEnhanceSpeech"];
         var menu = (MenuFlyout)music.Flyout;
@@ -486,10 +488,33 @@ public partial class App : Application
         Check(audio.IsEnabled && !wind.IsEnabled && !speech.IsEnabled &&
             ribbon.TryGetVideoEditOptions(out var musicVolume) && musicVolume.RemoveAudio &&
             musicVolume.SoundtrackPath is not null && musicVolume.AudioVolumePercent == 40 &&
-            !musicVolume.ReduceWindNoise && !musicVolume.EnhanceSpeech,
-            "Selected music uses the stored volume but never uses source cleanup");
+            musicVolume.OriginalAudioMixPercent is null && !musicVolume.ReduceWindNoise && !musicVolume.EnhanceSpeech &&
+            keepOriginal.IsEnabled && keepOriginal.Visibility == Visibility.Visible && balance.Visibility == Visibility.Collapsed,
+            "Selected music uses the stored volume and offers opt-in mixing without applying source cleanup");
+        audioFlyout.ShowAt(toolbar);
+        await Task.Delay(100);
+        ribbon.SetVideoEditState(false, preparing: false, hasPreview: true, progress: 100, status: "");
+        var keepPeer = FrameworkElementAutomationPeer.CreatePeerForElement(keepOriginal);
+        Check(keepPeer.GetName() == "Keep original audio", "Mixing has a localized, accessible label");
+        ((IToggleProvider)keepPeer.GetPattern(PatternInterface.Toggle)).Toggle();
+        await Task.Delay(100);
+        Check(!export.IsEnabled && wind.IsEnabled && speech.IsEnabled &&
+            ribbon.TryGetVideoEditOptions(out var mixed) && mixed.OriginalAudioMixPercent == 50 &&
+            mixed.AudioVolumePercent == 40 && mixed.ReduceWindNoise && mixed.EnhanceSpeech,
+            "Opting in invalidates the preview and mixes the original with its pending cleanup at 50 percent");
+        var balancePeer = FrameworkElementAutomationPeer.CreatePeerForElement(balance);
+        var balanceRange = (IRangeValueProvider)balancePeer.GetPattern(PatternInterface.RangeValue);
+        Check(balancePeer.GetName() == "Original audio balance (percent)" &&
+            balanceRange.Minimum == 0 && balanceRange.Maximum == 100 && !balanceRange.IsReadOnly,
+            "Mix balance exposes a localized, adjustable UI Automation range");
+        balanceRange.SetValue(0);
+        await Task.Delay(100);
+        Check(!wind.IsEnabled && !speech.IsEnabled &&
+            ribbon.TryGetVideoEditOptions(out var allMusic) && allMusic.OriginalAudioMixPercent == 0 &&
+            !allMusic.ReduceWindNoise && !allMusic.EnhanceSpeech, "Cleanup is unavailable when the original is inaudible");
         ribbon.SetVideoSoundtrackPath(null);
-        Check(!audio.IsEnabled, "Clearing music restores the previous removal setting and disables audio controls");
+        Check(!audio.IsEnabled && keepOriginal.IsChecked == false && balance.Value == 50,
+            "Clearing music restores the previous removal setting and resets the mix");
         remove.IsChecked = false;
         Check(audio.IsEnabled && wind.IsEnabled && speech.IsEnabled && ribbon.TryGetVideoEditOptions(out var restored) &&
             restored.AudioVolumePercent == 40 && restored.ReduceWindNoise && restored.EnhanceSpeech,
@@ -498,6 +523,10 @@ public partial class App : Application
         Check(!audio.IsEnabled && !ribbon.HasVideoEditChanges && ribbon.TryGetVideoEditOptions(out var silent) &&
             silent.AudioVolumePercent == 100 && !silent.ReduceWindNoise && !silent.EnhanceSpeech,
             "Stored audio settings do not count as an edit when no track will be exported");
+        ribbon.SetVideoSoundtrackPath(@"C:\SyntheticPhotos\track.wav");
+        Check(audio.IsEnabled && keepOriginal.Visibility == Visibility.Collapsed &&
+            ribbon.TryGetVideoEditOptions(out var silentWithMusic) && silentWithMusic.OriginalAudioMixPercent is null,
+            "A source with no audio only offers replacement");
         ribbon.EnterVideoEditMode();
         Check(volumeSlider.Value == 100 && wind.IsChecked == false && speech.IsChecked == false &&
             !ribbon.HasVideoEditChanges, "Reset clears volume and both cleanup choices");

@@ -22,6 +22,9 @@ public sealed record VideoEditOptions(
     int SaturationPercent = 100)
 {
     public bool Sepia { get; init; }
+
+    /// <summary>Original share of the mix; null or zero keeps music-only replacement.</summary>
+    public int? OriginalAudioMixPercent { get; init; }
 }
 
 public enum VideoPreviewPreparationResult
@@ -47,6 +50,7 @@ public sealed class VideoEditingService : IDisposable
     private readonly MediaEncodingProfile _profile;
     private readonly VideoEditOptions _options;
     private readonly TimeSpan _sourceDuration;
+    private readonly uint _sourceAudioChannels;
     private readonly string _stagingPath = Path.Combine(Path.GetTempPath(), $"photolibrarian-edit-{Guid.NewGuid():N}.mp4");
     private string? _metadata;
     private bool _disposed;
@@ -57,10 +61,11 @@ public sealed class VideoEditingService : IDisposable
 
     private VideoEditingService(
         StorageFile source, TimeSpan sourceDuration, TimeSpan duration,
-        MediaEncodingProfile profile, VideoEditOptions options)
+        uint sourceAudioChannels, MediaEncodingProfile profile, VideoEditOptions options)
     {
         _source = source;
         _sourceDuration = sourceDuration;
+        _sourceAudioChannels = sourceAudioChannels;
         Duration = duration;
         _profile = profile;
         _options = options;
@@ -83,6 +88,8 @@ public sealed class VideoEditingService : IDisposable
                 "Playback speed must be 50, 75, 100, 150, or 200 percent.");
         if (options.AudioVolumePercent is < 0 or > 100)
             throw new ArgumentOutOfRangeException(nameof(options), "Audio volume must be between 0 and 100 percent.");
+        if (options.OriginalAudioMixPercent is < 0 or > 100)
+            throw new ArgumentOutOfRangeException(nameof(options), "Original audio mix must be between 0 and 100 percent.");
         token.ThrowIfCancellationRequested();
         var source = await StorageFile.GetFileFromPathAsync(sourcePath).AsTask(token);
         var input = await MediaEncodingProfile.CreateFromFileAsync(source).AsTask(token);
@@ -107,7 +114,8 @@ public sealed class VideoEditingService : IDisposable
         profile.Video.Properties[RotationKey] = ((uint)properties.Orientation + (uint)options.ClockwiseQuarterTurns * 90) % 360;
         if (options.RemoveAudio)
             profile.Audio = null;
-        return new VideoEditingService(source, properties.Duration, editedDuration, profile, options);
+        return new VideoEditingService(source, properties.Duration, editedDuration,
+            input.Audio?.ChannelCount ?? 0, profile, options);
     }
 
     public Task<VideoPreviewPreparationResult> PreparePreviewAsync(IProgress<double>? progress = null,
@@ -150,8 +158,14 @@ public sealed class VideoEditingService : IDisposable
                 !VideoSoundtrackSource.TryOpen(soundtrackPath, Duration, token, out replacement))
                 return VideoPreviewPreparationResult.UnsupportedSoundtrack;
             using var soundtrack = replacement;
+            int originalAudioMix = soundtrack is not null && _sourceAudioChannels > 0
+                ? _options.OriginalAudioMixPercent ?? 0 : 0;
             if (soundtrack is not null)
-                _profile.Audio = AudioEncodingProperties.CreateAac(48_000, soundtrack.Channels, 192_000);
+            {
+                uint channels = originalAudioMix > 0
+                    ? Math.Max(soundtrack.Channels, Math.Min(_sourceAudioChannels, 2)) : soundtrack.Channels;
+                _profile.Audio = AudioEncodingProperties.CreateAac(48_000, channels, 192_000);
+            }
 
             VideoFrameStabilizer? stabilizer = null;
             VideoFrameStabilizer.Correction[] corrections = [];
@@ -183,7 +197,8 @@ public sealed class VideoEditingService : IDisposable
                        _options.Brightness, _options.Contrast,
                        _options.TrimStart ?? TimeSpan.Zero, _options.TrimEnd,
                        _options.PlaybackSpeedPercent, soundtrack, _options.AudioVolumePercent,
-                       _options.ReduceWindNoise, _options.EnhanceSpeech, _options.SaturationPercent, _options.Sepia))
+                       _options.ReduceWindNoise, _options.EnhanceSpeech, _options.SaturationPercent, _options.Sepia,
+                       originalAudioMix))
             {
                 colorToPreserve = input.ColorToPreserve;
                 if (colorToPreserve is null)

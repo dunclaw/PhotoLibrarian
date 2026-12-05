@@ -592,13 +592,163 @@ public sealed class VideoEditingTests : IDisposable
         AssertNoTemporaryFiles();
     }
 
+    [Theory]
+    [InlineData(75, false)]
+    [InlineData(150, true)]
+    [InlineData(200, false)]
+    public async Task SoundtrackMixKeepsBothClocksAndTheOriginalOutlastsShortMusic(int speed, bool mp3)
+    {
+        const int originalPitch = 425;
+        await CreateFixtureAsync(0, withAudio: true, audioRate: speed > 100 ? 48_000 : 44_100,
+            audioChannels: mp3 ? 1 : 2, audioSample: time =>
+                time is >= 0.72 and < 1.46 ? (short)(8_000 * Math.Sin(2 * Math.PI * originalPitch * time)) : (short)0);
+        double duration = 100d / speed;
+        string wave = CreateSoundtrackWave(duration * 0.52, speed > 100 ? 44_100 : 48_000, mp3 ? 2 : 1);
+        string music = mp3 ? await CreateSoundtrackMp3Async(wave) : wave;
+        byte[] sourceBytes = await File.ReadAllBytesAsync(Source, Token);
+        byte[] musicBytes = await File.ReadAllBytesAsync(music, Token);
+        // Opting in overrides the pending Remove audio choice while music is selected.
+        var options = new VideoEditOptions(RemoveAudio: true, TrimStart: TimeSpan.FromSeconds(0.5),
+            TrimEnd: TimeSpan.FromSeconds(1.5), PlaybackSpeedPercent: speed, SoundtrackPath: music,
+            AudioVolumePercent: 80) { OriginalAudioMixPercent = 25 };
+        using var editing = await VideoEditingService.CreateAsync(Source, options, Token);
+
+        Assert.Equal(VideoPreviewPreparationResult.Ready, await editing.PreparePreviewAsync(token: Token));
+        byte[] prepared = await File.ReadAllBytesAsync(editing.PreviewPath!, Token);
+        await editing.ExportAsync(Output, Token);
+        Assert.Equal(prepared, await File.ReadAllBytesAsync(Output, Token));
+        Assert.Equal(sourceBytes, await File.ReadAllBytesAsync(Source, Token));
+        Assert.Equal(musicBytes, await File.ReadAllBytesAsync(music, Token));
+        var file = await StorageFile.GetFileFromPathAsync(Output);
+        var properties = await file.Properties.GetVideoPropertiesAsync();
+        Assert.InRange(properties.Duration.TotalSeconds, duration - 0.065, duration + 0.065);
+        var pcm = ReadSoundtrackPcm(Output, expectedChannels: 2);
+        Assert.InRange(pcm[0].Time, -0.03, 0.03);
+        Assert.InRange(pcm[^1].Time, duration - 0.06, duration + 0.06);
+
+        double retimedPitch = originalPitch * speed / 100d;
+        Assert.InRange(TonePeak(pcm, retimedPitch, 0.04 * duration, 0.16 * duration), 0, 360);
+        Assert.InRange(TonePeak(pcm, 730, 0.04 * duration, 0.18 * duration), 2_900, 4_250);
+        Assert.InRange(TonePeak(pcm, 730, 0.30 * duration, 0.47 * duration), 2_900, 4_250);
+        Assert.InRange(TonePeak(pcm, retimedPitch, 0.30 * duration, 0.47 * duration), 1_150, 2_050);
+        Assert.InRange(TonePeak(pcm, 730, 0.72 * duration, 0.90 * duration), 0, 220);
+        Assert.InRange(TonePeak(pcm, retimedPitch, 0.72 * duration, 0.90 * duration), 1_250, 1_950);
+    }
+
+    [Fact]
+    public async Task SoundtrackMixWithoutASourceTrackKeepsMusicAtFullLevel()
+    {
+        await CreateFixtureAsync(0, withAudio: false);
+        string music = CreateSoundtrackWave(3, 48_000, 1);
+        using var editing = await VideoEditingService.CreateAsync(Source,
+            new(SoundtrackPath: music, ReduceWindNoise: true, EnhanceSpeech: true)
+            { OriginalAudioMixPercent = 100 }, Token);
+
+        Assert.Equal(VideoPreviewPreparationResult.Ready, await editing.PreparePreviewAsync(token: Token));
+        var pcm = ReadSoundtrackPcm(editing.PreviewPath!, expectedChannels: 1);
+        Assert.InRange(TonePeak(pcm, 730, 0.05, 0.3), 5_200, 6_800);
+        Assert.InRange(TonePeak(pcm, 730, 1.65, 1.9), 5_200, 6_800);
+    }
+
+    [Fact]
+    public async Task CleanupInAMixAttenuatesOriginalWindWithoutChangingMusicLevel()
+    {
+        await CreateFixtureAsync(0, withAudio: true, audioSample: time =>
+            (short)(5_500 * Math.Sin(2 * Math.PI * 45 * time) + 4_000 * Math.Sin(2 * Math.PI * 440 * time)));
+        string music = CreateSoundtrackWave(3, 48_000, 1);
+        var options = new VideoEditOptions(SoundtrackPath: music) { OriginalAudioMixPercent = 50 };
+        using var original = await VideoEditingService.CreateAsync(Source, options, Token);
+        using var cleaned = await VideoEditingService.CreateAsync(Source, options with { ReduceWindNoise = true }, Token);
+        Assert.Equal(VideoPreviewPreparationResult.Ready, await original.PreparePreviewAsync(token: Token));
+        Assert.Equal(VideoPreviewPreparationResult.Ready, await cleaned.PreparePreviewAsync(token: Token));
+
+        var before = ReadSoundtrackPcm(original.PreviewPath!, expectedChannels: 1);
+        var after = ReadSoundtrackPcm(cleaned.PreviewPath!, expectedChannels: 1);
+        double Ratio(double frequency) => TonePeak(after, frequency, 0.6, 1.7) / TonePeak(before, frequency, 0.6, 1.7);
+        Assert.InRange(Ratio(45), 0, 0.4);
+        Assert.InRange(Ratio(440), 0.85, 1.15);
+        Assert.InRange(Ratio(730), 0.95, 1.05);
+    }
+
+    [Fact]
+    public void SoundtrackMixPreservesStereoAndHeadroomAcrossSourceGaps()
+    {
+        short[] original = [short.MaxValue, short.MinValue, short.MinValue, short.MaxValue];
+        short[] music = [0, short.MaxValue, short.MinValue, 0];
+        var source = new DecodedSample(PcmBytes(original), TimeSpan.TicksPerMillisecond, 2 * TimeSpan.TicksPerMillisecond);
+        using var mixer = new VideoSoundtrackMixer([source], 1_000, 2, 0, 100, 1_000, 1, 2, 50, Token);
+        var mixed = mixer.Mix(new DecodedSample(PcmBytes(music), 0, 4 * TimeSpan.TicksPerMillisecond));
+        var pcm = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(mixed.Data.AsSpan());
+        Assert.Equal(new short[] { 0, 0, short.MaxValue, 0, short.MinValue, 0, 0, 0 }, pcm.ToArray());
+
+        static byte[] PcmBytes(short[] samples) =>
+            System.Runtime.InteropServices.MemoryMarshal.AsBytes(samples.AsSpan()).ToArray();
+    }
+
+    [Fact]
+    public void SoundtrackMixFiltersAliasingWhenDoublingSourceSpeed()
+    {
+        const int sourceRate = 48_000;
+        const int outputRate = 44_100;
+        var source = new byte[sourceRate / 10 * sizeof(short)];
+        var input = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(source.AsSpan());
+        for (int i = 0; i < input.Length; i++)
+        {
+            double time = i / (double)sourceRate;
+            input[i] = (short)(6_000 * (Math.Sin(2 * Math.PI * 1_000 * time) + Math.Sin(2 * Math.PI * 15_000 * time)));
+        }
+        var packet = new DecodedSample(source, 0, TimeSpan.TicksPerSecond / 10);
+        using var mixer = new VideoSoundtrackMixer([packet], sourceRate, 1, 0, 200, outputRate, 1, 1, 100, Token);
+        var result = mixer.Mix(new DecodedSample(new byte[outputRate / 20 * sizeof(short)], 0,
+            TimeSpan.TicksPerSecond / 20));
+        var pcm = new List<(double Time, short Sample)>();
+        for (int i = 0; i < result.Data.Length / sizeof(short); i++)
+            pcm.Add((i / (double)outputRate, BitConverter.ToInt16(result.Data, i * sizeof(short))));
+        Assert.InRange(TonePeak(pcm, 2_000, 0.01, 0.04), 5_800, 6_200);
+        Assert.InRange(TonePeak(pcm, 14_100, 0.01, 0.04), 0, 200);
+    }
+
+    private List<(double Time, short Sample)> ReadSoundtrackPcm(string path, uint expectedChannels)
+    {
+        using var reader = new MediaFoundationFrameReader(path, 192, 128, includeAudio: true);
+        Assert.Equal(expectedChannels, reader.AudioChannels);
+        int blockSize = checked((int)reader.AudioChannels * sizeof(short));
+        var pcm = new List<(double Time, short Sample)>();
+        while (reader.Read(video: false, Token) is { } packet)
+        {
+            for (int frame = 0; frame < packet.Data.Length / blockSize; frame++)
+            {
+                double time = packet.Timestamp / (double)TimeSpan.TicksPerSecond + frame / (double)reader.AudioRate;
+                pcm.Add((time, BitConverter.ToInt16(packet.Data, frame * blockSize)));
+            }
+        }
+        Assert.NotEmpty(pcm);
+        return pcm;
+    }
+
+    private static double TonePeak(List<(double Time, short Sample)> pcm, double frequency, double start, double end)
+    {
+        double cos = 0, sin = 0;
+        int count = 0;
+        foreach (var (time, sample) in pcm)
+        {
+            if (time < start || time >= end) continue;
+            double phase = time * 2 * Math.PI * frequency;
+            cos += sample * Math.Cos(phase);
+            sin += sample * Math.Sin(phase);
+            count++;
+        }
+        Assert.True(count > 0);
+        return 2 * Math.Sqrt(cos * cos + sin * sin) / count;
+    }
+
     [Fact]
     public async Task UnsupportedSoundtrackDoesNotFallBackToOriginalAudio()
     {
         await CreateFixtureAsync(0, withAudio: true);
         string music = CreateSoundtrackWave(1, 32_000, 1);
         using var editing = await VideoEditingService.CreateAsync(Source,
-            new(SoundtrackPath: music, AudioVolumePercent: 50), Token);
+            new(SoundtrackPath: music, AudioVolumePercent: 50) { OriginalAudioMixPercent = 50 }, Token);
 
         Assert.Equal(VideoPreviewPreparationResult.UnsupportedSoundtrack,
             await editing.PreparePreviewAsync(token: Token));
@@ -618,7 +768,8 @@ public sealed class VideoEditingTests : IDisposable
         string music = CreateSoundtrackWave(1, 48_000, 2);
         byte[] sourceBefore = await File.ReadAllBytesAsync(Source, Token);
         byte[] musicBefore = await File.ReadAllBytesAsync(music, Token);
-        using var editing = await VideoEditingService.CreateAsync(Source, new(SoundtrackPath: music), Token);
+        using var editing = await VideoEditingService.CreateAsync(Source,
+            new(SoundtrackPath: music) { OriginalAudioMixPercent = 50 }, Token);
 
         string moved = Path.Combine(_directory, "moved.wav");
         if (failure == "moved") File.Move(music, moved);
@@ -662,15 +813,17 @@ public sealed class VideoEditingTests : IDisposable
         Assert.False(File.Exists(editing.TemporaryPreviewPath));
     }
 
-    [Fact]
-    public async Task CanceledSoundtrackPreparationLeavesNeitherPreviewNorChangesAndCanRetry()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(50)]
+    public async Task CanceledSoundtrackPreparationLeavesNeitherPreviewNorChangesAndCanRetry(int? mixPercent)
     {
         await CreateFixtureAsync(0, withAudio: true);
         string music = CreateSoundtrackWave(0.6, 48_000, 1);
         byte[] sourceBefore = await File.ReadAllBytesAsync(Source, Token);
         byte[] musicBefore = await File.ReadAllBytesAsync(music, Token);
         using var editing = await VideoEditingService.CreateAsync(Source,
-            new(SoundtrackPath: music, AudioVolumePercent: 50), Token);
+            new(SoundtrackPath: music, AudioVolumePercent: 50) { OriginalAudioMixPercent = mixPercent }, Token);
         using var canceled = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         Task? cancelTask = null;
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>

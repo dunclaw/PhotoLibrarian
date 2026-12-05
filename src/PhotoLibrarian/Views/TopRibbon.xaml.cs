@@ -154,6 +154,7 @@ public sealed partial class TopRibbon : UserControl
         RemoveAudioBox.IsChecked = false;
         _videoSoundtrackPath = null;
         VideoVolumeSlider.Value = 100;
+        ResetVideoOriginalAudioMix();
         VideoReduceWindBox.IsChecked = false;
         VideoEnhanceSpeechBox.IsChecked = false;
         StabilizeVideoButton.IsChecked = false;
@@ -183,6 +184,7 @@ public sealed partial class TopRibbon : UserControl
     public void SetVideoTrimInfo(VideoTrimInfo? info)
     {
         int previousVolume = EffectiveVideoVolume;
+        int? previousMix = EffectiveOriginalAudioMix;
         bool previousWind = EffectiveReduceWindNoise;
         bool previousSpeech = EffectiveEnhanceSpeech;
         _syncingVideoEditOptions = true;
@@ -195,7 +197,8 @@ public sealed partial class TopRibbon : UserControl
         _syncingVideoEditOptions = false;
         UpdateVideoAudioAvailability();
         if (info is not null && (previousVolume != EffectiveVideoVolume ||
-            previousWind != EffectiveReduceWindNoise || previousSpeech != EffectiveEnhanceSpeech))
+            previousMix != EffectiveOriginalAudioMix || previousWind != EffectiveReduceWindNoise ||
+            previousSpeech != EffectiveEnhanceSpeech))
             NotifyVideoEditOptionsChanged();
     }
 
@@ -217,7 +220,11 @@ public sealed partial class TopRibbon : UserControl
             PlaybackSpeedPercent: playbackSpeedPercent, SoundtrackPath: _videoSoundtrackPath,
             AudioVolumePercent: EffectiveVideoVolume,
             ReduceWindNoise: EffectiveReduceWindNoise, EnhanceSpeech: EffectiveEnhanceSpeech,
-            SaturationPercent: VideoSaturationPercent) { Sepia = VideoSepiaSwitch.IsOn };
+            SaturationPercent: VideoSaturationPercent)
+        {
+            Sepia = VideoSepiaSwitch.IsOn,
+            OriginalAudioMixPercent = EffectiveOriginalAudioMix
+        };
         if (TrimVideoButton.IsChecked != true) return true;
         if (_videoTrimInfo is not { } info) return false;
         double start = VideoTrimRange.RangeStart / info.FramesPerSecond;
@@ -296,8 +303,15 @@ public sealed partial class TopRibbon : UserControl
         VideoEditSpeedBox.SelectedIndex != 2 ||
         StabilizeVideoButton.IsChecked == true || TrimVideoButton.IsChecked == true;
 
-    private bool HasSourceAudio => _videoSoundtrackPath is null &&
-        RemoveAudioBox.IsChecked != true && _videoTrimInfo is { HasAudio: true };
+    private bool CanMixOriginalAudio => _videoSoundtrackPath is not null && _videoTrimInfo is { HasAudio: true };
+
+    private int VideoOriginalAudioBalance => (int)Math.Round(VideoOriginalAudioBalanceSlider.Value);
+
+    private int? EffectiveOriginalAudioMix => CanMixOriginalAudio && VideoKeepOriginalAudioBox.IsChecked == true
+        ? VideoOriginalAudioBalance : null;
+
+    private bool HasSourceAudio => _videoTrimInfo is { HasAudio: true } &&
+        (_videoSoundtrackPath is null ? RemoveAudioBox.IsChecked != true : EffectiveOriginalAudioMix > 0);
 
     private bool EffectiveReduceWindNoise => HasSourceAudio && VideoReduceWindBox.IsChecked == true;
 
@@ -361,6 +375,15 @@ public sealed partial class TopRibbon : UserControl
         NotifyVideoEditOptionsChanged();
 
     private void OnVideoRemoveAudioChanged(object sender, RoutedEventArgs args)
+        => NotifyVideoAudioAvailabilityChanged();
+
+    private void OnVideoKeepOriginalAudioChanged(object sender, RoutedEventArgs args)
+        => NotifyVideoAudioAvailabilityChanged();
+
+    private void OnVideoAudioBalanceChanged(object sender, RangeBaseValueChangedEventArgs args)
+        => NotifyVideoAudioAvailabilityChanged();
+
+    private void NotifyVideoAudioAvailabilityChanged()
     {
         if (!_videoEditActive || _syncingVideoEditOptions) return;
         UpdateVideoAudioAvailability();
@@ -377,8 +400,20 @@ public sealed partial class TopRibbon : UserControl
     {
         if (!_videoEditActive) return;
         _videoSoundtrackPath = path;
+        if (path is null)
+        {
+            _syncingVideoEditOptions = true;
+            ResetVideoOriginalAudioMix();
+            _syncingVideoEditOptions = false;
+        }
         UpdateVideoAudioControls(VideoSoundtrackButton.IsEnabled);
         NotifyVideoEditOptionsChanged();
+    }
+
+    private void ResetVideoOriginalAudioMix()
+    {
+        VideoKeepOriginalAudioBox.IsChecked = false;
+        VideoOriginalAudioBalanceSlider.Value = 50;
     }
 
     private void UpdateVideoAudioControls(bool editable)
@@ -403,6 +438,11 @@ public sealed partial class TopRibbon : UserControl
         bool enabled = editable && (HasSourceAudio || _videoSoundtrackPath is not null);
         VideoAudioButton.IsEnabled = enabled;
         VideoVolumeSlider.IsEnabled = enabled;
+        VideoKeepOriginalAudioBox.Visibility = CanMixOriginalAudio ? Visibility.Visible : Visibility.Collapsed;
+        VideoKeepOriginalAudioBox.IsEnabled = editable && CanMixOriginalAudio;
+        bool mixing = EffectiveOriginalAudioMix.HasValue;
+        VideoOriginalAudioBalanceSlider.Visibility = mixing ? Visibility.Visible : Visibility.Collapsed;
+        VideoOriginalAudioBalanceSlider.IsEnabled = editable && mixing;
         VideoReduceWindBox.IsEnabled = editable && HasSourceAudio;
         VideoEnhanceSpeechBox.IsEnabled = editable && HasSourceAudio;
         if (!enabled && IsVideoAudioFlyoutOpen)
@@ -451,6 +491,8 @@ public sealed partial class TopRibbon : UserControl
             culture.NumberFormat.PercentSymbol;
         VideoVolumeSlider.Header = VideoEditStrings.Format(
             "VideoEditVolumeValue", (VideoVolumePercent / 100d).ToString("P0", culture));
+        VideoOriginalAudioBalanceSlider.Header = VideoEditStrings.Format(
+            "VideoEditOriginalAudioBalanceValue", (VideoOriginalAudioBalance / 100d).ToString("P0", culture));
         VideoSaturationSlider.Header = VideoEditStrings.Format(
             "VideoEditSaturationValue", (VideoSaturationPercent / 100d).ToString("P0", culture));
         int rotationDegrees = _videoRotationQuarterTurns * 90;

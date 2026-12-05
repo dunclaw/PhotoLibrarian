@@ -698,14 +698,19 @@ Backup: {3}
   <data name="VideoEditSoundtrack.Label" xml:space="preserve"><value>Add music</value></data>
   <data name="VideoEditSoundtrackSelected" xml:space="preserve"><value>Music selected</value></data>
   <data name="VideoEditSoundtrackFile" xml:space="preserve"><value>Music: {0}</value></data>
-  <data name="VideoEditSoundtrack.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Replace the original audio with a local MP3 or WAV file.</value></data>
+  <data name="VideoEditSoundtrack.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Add a local MP3 or WAV file. Music replaces the original audio unless you choose Keep original audio under More → Audio.</value></data>
   <data name="VideoEditChooseSoundtrack.Text" xml:space="preserve"><value>Choose audio file…</value></data>
   <data name="VideoEditClearSoundtrack.Text" xml:space="preserve"><value>Clear music</value></data>
   <data name="VideoEditSoundtrackPickerFailed" xml:space="preserve"><value>Could not open the music picker: {0}</value></data>
   <data name="VideoEditSoundtrackUnavailable" xml:space="preserve"><value>The selected music file could not be opened. Choose an audio file again, or clear music.</value></data>
   <data name="VideoEditUnsupportedSoundtrack" xml:space="preserve"><value>This music file cannot be used. Choose a mono or stereo MP3 or 16-bit PCM WAV at 44.1 or 48 kHz, or clear music.</value></data>
   <data name="VideoEditAudio.Label" xml:space="preserve"><value>Audio</value></data>
-  <data name="VideoEditAudio.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Adjust export volume or clean up the original recording.</value></data>
+  <data name="VideoEditAudio.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Adjust export volume, mix music with the original audio, or clean up the original recording.</value></data>
+  <data name="VideoEditKeepOriginalAudio.Content" xml:space="preserve"><value>Keep original audio</value></data>
+  <data name="VideoEditKeepOriginalAudio.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Mix the video’s original audio with the selected music instead of replacing it.</value></data>
+  <data name="VideoEditOriginalAudioBalanceValue" xml:space="preserve"><value>Original audio: {0}</value></data>
+  <data name="VideoEditOriginalAudioBalance.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Original audio balance (percent)</value></data>
+  <data name="VideoEditOriginalAudioBalance.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>0% is music only, 50% is an even mix, and 100% is original audio only. When music ends, the original stays at its selected level.</value></data>
   <data name="VideoEditReduceWindNoise.Content" xml:space="preserve"><value>Reduce wind noise</value></data>
   <data name="VideoEditReduceWindNoise.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Reduce low wind rumble and buffeting in the original recording.</value></data>
   <data name="VideoEditEnhanceSpeech.Content" xml:space="preserve"><value>Enhance speech</value></data>
