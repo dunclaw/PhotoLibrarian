@@ -31,7 +31,8 @@ public enum VideoPreviewPreparationResult
     UnsupportedSaturationColor,
     SaturationColorNotPreserved,
     UnsupportedSepiaColor,
-    SepiaColorNotPreserved
+    SepiaColorNotPreserved,
+    SoundtrackUnavailable
 }
 
 /// <summary>Prepares one local MP4; preview and save use those exact bytes.</summary>
@@ -122,9 +123,21 @@ public sealed class VideoEditingService : IDisposable
             if (soundtrackPath is not null && (!Path.IsPathFullyQualified(soundtrackPath) ||
                 !SoundtrackExtensions.Contains(Path.GetExtension(soundtrackPath), StringComparer.OrdinalIgnoreCase)))
                 return VideoPreviewPreparationResult.UnsupportedSoundtrack;
-            using var soundtrackLock = soundtrackPath is not null
-                ? new FileStream(soundtrackPath, FileMode.Open, FileAccess.Read, FileShare.Read)
-                : null;
+            FileStream? soundtrackLease;
+            try
+            {
+                soundtrackLease = soundtrackPath is not null
+                    ? new FileStream(soundtrackPath, FileMode.Open, FileAccess.Read, FileShare.Read)
+                    : null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                token.ThrowIfCancellationRequested();
+                return VideoPreviewPreparationResult.SoundtrackUnavailable;
+            }
+            // Media Foundation opens the path separately; keep it protected until preparation finishes.
+            using var soundtrackLock = soundtrackLease;
+            token.ThrowIfCancellationRequested();
             VideoSoundtrackSource? replacement = null;
             if (soundtrackPath is not null &&
                 !VideoSoundtrackSource.TryOpen(soundtrackPath, Duration, token, out replacement))
