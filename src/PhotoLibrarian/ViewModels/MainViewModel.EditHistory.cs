@@ -78,6 +78,9 @@ public partial class MainViewModel
         {
             cancellationToken.ThrowIfCancellationRequested();
             resume = await PauseFaceDetectionAsync();
+            if (backupAfterPreparation && expectedIdentity is not null &&
+                await FileEditTransaction.ReadIdentityAsync(originals.Single(), cancellationToken) != expectedIdentity)
+                return new(EditHistoryStatus.Conflict);
             await EnsureFaceMetadataPersistedAsync();
             if (expectedIdentity is not null &&
                 await FileEditTransaction.ReadIdentityAsync(originals.Single()) != expectedIdentity)
@@ -129,7 +132,16 @@ public partial class MainViewModel
             // A crop rejected on the staged source must not leave a backup behind.
             if (backupAfterPreparation)
             {
-                try { await BackUpOriginalsAsync(); }
+                try
+                {
+                    if (expectedIdentity is not null &&
+                        await FileEditTransaction.ReadIdentityAsync(originals.Single(), cancellationToken) != expectedIdentity)
+                    {
+                        transaction.Dispose();
+                        return new(EditHistoryStatus.Conflict);
+                    }
+                    await BackUpOriginalsAsync();
+                }
                 catch
                 {
                     transaction.Dispose();

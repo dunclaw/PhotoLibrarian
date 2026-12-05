@@ -3,6 +3,7 @@ using PhotoLibrarian.Core.Models;
 using PhotoLibrarian.Core.Services;
 using PhotoLibrarian.Services;
 using Windows.Graphics.Imaging;
+using XmpCore;
 using Xunit;
 
 namespace PhotoLibrarian.Tests;
@@ -28,8 +29,10 @@ public sealed class ViewerCropSafetyTests
 
         var main = library.Main;
         var changed = false;
+        ViewerCropSource source;
         if (arrivingDuringApply)
         {
+            source = await CaptureAsync(path);
             main.EditHistory.Changed += (_, _) =>
             {
                 if (!main.EditHistory.IsBusy || changed) return;
@@ -38,12 +41,16 @@ public sealed class ViewerCropSafetyTests
             };
         }
         else
+        {
             File.Copy(fixture, path, overwrite: true);
+            source = await CaptureAsync(path);
+        }
 
-        await main.ApplyViewerCropAsync(path, new BitmapBounds { X = 6, Y = 5, Width = 20, Height = 14 });
+        await main.ApplyViewerCropAsync(source, new BitmapBounds { X = 6, Y = 5, Width = 20, Height = 14 });
 
         Assert.Equal(arrivingDuringApply, changed);
-        Assert.Equal(ResourceStrings.Get("ViewerCropBlockedPendingRetouch"), main.StatusText);
+        Assert.Equal(ResourceStrings.Get(arrivingDuringApply
+            ? "ViewerCropBlockedPreviewChanged" : "ViewerCropBlockedPendingRetouch"), main.StatusText);
         await AssertNoCropAsync(library, path, expected, token);
         var recipe = ImageEditService.ReadEditParameters(path);
         Assert.Single(recipe.RetouchStrokes);
@@ -73,7 +80,7 @@ public sealed class ViewerCropSafetyTests
         try
         {
             var bounds = new BitmapBounds { X = 5, Y = 18, Width = 13, Height = 10 };
-            await library.Main.ApplyViewerCropAsync(path, bounds);
+            await library.Main.ApplyViewerCropAsync(await CaptureAsync(path), bounds);
 
             Assert.Equal(ResourceStrings.Get("ViewerCropBlockedPendingSidecarRecipe"), library.Main.StatusText);
             await AssertNoCropAsync(library, path, original, token);
@@ -105,7 +112,7 @@ public sealed class ViewerCropSafetyTests
         File.SetAttributes(path, attributes | FileAttributes.ReadOnly);
         try
         {
-            await library.Main.ApplyViewerCropAsync(path, bounds);
+            await library.Main.ApplyViewerCropAsync(await CaptureAsync(path), bounds);
 
             var copy = Path.Combine(library.Photos, "original-cropped.png");
             Assert.NotNull(await library.Images.GetByPathAsync(copy));
@@ -149,7 +156,8 @@ public sealed class ViewerCropSafetyTests
         File.SetAttributes(path, attributes | FileAttributes.ReadOnly);
         try
         {
-            await library.Main.ApplyViewerCropAsync(path, new BitmapBounds { X = 4, Y = 7, Width = 19, Height = 11 });
+            await library.Main.ApplyViewerCropAsync(await CaptureAsync(path),
+                new BitmapBounds { X = 4, Y = 7, Width = 19, Height = 11 });
 
             var copy = Path.Combine(library.Photos, "source-cropped" + extension);
             Assert.NotNull(await library.Images.GetByPathAsync(copy));
@@ -161,6 +169,168 @@ public sealed class ViewerCropSafetyTests
         {
             File.SetAttributes(path, attributes);
         }
+    }
+
+    [Theory]
+    [InlineData(90, false)]
+    [InlineData(180, false)]
+    [InlineData(270, false)]
+    [InlineData(-90, true)]
+    public async Task QuarterTurnCropReopensAsTheSelectedRenderedPixels(double angle, bool readOnly)
+    {
+        await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync();
+        var path = (await library.AddPhotoAsync("rotated.png")).FilePath;
+        var token = TestContext.Current.CancellationToken;
+        var recipe = new EditParameters { RotationAngle = angle, Effect = PhotoEffect.Sepia, Brightness = .1 };
+        await ImageEditService.WritePendingRecipeAsync(path, recipe, token);
+        await MetadataWriterService.WriteCaptionAsync(path, "Rotated crop");
+        var original = await File.ReadAllBytesAsync(path, token);
+        var displayed = await ViewerEffectService.RenderAsync(path, recipe, token);
+        var bounds = new BitmapBounds { X = 5, Y = 9, Width = 17, Height = 11 };
+        var attributes = File.GetAttributes(path);
+        if (readOnly) File.SetAttributes(path, attributes | FileAttributes.ReadOnly);
+        try
+        {
+            await library.Main.ApplyViewerCropAsync(await CaptureAsync(path), bounds);
+
+            var destination = readOnly ? Path.Combine(library.Photos, "rotated-cropped.png") : path;
+            var saved = ImageEditService.ReadEditParameters(destination);
+            Assert.Equal(angle, saved.RotationAngle);
+            Assert.Equal(recipe.Brightness, saved.Brightness);
+            Assert.Equal(recipe.Effect, saved.Effect);
+            Assert.Equal("Rotated crop", new MetadataReaderService().ReadMetadata(destination).Caption);
+            var cropped = await ViewerEffectService.RenderAsync(destination, saved, token);
+            Assert.Equal((bounds.Width, bounds.Height), (cropped.Width, cropped.Height));
+            for (var y = 0; y < bounds.Height; y++)
+            {
+                var row = (int)bounds.Width * 4;
+                Assert.True(displayed.Pixels.AsSpan((int)((bounds.Y + y) * displayed.Width + bounds.X) * 4, row)
+                    .SequenceEqual(cropped.Pixels.AsSpan(y * row, row)), $"Crop row {y} mismatched.");
+            }
+            if (readOnly)
+            {
+                Assert.False(library.Main.EditHistory.CanUndo);
+                Assert.Equal(original, await File.ReadAllBytesAsync(path, token));
+            }
+            else
+            {
+                var baked = await File.ReadAllBytesAsync(path, token);
+                Assert.Equal(EditHistoryStatus.Applied, (await library.Main.EditHistory.UndoAsync()).Status);
+                Assert.Equal(original, await File.ReadAllBytesAsync(path, token));
+                Assert.True(await library.Main.BackupService.HasBackupAsync(path));
+                Assert.Equal(EditHistoryStatus.Applied, (await library.Main.EditHistory.RedoAsync()).Status);
+                Assert.Equal(baked, await File.ReadAllBytesAsync(path, token));
+            }
+        }
+        finally
+        {
+            if (readOnly) File.SetAttributes(path, attributes);
+        }
+    }
+
+    [Fact]
+    public async Task QuarterTurnCropMapsThroughExifOrientationBeforeRecipeRotation()
+    {
+        await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync();
+        var path = Path.Combine(library.Photos, "oriented.tiff");
+        await WicTestImage.CreateAsync(path, 46, 30, jpeg: false,
+            (x, y) => ((byte)(x * 5), (byte)(y * 7), (byte)(x + y)));
+        await EmbeddedMetadataWriter.WriteAsync(path, orientation: 6);
+        var token = TestContext.Current.CancellationToken;
+        var recipe = new EditParameters { RotationAngle = 90 };
+        await ImageEditService.WritePendingRecipeAsync(path, recipe, token);
+        var displayed = await ViewerEffectService.RenderAsync(path, recipe, token);
+        Assert.Equal((46u, 30u), (displayed.Width, displayed.Height));
+        var bounds = new BitmapBounds { X = 28, Y = 11, Width = 13, Height = 9 };
+
+        await library.Main.ApplyViewerCropAsync(await CaptureAsync(path), bounds);
+
+        Assert.Equal((9u, 13u), await WicTestImage.ReadSizeAsync(path));
+        var retained = ImageEditService.ReadEditParameters(path);
+        var cropped = await ViewerEffectService.RenderAsync(path, retained, token);
+        Assert.Equal((13u, 9u), (cropped.Width, cropped.Height));
+        for (var y = 0; y < 9; y++)
+            Assert.True(displayed.Pixels.AsSpan(((11 + y) * 46 + 28) * 4, 13 * 4)
+                .SequenceEqual(cropped.Pixels.AsSpan(y * 13 * 4, 13 * 4)));
+    }
+
+    [Theory]
+    [InlineData(12)]
+    [InlineData(89.999)]
+    public async Task UnsupportedPendingRotationDoesNotWriteOrBackUp(double angle)
+    {
+        await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync();
+        var path = (await library.AddPhotoAsync("angled.png")).FilePath;
+        var token = TestContext.Current.CancellationToken;
+        await ImageEditService.WritePendingRecipeAsync(path, new EditParameters { RotationAngle = angle }, token);
+        var original = await File.ReadAllBytesAsync(path, token);
+
+        await library.Main.ApplyViewerCropAsync(await CaptureAsync(path),
+            new BitmapBounds { X = 4, Y = 7, Width = 19, Height = 11 });
+
+        Assert.Equal(ResourceStrings.Get("ViewerCropBlockedUnsupportedTransform"), library.Main.StatusText);
+        await AssertNoCropAsync(library, path, original, token);
+    }
+
+    [Fact]
+    public async Task StaleSidecarAfterReadOnlyPreviewDoesNotCreateACopy()
+    {
+        await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync();
+        var path = Path.Combine(library.Photos, "stale.tiff");
+        var token = TestContext.Current.CancellationToken;
+        await WicTestImage.CreateAsync(path, 32, 24);
+        var source = await CaptureAsync(path);
+        await ImageEditService.WritePendingRecipeAsync(path, new EditParameters { RotationAngle = 180 }, token);
+        var original = await File.ReadAllBytesAsync(path, token);
+        var attributes = File.GetAttributes(path);
+        File.SetAttributes(path, attributes | FileAttributes.ReadOnly);
+        try
+        {
+            await library.Main.ApplyViewerCropAsync(source, new BitmapBounds { Width = 19, Height = 11 });
+
+            Assert.Equal(ResourceStrings.Get("ViewerCropBlockedPreviewChanged"), library.Main.StatusText);
+            await AssertNoCropAsync(library, path, original, token);
+        }
+        finally { File.SetAttributes(path, attributes); }
+    }
+
+    [Fact]
+    public async Task StagedCropRejectsAChangedEffectiveRecipeEvenWhenThePhotoAndSidecarBytesMatch()
+    {
+        await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync();
+        var path = (await library.AddPhotoAsync("companion.png")).FilePath;
+        var token = TestContext.Current.CancellationToken;
+        await ImageEditService.WritePendingRecipeAsync(path,
+            new EditParameters { RotationAngle = 90, Effect = PhotoEffect.Sepia }, token);
+        var packet = XmpMetaFactory.Create();
+        EditParametersSerializer.WriteToXmp(packet,
+            new EditParameters { RotationAngle = 90, Effect = PhotoEffect.Cyanotype });
+        await File.WriteAllTextAsync(Path.ChangeExtension(path, ".xmp"),
+            XmpMetaFactory.SerializeToString(packet, new XmpCore.Options.SerializeOptions()), token);
+        var source = await CaptureAsync(path);
+        Assert.Equal(PhotoEffect.Cyanotype, source.Grid.Recipe.Effect);
+        var original = await File.ReadAllBytesAsync(path, token);
+        var companion = Path.ChangeExtension(path, ".cr3");
+        await File.WriteAllBytesAsync(companion, [1, 2, 3], token);
+        Assert.Equal(source.Identity, await FileEditTransaction.ReadIdentityAsync(path, token));
+        Assert.Equal(PhotoEffect.Sepia, ImageEditService.ReadEditParameters(path).Effect);
+
+        await library.Main.ApplyViewerCropAsync(source, new BitmapBounds { Width = 19, Height = 11 });
+
+        Assert.Equal(ResourceStrings.Get("ViewerCropBlockedPreviewChanged"), library.Main.StatusText);
+        await AssertNoCropAsync(library, path, original, token);
+    }
+
+    internal static async Task<ViewerCropSource> CaptureAsync(string path)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var (grid, identity) = await FileEditTransaction.ReadWithIdentityAsync(path, async () =>
+        {
+            var recipe = ImageEditService.ReadEditParameters(path);
+            var displayed = await ViewerEffectService.RenderAsync(path, recipe, token);
+            return new ViewerCropGrid(displayed.Width, displayed.Height, recipe);
+        }, token);
+        return new(path, Assert.IsType<string>(identity), grid);
     }
 
     private static async Task AssertNoCropAsync(StabilizedVideoLibraryTests.LibraryFixture library,
