@@ -81,6 +81,10 @@ edit. Other pending angles cannot be cropped in the viewer. Pending detail
 effects may respond differently near the new crop edges. If the photo or its
 recipe changed since opening it, reopen the photo before cropping.
 
+Raster thumbnails use the same photo framing as the viewer and editor. They
+do not apply a second crop from legacy recipe fields; those fields are kept
+in the recipe.
+
 ### Batch Auto-adjust
 
 Select multiple photos in the grid, right-click, and choose **Auto-adjust**.
