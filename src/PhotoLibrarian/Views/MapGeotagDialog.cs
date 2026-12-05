@@ -12,23 +12,37 @@ namespace PhotoLibrarian.Views;
 
 internal sealed class MapGeotagDialog : ContentDialog
 {
+    private readonly StackPanel _content = new() { Spacing = 8 };
+
     public GeoCoordinate? Point { get; private set; }
 
-    public MapGeotagDialog(string target, Uri? browseUri, Func<Uri, Task<string?>> launchMapAsync)
+    private MapGeotagDialog(string target, string title)
     {
-        Title = ResourceStrings.Get("GeotagPasteMapTitle");
+        Title = title;
         PrimaryButtonText = ResourceStrings.Get("GeotagPasteMapApply");
         CloseButtonText = ResourceStrings.Get("GeotagPasteMapCancel");
-        DefaultButton = ContentDialogButton.None;
-        IsPrimaryButtonEnabled = false;
-        AutomationProperties.SetAutomationId(this, "GeotagPasteMapDialog");
         Resources["ContentDialogMinWidth"] = 0d;
         Resources["ContentDialogButtonMinWidth"] = 0d;
         Resources["ContentDialogPadding"] = new Thickness(12);
+        _content.Children.Add(new TextBlock { Text = target, TextWrapping = TextWrapping.Wrap });
+        Content = _content;
+    }
 
-        var content = new StackPanel { Spacing = 8 };
-        content.Children.Add(new TextBlock { Text = target, TextWrapping = TextWrapping.Wrap });
+    public MapGeotagDialog(string target, GeoCoordinate point)
+        : this(target, ResourceStrings.Get("GeotagApplyCopiedLocationTitle"))
+    {
+        Point = point;
+        DefaultButton = ContentDialogButton.Close;
+        AutomationProperties.SetAutomationId(this, "GeotagApplyCopiedLocationDialog");
+        _content.Children.Add(new TextBlock { Text = FormatPoint(point), TextWrapping = TextWrapping.Wrap });
+    }
 
+    public MapGeotagDialog(string target, Uri? browseUri, Func<Uri, Task<string?>> launchMapAsync)
+        : this(target, ResourceStrings.Get("GeotagPasteMapTitle"))
+    {
+        DefaultButton = ContentDialogButton.None;
+        IsPrimaryButtonEnabled = false;
+        AutomationProperties.SetAutomationId(this, "GeotagPasteMapDialog");
         var input = new TextBox { Header = ResourceStrings.Get("GeotagPasteMapInput") };
         AutomationProperties.SetAutomationId(input, "GeotagPasteMapInput");
         var help = ResourceStrings.Get("GeotagPasteMapHelp");
@@ -36,8 +50,8 @@ internal sealed class MapGeotagDialog : ContentDialog
         AutomationProperties.SetHelpText(input, help);
         var preview = CreateFeedbackText();
         AutomationProperties.SetAutomationId(preview, "GeotagPasteMapPreview");
-        content.Children.Add(input);
-        content.Children.Add(preview);
+        _content.Children.Add(input);
+        _content.Children.Add(preview);
 
         if (browseUri is not null)
         {
@@ -45,11 +59,9 @@ internal sealed class MapGeotagDialog : ContentDialog
             AutomationProperties.SetAutomationId(browse, "GeotagPasteMapBrowse");
             var browseError = CreateFeedbackText();
             browse.Click += async (_, _) => SetFeedback(browseError, await launchMapAsync(browseUri) ?? "");
-            content.Children.Add(browse);
-            content.Children.Add(browseError);
+            _content.Children.Add(browse);
+            _content.Children.Add(browseError);
         }
-
-        Content = content;
 
         Opened += (_, _) => input.Focus(FocusState.Programmatic);
         input.TextChanged += (_, _) => PreviewPoint(input.Text, preview);
@@ -68,12 +80,15 @@ internal sealed class MapGeotagDialog : ContentDialog
         Point = valid ? coordinate : null;
         IsPrimaryButtonEnabled = valid;
         var message = valid
-            ? ResourceStrings.Format("GeotagPasteMapCoordinates",
-                coordinate.Latitude.ToString("R", CultureInfo.InvariantCulture),
-                coordinate.Longitude.ToString("R", CultureInfo.InvariantCulture))
+            ? FormatPoint(coordinate)
             : string.IsNullOrWhiteSpace(text) ? "" : ResourceStrings.Get("GeotagPasteMapInvalid");
         SetFeedback(preview, message);
     }
+
+    private static string FormatPoint(GeoCoordinate point) =>
+        ResourceStrings.Format("GeotagPasteMapCoordinates",
+            point.Latitude.ToString("R", CultureInfo.InvariantCulture),
+            point.Longitude.ToString("R", CultureInfo.InvariantCulture));
 
     private static TextBlock CreateFeedbackText()
     {

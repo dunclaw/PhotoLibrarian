@@ -205,7 +205,7 @@ public sealed partial class MetadataPanel : UserControl
         }
         _displayedGeotagSelectionRevision = ViewModel.GeotagSelectionRevision;
         GeotagCoordinatesBox.IsEnabled = ViewModel.CanEditGeotag;
-        GeotagPasteMapLink.Visibility = ViewModel.CanEditGeotag ? Visibility.Visible : Visibility.Collapsed;
+        GeotagActions.Visibility = ViewModel.CanEditGeotag ? Visibility.Visible : Visibility.Collapsed;
 
         // Information section
         InfoFileName.Text = ViewModel.FileName;
@@ -386,7 +386,7 @@ public sealed partial class MetadataPanel : UserControl
             return;
         }
 
-        await ApplyGeotagAsync(viewModel, coordinate, _displayedGeotagSelectionRevision, fromMapLink: false);
+        await ApplyGeotagAsync(viewModel, coordinate, _displayedGeotagSelectionRevision, fromPreview: false);
     }
 
     private void ReloadGeotagCoordinates(MetadataPanelViewModel viewModel)
@@ -398,7 +398,7 @@ public sealed partial class MetadataPanel : UserControl
     }
 
     private async Task ApplyGeotagAsync(
-        MetadataPanelViewModel viewModel, GeoCoordinate coordinate, long selectionRevision, bool fromMapLink)
+        MetadataPanelViewModel viewModel, GeoCoordinate? approvedPoint, long selectionRevision, bool fromPreview)
     {
         var submittedText = GeotagCoordinatesBox.Text;
         var saveSucceeded = false;
@@ -406,11 +406,11 @@ public sealed partial class MetadataPanel : UserControl
         _isSavingGeotag = true;
         try
         {
-            var result = await viewModel.SetGeotagForSelectionAsync(coordinate, selectionRevision);
+            var result = await viewModel.SetGeotagForSelectionAsync(approvedPoint, selectionRevision);
             if (result is null)
             {
-                if (fromMapLink)
-                    App.ViewModel.StatusText = ResourceStrings.Get("GeotagPasteMapSelectionChanged");
+                if (fromPreview && approvedPoint.HasValue)
+                    App.ViewModel.StatusText = ResourceStrings.Get("GeotagSelectionChanged");
                 return;
             }
 
@@ -422,9 +422,9 @@ public sealed partial class MetadataPanel : UserControl
 
             if (saveSucceeded && selectionStillMatches)
             {
-                _lastLoadedGeotagCoordinates = fromMapLink ? viewModel.GpsCoordinates : submittedText;
+                _lastLoadedGeotagCoordinates = fromPreview ? viewModel.GpsCoordinates : submittedText;
                 if (GeotagCoordinatesBox.Text == submittedText &&
-                    (fromMapLink || GeotagCoordinatesBox.FocusState == FocusState.Unfocused))
+                    (fromPreview || GeotagCoordinatesBox.FocusState == FocusState.Unfocused))
                 {
                     ReloadGeotagCoordinates(viewModel);
                 }

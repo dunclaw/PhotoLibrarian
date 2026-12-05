@@ -27,9 +27,13 @@ public sealed class MapLinkTests : IDisposable
         Assert.Equal("GeotagMapLink", (string?)link.Attribute(xaml + "Name"));
         Assert.Equal("GeotagMapLink", (string?)link.Attribute(xaml + "Uid"));
         Assert.Equal("OnMapCoordinatesClick", (string?)link.Attribute("Click"));
-        var paste = link.ElementsAfterSelf().First();
-        Assert.Equal("HyperlinkButton", paste.Name.LocalName);
-        Assert.Equal("GeotagPasteMapLink", (string?)paste.Attribute(xaml + "Name"));
+        var actions = link.ElementsAfterSelf().First();
+        Assert.Equal("DropDownButton", actions.Name.LocalName);
+        Assert.Equal("GeotagActions", (string?)actions.Attribute(xaml + "Name"));
+        Assert.Equal(
+            new[] { "GeotagCopyLocation", "GeotagApplyCopiedLocation", "GeotagPasteMapLink" },
+            actions.Descendants().Where(element => element.Name.LocalName == "MenuFlyoutItem")
+                .Select(element => (string?)element.Attribute(xaml + "Uid")));
     }
 
     [Theory]

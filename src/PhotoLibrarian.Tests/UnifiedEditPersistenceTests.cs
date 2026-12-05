@@ -310,6 +310,111 @@ public sealed class UnifiedEditPersistenceTests
     }
 
     [Fact]
+    public async Task CopiedLocationDoesNotWriteOnCancelOrAfterThePreviewSelectionChanges()
+    {
+        await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync();
+        var source = await AddGeotaggedSourceAsync(library, new GeoCoordinate(10, -20));
+        var first = await library.AddPhotoAsync("copy-first.jpg", jpeg: true);
+        var second = await library.AddPhotoAsync("copy-second.jpg", jpeg: true);
+        var panel = library.Main.MetadataPanel;
+        panel.ShowMetadata(source);
+        Assert.True(panel.TryCopyGeotag(panel.GeotagSelectionRevision));
+        panel.ShowMetadata(first);
+        var previewPoint = Assert.IsType<GeoCoordinate>(panel.CopiedGeotag);
+        var revision = panel.GeotagSelectionRevision;
+
+        Assert.Null(await panel.SetGeotagForSelectionAsync(null, revision));
+        panel.ShowMetadata(second);
+        Assert.Null(await panel.SetGeotagForSelectionAsync(previewPoint, revision));
+        panel.ShowMetadata(first);
+        Assert.Null(await panel.SetGeotagForSelectionAsync(previewPoint, revision));
+
+        var reader = new MetadataReaderService();
+        Assert.Null(reader.ReadMetadata(first.FilePath).GpsLatitude);
+        Assert.Null(reader.ReadMetadata(second.FilePath).GpsLatitude);
+        Assert.False(library.Main.EditHistory.CanUndo);
+        Assert.Equal(previewPoint, panel.CopiedGeotag);
+
+        var result = await panel.SetGeotagForSelectionAsync(previewPoint, panel.GeotagSelectionRevision);
+        Assert.NotNull(result);
+        Assert.Empty(result.Failures);
+        Assert.Equal(1, result.AppliedCount);
+        AssertPersistedPoint(first.FilePath, previewPoint);
+        Assert.Null(reader.ReadMetadata(second.FilePath).GpsLatitude);
+    }
+
+    [Fact]
+    public async Task CopiedLocationReplaysOneBatchWithoutChangingTheSourceOrRawCompanion()
+    {
+        await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync();
+        var point = new GeoCoordinate(-33.875, 151.25);
+        var source = await AddGeotaggedSourceAsync(library, point);
+        var jpeg = await library.AddPhotoAsync("copy-pair.jpg", jpeg: true);
+        var png = await library.AddPhotoAsync("copy-target.png");
+        var rawPath = Path.ChangeExtension(jpeg.FilePath, ".cr3");
+        await File.WriteAllBytesAsync(rawPath, [1, 2, 3], TestContext.Current.CancellationToken);
+        var rawPoint = new GeoCoordinate(3, 4);
+        var writer = new GeotagMetadataWriterService(new OriginalBackupService(Path.Combine(library.Root, "backups")));
+        Assert.Equal(GeotagWriteLocation.XmpSidecar, await writer.WriteAsync(rawPath, rawPoint));
+        await MetadataWriterService.WriteCaptionAsync(jpeg.FilePath, "Keep this caption");
+        var oldPoint = new GeoCoordinate(1, 2);
+        Assert.Equal(GeotagWriteLocation.EmbeddedExif, await writer.WriteAsync(jpeg.FilePath, oldPoint));
+        var sourceBytes = File.ReadAllBytes(source.FilePath);
+        var rawSidecar = Assert.Single(MetadataSidecarLocator.GetOwnedSidecarPaths(rawPath));
+        var rawSidecarBytes = File.ReadAllBytes(rawSidecar);
+
+        var panel = library.Main.MetadataPanel;
+        panel.ShowMetadata(source);
+        Assert.True(panel.TryCopyGeotag(panel.GeotagSelectionRevision));
+        panel.ShowMetadata([jpeg, png]);
+        var revision = panel.GeotagSelectionRevision;
+        var previewPoint = Assert.IsType<GeoCoordinate>(panel.CopiedGeotag);
+        panel.ShowMetadata([(await library.Images.GetByPathAsync(jpeg.FilePath))!, png]);
+        var result = await panel.SetGeotagForSelectionAsync(previewPoint, revision);
+
+        Assert.NotNull(result);
+        Assert.Empty(result.Failures);
+        Assert.Equal(2, result.AppliedCount);
+        Assert.Equal(1, result.SidecarCount);
+        Assert.Empty(MetadataSidecarLocator.GetOwnedSidecarPaths(jpeg.FilePath));
+        Assert.Single(MetadataSidecarLocator.GetOwnedSidecarPaths(png.FilePath));
+        Assert.Equal("Keep this caption", MetadataWriterService.ReadCaptionFromSidecar(jpeg.FilePath));
+        AssertPersistedPoint(jpeg.FilePath, point);
+        AssertPersistedPoint(png.FilePath, point);
+
+        var history = library.Main.EditHistory;
+        var reader = new MetadataReaderService();
+        Assert.Equal(EditHistoryStatus.Applied, (await history.UndoAsync()).Status);
+        Assert.False(history.CanUndo);
+        AssertPersistedPoint(jpeg.FilePath, oldPoint);
+        Assert.Null(reader.ReadMetadata(png.FilePath).GpsLatitude);
+        Assert.Equal(EditHistoryStatus.Applied, (await history.RedoAsync()).Status);
+        AssertPersistedPoint(jpeg.FilePath, point);
+        AssertPersistedPoint(png.FilePath, point);
+        AssertPersistedPoint(source.FilePath, point);
+        AssertPersistedPoint(rawPath, rawPoint);
+        Assert.Equal(sourceBytes, File.ReadAllBytes(source.FilePath));
+        Assert.Equal(rawSidecarBytes, File.ReadAllBytes(rawSidecar));
+        Assert.Equal(point.Latitude, (await library.Images.GetByPathAsync(png.FilePath))!.GpsLatitude);
+    }
+
+    private static async Task<ImageEntry> AddGeotaggedSourceAsync(
+        StabilizedVideoLibraryTests.LibraryFixture library, GeoCoordinate point)
+    {
+        var photo = await library.AddPhotoAsync("copy-source.jpg", jpeg: true);
+        var writer = new GeotagMetadataWriterService(new OriginalBackupService(Path.Combine(library.Root, "backups")));
+        await writer.WriteAsync(photo.FilePath, point);
+        return new MetadataReaderService().ReadMetadata(photo.FilePath);
+    }
+
+    private static void AssertPersistedPoint(string path, GeoCoordinate point)
+    {
+        var metadata = new MetadataReaderService().ReadMetadata(path);
+        Assert.Equal(point.Latitude, metadata.GpsLatitude);
+        Assert.Equal(point.Longitude, metadata.GpsLongitude);
+    }
+
+    [Fact]
     public async Task CaptureDateBatchSetAndOffset_SkipUndatedAndReplayHistory()
     {
         await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync();

@@ -116,12 +116,27 @@
                                      HorizontalAlignment="Left"
                                      Visibility="Collapsed"
                                      Click="OnMapCoordinatesClick" />
-                    <HyperlinkButton x:Name="GeotagPasteMapLink"
-                                     x:Uid="GeotagPasteMapLink"
-                                     AutomationProperties.AutomationId="GeotagPasteMapLink"
-                                     HorizontalAlignment="Left"
-                                     Visibility="Collapsed"
-                                     Click="OnGeotagPasteMapLinkClick" />
+                    <DropDownButton x:Name="GeotagActions"
+                                    x:Uid="GeotagActions"
+                                    AutomationProperties.AutomationId="GeotagActions"
+                                    HorizontalAlignment="Left"
+                                    Visibility="Collapsed">
+                        <DropDownButton.Flyout>
+                            <MenuFlyout Opening="OnGeotagMenuOpening">
+                                <MenuFlyoutItem x:Name="GeotagCopyLocation"
+                                                x:Uid="GeotagCopyLocation"
+                                                AutomationProperties.AutomationId="GeotagCopyLocation"
+                                                Click="OnGeotagCopyLocationClick" />
+                                <MenuFlyoutItem x:Name="GeotagApplyCopiedLocation"
+                                                x:Uid="GeotagApplyCopiedLocation"
+                                                AutomationProperties.AutomationId="GeotagApplyCopiedLocation"
+                                                Click="OnGeotagApplyCopiedLocationClick" />
+                                <MenuFlyoutItem x:Uid="GeotagPasteMapLink"
+                                                AutomationProperties.AutomationId="GeotagPasteMapLink"
+                                                Click="OnGeotagPasteMapLinkClick" />
+                            </MenuFlyout>
+                        </DropDownButton.Flyout>
+                    </DropDownButton>
 
                     <TextBlock Text="Caption" Style="{StaticResource SectionHeaderStyle}" />
                     <TextBox x:Name="CaptionBox"
