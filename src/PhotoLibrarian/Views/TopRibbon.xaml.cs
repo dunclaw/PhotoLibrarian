@@ -202,8 +202,7 @@ public sealed partial class TopRibbon : UserControl
     public bool TryGetVideoEditOptions(out VideoEditOptions options)
     {
         if (VideoEditSpeedBox.SelectedItem is not ComboBoxItem { Tag: string speedTag } ||
-            !int.TryParse(speedTag, NumberStyles.None, CultureInfo.InvariantCulture, out int playbackSpeedPercent) ||
-            playbackSpeedPercent is not (50 or 75 or 100))
+            !int.TryParse(speedTag, NumberStyles.None, CultureInfo.InvariantCulture, out int playbackSpeedPercent))
         {
             options = new();
             return false;

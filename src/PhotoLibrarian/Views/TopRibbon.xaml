@@ -252,6 +252,8 @@
                                 <ComboBoxItem x:Uid="VideoEditSpeedHalf" Tag="50" />
                                 <ComboBoxItem x:Uid="VideoEditSpeedThreeQuarter" Tag="75" />
                                 <ComboBoxItem x:Uid="VideoEditSpeedNormal" Tag="100" />
+                                <ComboBoxItem x:Uid="VideoEditSpeedOneAndHalf" Tag="150" />
+                                <ComboBoxItem x:Uid="VideoEditSpeedDouble" Tag="200" />
                             </ComboBox>
                         </StackPanel>
                         <StackPanel x:Name="VideoTrimControls" Width="256"

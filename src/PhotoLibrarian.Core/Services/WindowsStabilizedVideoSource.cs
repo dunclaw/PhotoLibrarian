@@ -13,6 +13,7 @@ namespace PhotoLibrarian.Core.Services;
 /// </summary>
 internal sealed class WindowsStabilizedVideoSource : IDisposable
 {
+    private const long FastClockRoundingTicks = TimeSpan.TicksPerMillisecond;
     private readonly MediaFoundationFrameReader _reader;
     private readonly VideoSoundtrackSource? _soundtrack;
     private readonly IEnumerator<DecodedSample>? _cleanedAudio;
@@ -30,13 +31,17 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
     private readonly long _trimEnd;
     private readonly bool _isTrimming;
     private readonly double _playbackTimeScale;
+    private readonly double _fastFrameInterval;
     private readonly int _audioVolumePercent;
+    private long _firstFastFrameTimestamp;
     private int _frameIndex;
     private bool _disposed;
 
     public MediaStreamSource StreamSource { get; }
     public VideoColorMetadata? ColorToPreserve { get; }
     public Exception? Failure { get; private set; }
+    public bool UnsupportedFastCadence { get; private set; }
+    public long SubmittedFastFrames { get; private set; }
 
     public WindowsStabilizedVideoSource(
         string sourcePath, MediaEncodingProfile profile, TimeSpan duration,
@@ -46,8 +51,6 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
         VideoSoundtrackSource? soundtrack = null, int audioVolumePercent = 100,
         bool reduceWindNoise = false, bool enhanceSpeech = false, int saturationPercent = 100, bool sepia = false)
     {
-        if (playbackSpeedPercent is not (50 or 75 or 100))
-            throw new ArgumentOutOfRangeException(nameof(playbackSpeedPercent));
         _cancellationToken = cancellationToken;
         _soundtrack = soundtrack;
         _audioVolumePercent = audioVolumePercent;
@@ -83,6 +86,8 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
             }
             video.FrameRate.Numerator = profile.Video.FrameRate.Numerator;
             video.FrameRate.Denominator = profile.Video.FrameRate.Denominator;
+            if (playbackSpeedPercent > 100)
+                _fastFrameInterval = (double)TimeSpan.TicksPerSecond * video.FrameRate.Denominator / video.FrameRate.Numerator;
             video.PixelAspectRatio.Numerator = profile.Video.PixelAspectRatio.Numerator;
             video.PixelAspectRatio.Denominator = profile.Video.PixelAspectRatio.Denominator;
             var videoDescriptor = new VideoStreamDescriptor(video);
@@ -125,7 +130,7 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
     {
         lock (_gate)
         {
-            if (_disposed) return;
+            if (_disposed || UnsupportedFastCadence) return;
             try
             {
                 _cancellationToken.ThrowIfCancellationRequested();
@@ -148,16 +153,25 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
                         sample = decoded;
                         break;
                     }
-                    if (decoded.Timestamp >= _trimEnd) return;
-                    if (decoded.Timestamp < _trimStart) continue;
+                    // Trim handles are on the nominal source frame grid. MP4 clocks can put
+                    // a frame a few ticks before either boundary; include start, exclude end.
+                    long rounding = _fastFrameInterval > 0 ? FastClockRoundingTicks : 0;
+                    if (decoded.Timestamp >= _trimEnd - rounding) return;
+                    if (decoded.Timestamp < _trimStart - rounding) continue;
                     sample = decoded with
                     {
-                        Timestamp = decoded.Timestamp - _trimStart,
+                        Timestamp = Math.Max(0, decoded.Timestamp - _trimStart),
                         Duration = Math.Min(decoded.Duration, _trimEnd - decoded.Timestamp)
                     };
                     break;
                 }
                 sample = Retime(sample);
+                if (_fastFrameInterval > 0 && !AcceptFastVideoFrame(sample.Timestamp))
+                {
+                    UnsupportedFastCadence = true;
+                    sender.NotifyError(MediaStreamSourceErrorStatus.Other);
+                    return;
+                }
 
                 byte[] data = sample.Data;
                 if (_stabilizer is not null)
@@ -179,6 +193,18 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
                 sender.NotifyError(MediaStreamSourceErrorStatus.Other);
             }
         }
+    }
+
+    private bool AcceptFastVideoFrame(long timestamp)
+    {
+        if (SubmittedFastFrames == 0) _firstFastFrameTimestamp = timestamp;
+        double expectedOffset = SubmittedFastFrames * _fastFrameInterval;
+        // Media Transcoder can replace frames on an irregular clock even when the output count
+        // is unchanged. Allow container clock rounding, not a fraction of a frame's motion.
+        if (Math.Abs(timestamp - _firstFastFrameTimestamp - expectedOffset) > FastClockRoundingTicks)
+            return false;
+        SubmittedFastFrames++;
+        return true;
     }
 
     private DecodedSample? ReadAudio()

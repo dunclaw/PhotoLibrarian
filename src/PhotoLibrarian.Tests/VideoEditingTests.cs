@@ -32,6 +32,151 @@ public sealed class VideoEditingTests : IDisposable
             yield return [orientation, turns, turns % 2 == 0];
     }
 
+    [Fact]
+    public async Task FasterPlaybackRejectsIrregularFrameTimingWithoutPublishingOrChangingTheSource()
+    {
+        await CreateFixtureAsync(0, withAudio: false, baselineProfile: true);
+        string irregular = Path.Combine(_directory, "irregular.mp4");
+        CreateIrregularVideo(irregular);
+        byte[] originalBytes = await File.ReadAllBytesAsync(irregular, Token);
+        foreach (int speed in new[] { 150, 200 })
+        {
+            using var editing = await VideoEditingService.CreateAsync(irregular, new(PlaybackSpeedPercent: speed), Token);
+            Assert.Equal(VideoPreviewPreparationResult.UnsupportedFastPlayback, await editing.PreparePreviewAsync(token: Token));
+            Assert.Null(editing.PreviewPath);
+            Assert.False(File.Exists(editing.TemporaryPreviewPath));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => editing.ExportAsync(Output, Token));
+            Assert.False(File.Exists(Output));
+        }
+        using var normal = await VideoEditingService.CreateAsync(irregular, new(), Token);
+        Assert.Equal(VideoPreviewPreparationResult.Ready, await normal.PreparePreviewAsync(token: Token));
+        Assert.Equal(originalBytes, await File.ReadAllBytesAsync(irregular, Token));
+    }
+
+    private void CreateIrregularVideo(string path)
+    {
+        MediaFactory.MFStartup().CheckError();
+        try
+        {
+            using var reader = MediaFactory.MFCreateSourceReaderFromURL(Source, null);
+            using var writer = MediaFactory.MFCreateSinkWriterFromURL(path, null, null);
+            using var mediaType = reader.GetNativeMediaType(SourceReaderIndex.FirstVideoStream, 0);
+            int outputStream = writer.AddStream(mediaType);
+            writer.SetInputMediaType(outputStream, mediaType, null);
+            writer.BeginWriting();
+            int frame = 0;
+            long offset = TimeSpan.FromMilliseconds(12).Ticks;
+            while (true)
+            {
+                Token.ThrowIfCancellationRequested();
+                using var sample = reader.ReadSample(SourceReaderIndex.FirstVideoStream, SourceReaderControlFlag.None,
+                    out _, out var flags, out _);
+                Assert.False(flags.HasFlag(SourceReaderFlag.Error));
+                if (sample is not null)
+                {
+                    // Remux the encoded frames without a frame-rate converter that would hide the irregular timing.
+                    long currentOffset = frame % 4 == 1 ? offset : 0;
+                    long nextOffset = ++frame % 4 == 1 ? offset : 0;
+                    sample.SampleTime += currentOffset;
+                    sample.SampleDuration += nextOffset - currentOffset;
+                    writer.WriteSample(outputStream, sample);
+                }
+                if (flags.HasFlag(SourceReaderFlag.EndOfStream)) break;
+            }
+            writer.Finalize();
+        }
+        finally
+        {
+            MediaFactory.MFShutdown().CheckError();
+        }
+    }
+
+    [Theory]
+    [InlineData(150, 24, 48_000, 1)]
+    [InlineData(200, 24, 48_000, 1)]
+    [InlineData(150, 30, 44_100, 2)]
+    [InlineData(200, 30, 44_100, 2)]
+    [InlineData(150, 60, 48_000, 0)]
+    [InlineData(200, 60, 48_000, 0)]
+    public async Task FasterPlaybackRetainsTrimmedFramesAndSynchronizesSourceAudio(
+        int speed, int framesPerSecond, int audioRate, int channels)
+    {
+        bool withAudio = channels > 0;
+        await CreateFixtureAsync(0, withAudio,
+            audioSample: time => time is >= 0.6 and < 1.4 ? (short)(8_000 * Math.Sin(2 * Math.PI * 440 * time)) : (short)0,
+            framesPerSecond: framesPerSecond, audioRate: audioRate, audioChannels: Math.Max(1, channels),
+            frameGray: frame => (byte)(32 + 5 * (frame % 38)));
+        byte[] sourceBytes = await File.ReadAllBytesAsync(Source, Token);
+        using var editing = await VideoEditingService.CreateAsync(Source,
+            new(TrimStart: TimeSpan.FromSeconds(0.5), TrimEnd: TimeSpan.FromSeconds(1.5), PlaybackSpeedPercent: speed), Token);
+        Assert.Equal(VideoPreviewPreparationResult.Ready, await editing.PreparePreviewAsync(token: Token));
+        byte[] previewBytes = await File.ReadAllBytesAsync(editing.PreviewPath!, Token);
+        await editing.ExportAsync(Output, Token);
+        Assert.Equal(previewBytes, await File.ReadAllBytesAsync(Output, Token));
+        Assert.Equal(sourceBytes, await File.ReadAllBytesAsync(Source, Token));
+
+        double targetRate = framesPerSecond * speed / 100.0;
+        double expectedDuration = 100.0 / speed;
+        double frameInterval = 1 / targetRate;
+        var file = await StorageFile.GetFileFromPathAsync(Output);
+        var profile = await MediaEncodingProfile.CreateFromFileAsync(file);
+        Assert.Equal(targetRate, (double)profile.Video.FrameRate.Numerator / profile.Video.FrameRate.Denominator, 2);
+        Assert.Equal(withAudio, profile.Audio is not null);
+        var properties = await file.Properties.GetVideoPropertiesAsync();
+        Assert.InRange(properties.Duration.TotalSeconds, expectedDuration - frameInterval, expectedDuration + frameInterval);
+        using var source = new MediaFoundationFrameReader(Source, 192, 128, includeAudio: false);
+        using var output = new MediaFoundationFrameReader(Output, 192, 128, includeAudio: withAudio);
+        var selectedLuma = new List<byte>();
+        double halfFrame = 0.5 / framesPerSecond;
+        while (source.Read(video: true, Token) is { } frame)
+        {
+            // The fixture's encoder can offset the track by a frame. Find the actual
+            // pictures nearest the trim handles using the decoded presentation timeline.
+            double time = TimeSpan.FromTicks(frame.Timestamp).TotalSeconds;
+            if (time >= 0.5 - halfFrame && time < 1.5 - halfFrame) selectedLuma.Add(frame.Data[0]);
+        }
+        Assert.Equal(framesPerSecond, selectedLuma.Count);
+        for (int i = 0; i < selectedLuma.Count; i++)
+        {
+            var edited = Assert.IsType<DecodedSample>(output.Read(video: true, Token));
+            Assert.InRange(edited.Data[0], selectedLuma[i] - 3, selectedLuma[i] + 3);
+            Assert.InRange(TimeSpan.FromTicks(edited.Timestamp).TotalSeconds,
+                i * frameInterval - 0.002, i * frameInterval + 0.002);
+        }
+        Assert.Null(output.Read(video: true, Token));
+        if (!withAudio) return;
+
+        Assert.Equal((uint)channels, output.AudioChannels);
+        var samples = new List<short>();
+        long audioStart = long.MinValue, audioEnd = 0;
+        while (output.Read(video: false, Token) is { } packet)
+        {
+            if (audioStart == long.MinValue) audioStart = packet.Timestamp;
+            audioEnd = packet.Timestamp + packet.Duration;
+            for (int offset = 0; offset < packet.Data.Length; offset += channels * sizeof(short))
+                samples.Add(BitConverter.ToInt16(packet.Data, offset));
+        }
+        const double aacTolerance = 0.035;
+        Assert.InRange(TimeSpan.FromTicks(audioStart).TotalSeconds, -aacTolerance, aacTolerance);
+        Assert.InRange(TimeSpan.FromTicks(audioEnd).TotalSeconds,
+            expectedDuration - aacTolerance, expectedDuration + aacTolerance);
+        Assert.InRange(samples.Count / (double)output.AudioRate,
+            expectedDuration - aacTolerance, expectedDuration + aacTolerance);
+        int toneStart = samples.FindIndex(value => Math.Abs((int)value) > 1_500);
+        int toneEnd = samples.FindLastIndex(value => Math.Abs((int)value) > 1_500);
+        Assert.InRange(toneStart / (double)output.AudioRate + TimeSpan.FromTicks(audioStart).TotalSeconds,
+            expectedDuration * 0.1 - aacTolerance, expectedDuration * 0.1 + aacTolerance);
+        Assert.InRange(toneEnd / (double)output.AudioRate + TimeSpan.FromTicks(audioStart).TotalSeconds,
+            expectedDuration * 0.9 - aacTolerance, expectedDuration * 0.9 + aacTolerance);
+        int first = (int)(expectedDuration * 0.25 * output.AudioRate);
+        int last = (int)(expectedDuration * 0.75 * output.AudioRate);
+        int crossings = 0;
+        for (int i = first + 1; i < last; i++)
+            if (samples[i - 1] <= 0 && samples[i] > 0) crossings++;
+        double expectedPitch = 440 * speed / 100.0;
+        Assert.InRange(crossings / ((last - first) / (double)output.AudioRate), expectedPitch - 10, expectedPitch + 10);
+    }
+
     [Theory]
     [MemberData(nameof(RotationCases))]
     public async Task PreviewAndExportRotatePixelsPreserveTimingAndHandleAudio(
@@ -379,6 +524,8 @@ public sealed class VideoEditingTests : IDisposable
     [InlineData(".wav", 3.0, 44_100, 2, 50, true, false, 50)]
     [InlineData(".wav", 0.6, 48_000, 1, 100, false, false, 100)]
     [InlineData(".mp3", 0.6, 44_100, 2, 75, true, true, 50)]
+    [InlineData(".wav", 3.0, 44_100, 2, 150, true, false, 50)]
+    [InlineData(".mp3", 0.25, 44_100, 2, 200, false, false, 100)]
     public async Task SoundtrackStartsAtZeroAndKeepsItsSpeedWithoutChangingVideoEdits(
         string extension, double trackSeconds, int rate, int channels, int playbackSpeed,
         bool sourceHasAudio, bool removeAudio, int volumePercent)
@@ -413,7 +560,7 @@ public sealed class VideoEditingTests : IDisposable
                 if (frames++ == 0) Assert.InRange(frame.Timestamp, 0, TimeSpan.FromMilliseconds(42).Ticks);
                 videoEnd = frame.Timestamp + frame.Duration;
             }
-            Assert.Equal((int)Math.Round(24 * duration), frames);
+            Assert.Equal(playbackSpeed > 100 ? 24 : (int)Math.Round(24 * duration), frames);
             Assert.InRange(TimeSpan.FromTicks(videoEnd).TotalSeconds, duration - 0.06, duration + 0.06);
             Assert.Equal((uint)channels, reader.AudioChannels);
             long audioStart = long.MinValue, audioEnd = 0;
@@ -935,7 +1082,7 @@ public sealed class VideoEditingTests : IDisposable
         await CreateFixtureAsync(0, withAudio: true);
         using var editing = await VideoEditingService.CreateAsync(Source,
             new(1, Brightness: 25, Contrast: 120, ReduceWindNoise: true, EnhanceSpeech: true,
-                SaturationPercent: 125) { Sepia = true }, Token);
+                PlaybackSpeedPercent: 200, SaturationPercent: 125) { Sepia = true }, Token);
         byte[] source = await File.ReadAllBytesAsync(Source, Token);
         using var canceled = new CancellationTokenSource();
         canceled.Cancel();
@@ -1127,18 +1274,21 @@ public sealed class VideoEditingTests : IDisposable
     }
 
     private async Task CreateFixtureAsync(uint orientation, bool withAudio, uint? videoNominalRange = null,
-        Func<double, short>? audioSample = null, VideoColorMetadata? nv12Color = null)
+        Func<double, short>? audioSample = null, VideoColorMetadata? nv12Color = null,
+        int framesPerSecond = 24, int audioRate = 48_000, int audioChannels = 1, Func<int, byte>? frameGray = null,
+        bool baselineProfile = false)
     {
-        const int width = 192, height = 128, frames = 48;
+        const int width = 192, height = 128;
+        int frames = 2 * framesPerSecond;
         bool nv12 = nv12Color is not null;
         var video = VideoEncodingProperties.CreateUncompressed(
             nv12 ? MediaEncodingSubtypes.Nv12 : MediaEncodingSubtypes.Bgra8, width, height);
         nv12Color?.SetOn(video);
         byte[]? patches = nv12 ? CreateNv12Patches(width, height) : null;
-        video.FrameRate.Numerator = 24;
+        video.FrameRate.Numerator = (uint)framesPerSecond;
         video.FrameRate.Denominator = 1;
         var descriptor = new VideoStreamDescriptor(video);
-        var audio = new AudioStreamDescriptor(AudioEncodingProperties.CreatePcm(48_000, 1, 16));
+        var audio = new AudioStreamDescriptor(AudioEncodingProperties.CreatePcm((uint)audioRate, (uint)audioChannels, 16));
         var stream = withAudio ? new MediaStreamSource(descriptor, audio) : new MediaStreamSource(descriptor);
         stream.BufferTime = TimeSpan.Zero;
         stream.Duration = TimeSpan.FromSeconds(2);
@@ -1149,46 +1299,55 @@ public sealed class VideoEditingTests : IDisposable
             bool isVideo = args.Request.StreamDescriptor is VideoStreamDescriptor;
             int frame = isVideo ? videoIndex++ : audioIndex++;
             if (frame >= frames) return;
-            byte[] data = isVideo && patches is not null ? patches : new byte[isVideo ? width * height * 4 : 4000];
+            int firstAudioSample = frame * audioRate / framesPerSecond;
+            int audioSamples = (frame + 1) * audioRate / framesPerSecond - firstAudioSample;
+            byte[] data = isVideo && patches is not null ? patches :
+                new byte[isVideo ? width * height * 4 : audioSamples * audioChannels * sizeof(short)];
             if (isVideo && !nv12)
             {
+                byte? gray = frameGray?.Invoke(frame);
                 for (int y = 0; y < height; y++)
                 for (int x = 0; x < width; x++)
                 {
                     int quadrant = (y >= height / 2 ? 2 : 0) + (x >= width / 2 ? 1 : 0);
                     // RGB Media Foundation buffers use a bottom-up row layout.
                     int offset = ((height - 1 - y) * width + x) * 4;
-                    data[offset] = quadrant is 2 or 3 ? (byte)255 : (byte)0;
-                    data[offset + 1] = quadrant is 1 or 3 ? (byte)255 : (byte)0;
-                    data[offset + 2] = quadrant is 0 or 3 ? (byte)255 : (byte)0;
+                    data[offset] = gray ?? (quadrant is 2 or 3 ? (byte)255 : (byte)0);
+                    data[offset + 1] = gray ?? (quadrant is 1 or 3 ? (byte)255 : (byte)0);
+                    data[offset + 2] = gray ?? (quadrant is 0 or 3 ? (byte)255 : (byte)0);
                     data[offset + 3] = 255;
                 }
             }
             else if (!isVideo)
             {
-                for (int sampleIndex = 0; sampleIndex < 2000; sampleIndex++)
+                for (int sampleIndex = 0; sampleIndex < audioSamples; sampleIndex++)
                 {
-                    double time = (frame * 2000 + sampleIndex) / 48_000d;
+                    double time = (firstAudioSample + sampleIndex) / (double)audioRate;
                     short value = audioSample?.Invoke(time) ?? (short)(4000 * Math.Sin(2 * Math.PI * 440 * time));
-                    data[sampleIndex * 2] = (byte)value;
-                    data[sampleIndex * 2 + 1] = (byte)(value >> 8);
+                    for (int channel = 0; channel < audioChannels; channel++)
+                    {
+                        int offset = (sampleIndex * audioChannels + channel) * sizeof(short);
+                        data[offset] = (byte)value;
+                        data[offset + 1] = (byte)(value >> 8);
+                    }
                 }
             }
-            var sample = MediaStreamSample.CreateFromBuffer(data.AsBuffer(), TimeSpan.FromSeconds(frame / 24.0));
-            sample.Duration = TimeSpan.FromSeconds(1 / 24.0);
+            var sample = MediaStreamSample.CreateFromBuffer(data.AsBuffer(), TimeSpan.FromSeconds(frame / (double)framesPerSecond));
+            sample.Duration = TimeSpan.FromSeconds(1.0 / framesPerSecond);
             args.Request.Sample = sample;
         };
         var profile = MediaEncodingProfile.CreateMp4(VideoEncodingQuality.Auto);
         profile.Video.Width = width;
         profile.Video.Height = height;
-        profile.Video.FrameRate.Numerator = 24;
+        profile.Video.FrameRate.Numerator = (uint)framesPerSecond;
         profile.Video.FrameRate.Denominator = 1;
         profile.Video.Bitrate = 1_000_000;
+        if (baselineProfile) profile.Video.ProfileId = H264ProfileIds.Baseline;
         profile.Video.Properties[RotationKey] = orientation;
         if (videoNominalRange is { } range)
             profile.Video.Properties[VideoNominalRangeKey] = range;
         nv12Color?.SetOn(profile.Video);
-        if (!withAudio) profile.Audio = null;
+        profile.Audio = withAudio ? AudioEncodingProperties.CreateAac((uint)audioRate, (uint)audioChannels, 128_000) : null;
         using var file = new FileStream(Source, FileMode.CreateNew, FileAccess.ReadWrite);
         using var output = file.AsRandomAccessStream();
         var prepared = await new MediaTranscoder { HardwareAccelerationEnabled = false }
