@@ -461,6 +461,60 @@ public sealed class VideoEditingTests : IDisposable
         Assert.False(File.Exists(Output));
     }
 
+    [Theory]
+    [InlineData("moved")]
+    [InlineData("deleted")]
+    [InlineData("locked")]
+    public async Task UnavailableSoundtrackDoesNotPublishPreviewAndCanRetry(string failure)
+    {
+        await CreateFixtureAsync(0, withAudio: true);
+        string music = CreateSoundtrackWave(1, 48_000, 2);
+        byte[] sourceBefore = await File.ReadAllBytesAsync(Source, Token);
+        byte[] musicBefore = await File.ReadAllBytesAsync(music, Token);
+        using var editing = await VideoEditingService.CreateAsync(Source, new(SoundtrackPath: music), Token);
+
+        string moved = Path.Combine(_directory, "moved.wav");
+        if (failure == "moved") File.Move(music, moved);
+        if (failure == "deleted") File.Delete(music);
+        using (failure == "locked" ? File.Open(music, FileMode.Open, FileAccess.Read, FileShare.None) : null)
+        {
+            Assert.Equal(VideoPreviewPreparationResult.SoundtrackUnavailable,
+                await editing.PreparePreviewAsync(token: Token));
+            Assert.Null(editing.PreviewPath);
+            Assert.False(File.Exists(editing.TemporaryPreviewPath));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => editing.ExportAsync(Output, Token));
+            Assert.False(File.Exists(Output));
+            Assert.False(File.Exists(Path.ChangeExtension(Output, ".xmp")));
+            AssertNoTemporaryFiles();
+        }
+
+        if (failure == "moved") File.Move(moved, music);
+        if (failure == "deleted") await File.WriteAllBytesAsync(music, musicBefore, Token);
+        Assert.Equal(VideoPreviewPreparationResult.Ready, await editing.PreparePreviewAsync(token: Token));
+        var preview = await StorageFile.GetFileFromPathAsync(editing.PreviewPath!);
+        var profile = await MediaEncodingProfile.CreateFromFileAsync(preview);
+        Assert.Equal(2u, profile.Audio?.ChannelCount);
+        byte[] previewBytes = await File.ReadAllBytesAsync(editing.PreviewPath!, Token);
+        await editing.ExportAsync(Output, Token);
+        Assert.Equal(previewBytes, await File.ReadAllBytesAsync(Output, Token));
+        Assert.Equal(sourceBefore, await File.ReadAllBytesAsync(Source, Token));
+        Assert.Equal(musicBefore, await File.ReadAllBytesAsync(music, Token));
+        AssertNoTemporaryFiles();
+    }
+
+    [Fact]
+    public async Task LockedSourceVideoIsNotAnUnavailableSoundtrack()
+    {
+        await CreateFixtureAsync(0, withAudio: true);
+        string music = CreateSoundtrackWave(1, 48_000, 1);
+        using var editing = await VideoEditingService.CreateAsync(Source, new(SoundtrackPath: music), Token);
+        using var sourceLock = File.Open(Source, FileMode.Open, FileAccess.Read, FileShare.None);
+
+        await Assert.ThrowsAnyAsync<IOException>(() => editing.PreparePreviewAsync(token: Token));
+        Assert.Null(editing.PreviewPath);
+        Assert.False(File.Exists(editing.TemporaryPreviewPath));
+    }
+
     [Fact]
     public async Task CanceledSoundtrackPreparationLeavesNeitherPreviewNorChangesAndCanRetry()
     {
@@ -931,7 +985,8 @@ public sealed class VideoEditingTests : IDisposable
     public async Task PreparationAndDisposalNeverDeleteAnUnownedTemporaryFile()
     {
         await CreateFixtureAsync(0, withAudio: false);
-        using var editing = await VideoEditingService.CreateAsync(Source, new(1), Token);
+        string music = CreateSoundtrackWave(1, 48_000, 1);
+        using var editing = await VideoEditingService.CreateAsync(Source, new(1, SoundtrackPath: music), Token);
         string occupied = editing.TemporaryPreviewPath;
         try
         {
