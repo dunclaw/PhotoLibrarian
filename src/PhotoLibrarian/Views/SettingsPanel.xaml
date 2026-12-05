@@ -368,12 +368,18 @@
                                 AutomationProperties.AutomationId="SaveIndexBackupButton"
                                 HorizontalAlignment="Left"
                                 Click="OnSaveIndexBackup" />
-                        <Button x:Name="CancelIndexMaintenanceButton"
-                                x:Uid="IndexMaintenanceCancelButton"
-                                AutomationProperties.AutomationId="CancelIndexMaintenanceButton"
-                                Click="OnCancelIndexMaintenance"
-                                Visibility="Collapsed" />
+                        <Button x:Name="CheckIndexBackupButton"
+                                x:Uid="IndexBackupCheckButton"
+                                AutomationProperties.AutomationId="CheckIndexBackupButton"
+                                HorizontalAlignment="Left"
+                                Click="OnCheckIndexBackup" />
                     </StackPanel>
+                    <Button x:Name="CancelIndexMaintenanceButton"
+                            x:Uid="IndexMaintenanceCancelButton"
+                            AutomationProperties.AutomationId="CancelIndexMaintenanceButton"
+                            HorizontalAlignment="Left"
+                            Click="OnCancelIndexMaintenance"
+                            Visibility="Collapsed" />
                     <ProgressBar x:Name="IndexMaintenanceProgressBar"
                                  x:Uid="IndexMaintenanceProgressBar"
                                  Maximum="100"

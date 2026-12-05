@@ -498,6 +498,18 @@ Backup: {3}
   <data name="IndexBackupFailed" xml:space="preserve"><value>Could not save an index backup: {0}</value></data>
   <data name="IndexBackupLocalFolderRequired" xml:space="preserve"><value>Choose a folder on a local drive.</value></data>
   <data name="IndexBackupUnpublished" xml:space="preserve"><value>An unpublished copy remains at {0}. It is not a recoverable backup.</value></data>
+  <data name="IndexBackupCheckButton.Content" xml:space="preserve"><value>Check index backup</value></data>
+  <data name="IndexBackupCheckButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Check an exported index backup for SQLite integrity and recognizable index structure. Nothing is restored or changed.</value></data>
+  <data name="IndexBackupCheckStarting" xml:space="preserve"><value>Checking the index backup…</value></data>
+  <data name="IndexBackupCheckPassed" xml:space="preserve"><value>SQLite integrity passed and the PhotoLibrarian index structure was recognized. Nothing was restored or migrated. This does not check for missing photos or guarantee backup completeness.</value></data>
+  <data name="IndexBackupCheckCancelled" xml:space="preserve"><value>Index backup check cancelled. No files were changed.</value></data>
+  <data name="IndexBackupCheckCancelling" xml:space="preserve"><value>Cancelling the index backup check…</value></data>
+  <data name="IndexBackupCheckLocalFile" xml:space="preserve"><value>Choose an exported index backup on a local drive.</value></data>
+  <data name="IndexBackupCheckUnfinished" xml:space="preserve"><value>This is an unfinished .partial file. Choose a completed index backup.</value></data>
+  <data name="IndexBackupCheckNotStandalone" xml:space="preserve"><value>The file is in use or is not a standalone backup. Choose a completed copy from Save index backup, not a live database or a file with SQLite journal companions.</value></data>
+  <data name="IndexBackupCheckInvalidDatabase" xml:space="preserve"><value>The file is not a valid SQLite database or did not pass the SQLite integrity check.</value></data>
+  <data name="IndexBackupCheckUnrecognizedSchema" xml:space="preserve"><value>The file does not have a recognizable PhotoLibrarian index structure.</value></data>
+  <data name="IndexBackupCheckFailed" xml:space="preserve"><value>Could not check the index backup: {0}</value></data>
   <data name="ManageFoldersIndexMaintenanceButton.Content" xml:space="preserve"><value>Library index maintenance in Settings</value></data>
   <data name="IndexMaintenanceCancelButton.Content" xml:space="preserve"><value>Cancel</value></data>
   <data name="IndexMaintenanceDatabaseSize" xml:space="preserve"><value>Library database size: {0:N0} MB</value></data>

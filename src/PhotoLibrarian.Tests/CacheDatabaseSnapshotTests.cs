@@ -1,12 +1,169 @@
 // Copyright (c) Duncan Lawler. All Rights Reserved.
 using Microsoft.Data.Sqlite;
 using PhotoLibrarian.Core.Data;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using Xunit;
 
 namespace PhotoLibrarian.Tests;
 
 public sealed class CacheDatabaseSnapshotTests
 {
+    [Fact]
+    public async Task CheckAcceptsExportAndLeavesBothDatabasesAndFolderUnchanged()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var directory = CreateDirectory();
+        try
+        {
+            var livePath = Path.Combine(directory, "cache.db");
+            using var database = new CacheDatabase(livePath);
+            await InitializeCheckFixtureAsync(database);
+            var backupPath = Path.Combine(directory, "backup # %20 \u00e9.db");
+            Assert.Equal(CacheSnapshotStatus.Success, CacheDatabaseSnapshot.Backup(database, backupPath, cancellationToken).Status);
+            var before = ReadFolderState(directory);
+
+            Assert.Equal(CacheSnapshotCheckStatus.Passed, CacheDatabaseSnapshot.Check(backupPath, cancellationToken).Status);
+            Assert.Equal(CacheSnapshotCheckStatus.NotStandalone, CacheDatabaseSnapshot.Check(livePath, cancellationToken).Status);
+            Assert.Equal(before, ReadFolderState(directory));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("-journal")]
+    [InlineData("-wal")]
+    [InlineData("-shm")]
+    public async Task CheckRejectsEachCompanionWithoutReadingOrChangingIt(string suffix)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var directory = CreateDirectory();
+        try
+        {
+            using var database = new CacheDatabase(Path.Combine(directory, "cache.db"));
+            await InitializeCheckFixtureAsync(database);
+            var backupPath = Path.Combine(directory, "backup.db");
+            Assert.Equal(CacheSnapshotStatus.Success, CacheDatabaseSnapshot.Backup(database, backupPath, cancellationToken).Status);
+            var companion = backupPath + suffix;
+            File.WriteAllText(companion, "leave this alone");
+            var before = ReadFolderState(directory);
+
+            using (new FileStream(companion, FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert.Equal(CacheSnapshotCheckStatus.NotStandalone, CacheDatabaseSnapshot.Check(backupPath, cancellationToken).Status);
+            Assert.Equal(before, ReadFolderState(directory));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task CheckRejectsAnInUseRollbackDatabaseAndWalMainFileWithoutCompanions()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var directory = CreateDirectory();
+        try
+        {
+            var livePath = Path.Combine(directory, "cache.db");
+            using var database = new CacheDatabase(livePath);
+            await InitializeCheckFixtureAsync(database);
+            var backupPath = Path.Combine(directory, "backup.db");
+            Assert.Equal(CacheSnapshotStatus.Success, CacheDatabaseSnapshot.Backup(database, backupPath, cancellationToken).Status);
+
+            var walCopy = Path.Combine(directory, "copied-main.db");
+            File.Copy(livePath, walCopy);
+            var before = ReadFolderState(directory);
+            using var rollbackWriter = new SqliteConnection($"Data Source={backupPath};Pooling=False");
+            rollbackWriter.Open();
+            Assert.Equal(CacheSnapshotCheckStatus.NotStandalone, CacheDatabaseSnapshot.Check(backupPath, cancellationToken).Status);
+            Assert.Equal(CacheSnapshotCheckStatus.NotStandalone, CacheDatabaseSnapshot.Check(walCopy, cancellationToken).Status);
+            Assert.Equal(before, ReadFolderState(directory));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task CheckRejectsAHardLinkThatCouldHideCompanionsOfTheOriginalName()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var directory = CreateDirectory();
+        try
+        {
+            using var database = new CacheDatabase(Path.Combine(directory, "cache.db"));
+            await InitializeCheckFixtureAsync(database);
+            var backupPath = Path.Combine(directory, "backup.db");
+            Assert.Equal(CacheSnapshotStatus.Success, CacheDatabaseSnapshot.Backup(database, backupPath, cancellationToken).Status);
+            var alias = Path.Combine(directory, "alias.db");
+            Assert.True(CreateHardLinkW(alias, backupPath, IntPtr.Zero),
+                $"Could not create a fixture hard link (Win32 error {Marshal.GetLastWin32Error()}).");
+            var before = ReadFolderState(directory);
+
+            Assert.Equal(CacheSnapshotCheckStatus.NotStandalone, CacheDatabaseSnapshot.Check(alias, cancellationToken).Status);
+            Assert.Equal(before, ReadFolderState(directory));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task CheckRejectsUnrecognizedDamagedAndUnfinishedFilesAndHonorsCancellation()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var directory = CreateDirectory();
+        try
+        {
+            using var database = new CacheDatabase(Path.Combine(directory, "cache.db"));
+            await InitializeCheckFixtureAsync(database);
+            var partial = Path.Combine(directory, "unfinished.PARTIAL");
+            Assert.Equal(CacheSnapshotStatus.Success, CacheDatabaseSnapshot.Backup(database, partial, cancellationToken).Status);
+
+            var damaged = Path.Combine(directory, "damaged.db");
+            File.Copy(partial, damaged);
+            using (var stream = new FileStream(damaged, FileMode.Open, FileAccess.Write))
+            {
+                stream.Position = 100; // First SQLite B-tree page, after the intact database header.
+                stream.WriteByte(0xff);
+            }
+
+            var unrelated = Path.Combine(directory, "unrelated.db");
+            using (var connection = new SqliteConnection($"Data Source={unrelated};Pooling=False"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = """
+                    CREATE TABLE images (id INTEGER);
+                    CREATE TABLE watched_folders (id INTEGER);
+                    CREATE TABLE tags (id INTEGER);
+                    CREATE TABLE persons (id INTEGER);
+                    CREATE TABLE face_regions (id INTEGER);
+                    """;
+                command.ExecuteNonQuery();
+            }
+
+            var before = ReadFolderState(directory);
+            Assert.Equal(CacheSnapshotCheckStatus.UnrecognizedSchema, CacheDatabaseSnapshot.Check(unrelated, cancellationToken).Status);
+            Assert.Equal(CacheSnapshotCheckStatus.InvalidDatabase, CacheDatabaseSnapshot.Check(damaged, cancellationToken).Status);
+            Assert.Equal(CacheSnapshotCheckStatus.Unfinished, CacheDatabaseSnapshot.Check(partial, cancellationToken).Status);
+            Assert.Equal(CacheSnapshotCheckStatus.Failed,
+                CacheDatabaseSnapshot.Check(Path.Combine(directory, "missing.db"), cancellationToken).Status);
+            Assert.Equal(CacheSnapshotCheckStatus.Cancelled, CacheDatabaseSnapshot.Check(partial, new(true)).Status);
+            Assert.Equal(before, ReadFolderState(directory));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task BackupAndRecoveryCopy_PreserveCommittedWalDataWithoutReplacingSource()
     {
@@ -242,6 +399,19 @@ public sealed class CacheDatabaseSnapshotTests
         return path;
     }
 
+    private static (string Path, DateTime LastWrite, string Hash)[] ReadFolderState(string directory) =>
+        Directory.GetFiles(directory).Order(StringComparer.Ordinal).Select(path =>
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            return (path, File.GetLastWriteTimeUtc(path), Convert.ToHexString(SHA256.HashData(stream)));
+        }).ToArray();
+
+    private static async Task InitializeCheckFixtureAsync(CacheDatabase database)
+    {
+        await database.InitializeAsync();
+        SqliteConnection.ClearPool(database.GetConnection());
+    }
+
     private static string? ReadScalar(string path, string sql)
     {
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -255,4 +425,8 @@ public sealed class CacheDatabaseSnapshotTests
         command.CommandText = sql;
         return Convert.ToString(command.ExecuteScalar());
     }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateHardLinkW(string newFileName, string existingFileName, IntPtr securityAttributes);
 }

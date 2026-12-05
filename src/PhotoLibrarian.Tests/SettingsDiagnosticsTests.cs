@@ -8,6 +8,25 @@ namespace PhotoLibrarian.Tests;
 public sealed class SettingsDiagnosticsTests
 {
     [Fact]
+    public void IndexBackupCheckUsesTheAccessibleMaintenanceStatusAndLocalizedLabel()
+    {
+        XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var assets = Path.Combine(AppContext.BaseDirectory, "TestAssets");
+        var settings = XDocument.Load(Path.Combine(assets, "SettingsPanel.xaml"));
+        var resources = XDocument.Load(Path.Combine(assets, "Resources.resw"));
+        var button = Assert.Single(settings.Descendants(), element =>
+            element.Name.LocalName == "Button" &&
+            (string?)element.Attribute("AutomationProperties.AutomationId") == "CheckIndexBackupButton");
+        Assert.Equal("OnCheckIndexBackup", (string?)button.Attribute("Click"));
+        Assert.Contains(button.Parent!.Parent!.Elements(), element =>
+            (string?)element.Attribute(xaml + "Name") == "IndexMaintenanceStatusText" &&
+            (string?)element.Attribute("AutomationProperties.LiveSetting") == "Polite");
+        Assert.Contains(resources.Descendants("data"), element =>
+            (string?)element.Attribute("name") == $"{(string?)button.Attribute(xaml + "Uid")}.Content" &&
+            !string.IsNullOrWhiteSpace(element.Element("value")?.Value));
+    }
+
+    [Fact]
     public void ManageFoldersRoutesToExistingIndexMaintenanceAfterDialogCloses()
     {
         XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
