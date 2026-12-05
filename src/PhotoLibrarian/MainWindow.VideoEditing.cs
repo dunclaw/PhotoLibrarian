@@ -224,6 +224,8 @@ public sealed partial class MainWindow
                 VideoPreviewPreparationResult.UnsupportedSoundtrack => "VideoEditUnsupportedSoundtrack",
                 VideoPreviewPreparationResult.UnsupportedSaturationColor => "VideoEditUnsupportedSaturationColor",
                 VideoPreviewPreparationResult.SaturationColorNotPreserved => "VideoEditSaturationColorNotPreserved",
+                VideoPreviewPreparationResult.UnsupportedSepiaColor => "VideoEditUnsupportedSepiaColor",
+                VideoPreviewPreparationResult.SepiaColorNotPreserved => "VideoEditSepiaColorNotPreserved",
                 _ => null
             };
             if (unsupportedMessage is not null)

@@ -128,7 +128,7 @@ public sealed partial class TopRibbon : UserControl
         }
         if (!isVideo)
         {
-            VideoSaturationFlyout.Hide();
+            VideoColorFlyout.Hide();
             _videoEditActive = false;
         }
         ViewerTools.Visibility = _hasPhoto && !_editorActive && !isVideo ? Visibility.Visible : Visibility.Collapsed;
@@ -149,6 +149,7 @@ public sealed partial class TopRibbon : UserControl
         BrightnessSlider.Value = 0;
         ContrastSlider.Value = 100;
         VideoSaturationSlider.Value = 100;
+        VideoSepiaSwitch.IsOn = false;
         VideoEditSpeedBox.SelectedIndex = 2;
         RemoveAudioBox.IsChecked = false;
         _videoSoundtrackPath = null;
@@ -172,7 +173,7 @@ public sealed partial class TopRibbon : UserControl
     public void ExitVideoEditMode()
     {
         VideoAudioFlyout.Hide();
-        VideoSaturationFlyout.Hide();
+        VideoColorFlyout.Hide();
         _videoEditActive = false;
         _videoEditBusy = false;
         _videoEditPreviewReady = false;
@@ -217,7 +218,7 @@ public sealed partial class TopRibbon : UserControl
             PlaybackSpeedPercent: playbackSpeedPercent, SoundtrackPath: _videoSoundtrackPath,
             AudioVolumePercent: EffectiveVideoVolume,
             ReduceWindNoise: EffectiveReduceWindNoise, EnhanceSpeech: EffectiveEnhanceSpeech,
-            SaturationPercent: VideoSaturationPercent);
+            SaturationPercent: VideoSaturationPercent) { Sepia = VideoSepiaSwitch.IsOn };
         if (TrimVideoButton.IsChecked != true) return true;
         if (_videoTrimInfo is not { } info) return false;
         double start = VideoTrimRange.RangeStart / info.FramesPerSecond;
@@ -247,10 +248,11 @@ public sealed partial class TopRibbon : UserControl
         VideoTrimRange.IsEnabled = editable;
         BrightnessSlider.IsEnabled = editable;
         ContrastSlider.IsEnabled = editable;
-        VideoSaturationButton.IsEnabled = editable;
+        VideoColorButton.IsEnabled = editable;
         VideoSaturationSlider.IsEnabled = editable;
-        if (!editable && VideoSaturationFlyout.IsOpen)
-            VideoSaturationFlyout.Hide();
+        VideoSepiaSwitch.IsEnabled = editable;
+        if (!editable && VideoColorFlyout.IsOpen)
+            VideoColorFlyout.Hide();
         VideoEditSpeedBox.IsEnabled = editable;
         RotateVideoLeftButton.IsEnabled = editable;
         ResetRotationButton.IsEnabled = editable;
@@ -277,7 +279,7 @@ public sealed partial class TopRibbon : UserControl
     public bool HasVideoEditPreview => _videoEditPreviewReady;
 
     internal bool IsVideoAudioFlyoutOpen => VideoAudioFlyout.IsOpen;
-    internal bool IsVideoOptionsFlyoutOpen => IsVideoAudioFlyoutOpen || VideoSaturationFlyout.IsOpen;
+    internal bool IsVideoOptionsFlyoutOpen => IsVideoAudioFlyoutOpen || VideoColorFlyout.IsOpen;
 
     public void SetVideoEditProgress(double progress)
     {
@@ -291,6 +293,7 @@ public sealed partial class TopRibbon : UserControl
         _videoSoundtrackPath is not null || EffectiveVideoVolume != 100 ||
         EffectiveReduceWindNoise || EffectiveEnhanceSpeech ||
         BrightnessSlider.Value != 0 || ContrastSlider.Value != 100 || VideoSaturationPercent != 100 ||
+        VideoSepiaSwitch.IsOn ||
         VideoEditSpeedBox.SelectedIndex != 2 ||
         StabilizeVideoButton.IsChecked == true || TrimVideoButton.IsChecked == true;
 
@@ -347,6 +350,9 @@ public sealed partial class TopRibbon : UserControl
         NotifyVideoEditOptionsChanged();
 
     private void OnVideoEditSliderChanged(object sender, RangeBaseValueChangedEventArgs args) =>
+        NotifyVideoEditOptionsChanged();
+
+    private void OnVideoSepiaToggled(object sender, RoutedEventArgs args) =>
         NotifyVideoEditOptionsChanged();
 
     private void OnVideoEditSpeedChanged(object sender, SelectionChangedEventArgs args) =>
@@ -411,10 +417,10 @@ public sealed partial class TopRibbon : UserControl
         VideoAudioFlyout.ShowAt(VideoEditTools);
     }
 
-    private void OnVideoSaturationClick(object sender, RoutedEventArgs args)
+    private void OnVideoColorClick(object sender, RoutedEventArgs args)
     {
         VideoEditTools.IsOpen = false;
-        VideoSaturationFlyout.ShowAt(VideoEditTools);
+        VideoColorFlyout.ShowAt(VideoEditTools);
     }
 
     private void OnVideoRotateLeftClick(object sender, RoutedEventArgs args) =>

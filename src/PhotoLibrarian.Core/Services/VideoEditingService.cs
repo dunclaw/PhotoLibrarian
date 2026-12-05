@@ -19,14 +19,19 @@ public sealed record VideoEditOptions(
     int AudioVolumePercent = 100,
     bool ReduceWindNoise = false,
     bool EnhanceSpeech = false,
-    int SaturationPercent = 100);
+    int SaturationPercent = 100)
+{
+    public bool Sepia { get; init; }
+}
 
 public enum VideoPreviewPreparationResult
 {
     Ready,
     UnsupportedSoundtrack,
     UnsupportedSaturationColor,
-    SaturationColorNotPreserved
+    SaturationColorNotPreserved,
+    UnsupportedSepiaColor,
+    SepiaColorNotPreserved
 }
 
 /// <summary>Prepares one local MP4; preview and save use those exact bytes.</summary>
@@ -141,17 +146,20 @@ public sealed class VideoEditingService : IDisposable
             }
             // Decode to an orientation-free stream. File-to-file transcoding may bake in the
             // input rotation and swap dimensions depending on the requested output rotation.
-            VideoColorMetadata? saturationColor;
+            VideoColorMetadata? colorToPreserve;
             using (var input = new WindowsStabilizedVideoSource(
                        _source.Path, _profile, _sourceDuration, stabilizer, corrections, token,
                        _options.Brightness, _options.Contrast,
                        _options.TrimStart ?? TimeSpan.Zero, _options.TrimEnd,
                        _options.PlaybackSpeedPercent, soundtrack, _options.AudioVolumePercent,
-                       _options.ReduceWindNoise, _options.EnhanceSpeech, _options.SaturationPercent))
+                       _options.ReduceWindNoise, _options.EnhanceSpeech, _options.SaturationPercent, _options.Sepia))
             {
-                saturationColor = input.SaturationColor;
-                if (_options.SaturationPercent != 100 && saturationColor is null)
-                    return VideoPreviewPreparationResult.UnsupportedSaturationColor;
+                colorToPreserve = input.ColorToPreserve;
+                if (colorToPreserve is null)
+                {
+                    if (_options.Sepia) return VideoPreviewPreparationResult.UnsupportedSepiaColor;
+                    if (_options.SaturationPercent != 100) return VideoPreviewPreparationResult.UnsupportedSaturationColor;
+                }
                 using var fileStream = new FileStream(_stagingPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
                 _ownsStagingFile = true;
                 using var output = fileStream.AsRandomAccessStream();
@@ -174,8 +182,13 @@ public sealed class VideoEditingService : IDisposable
                 await output.FlushAsync().AsTask(token);
             }
             token.ThrowIfCancellationRequested();
-            if (saturationColor is { } color && !color.IsPreservedIn(VideoColorMetadata.ReadEncoded(_stagingPath)))
-                return VideoPreviewPreparationResult.SaturationColorNotPreserved;
+            if (colorToPreserve is { } color)
+            {
+                var encodedColor = VideoColorMetadata.ReadEncoded(_stagingPath);
+                if (!color.IsPreservedIn(encodedColor) || (_options.Sepia && !encodedColor.IsSupportedDescription))
+                    return _options.Sepia ? VideoPreviewPreparationResult.SepiaColorNotPreserved
+                        : VideoPreviewPreparationResult.SaturationColorNotPreserved;
+            }
             var file = await StorageFile.GetFileFromPathAsync(_stagingPath).AsTask(token);
             var encoded = await MediaEncodingProfile.CreateFromFileAsync(file).AsTask(token);
             var properties = await file.Properties.GetVideoPropertiesAsync().AsTask(token);

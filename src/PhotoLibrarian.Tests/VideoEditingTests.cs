@@ -646,6 +646,137 @@ public sealed class VideoEditingTests : IDisposable
     }
 
     [Theory]
+    [InlineData(1u, 1u, 2u, 100)]
+    [InlineData(2u, 2u, 5u, 150)]
+    public async Task SepiaWarmsPreparedVideoWithoutChangingLumaAudioOrTiming(
+        uint range, uint matrix, uint primaries, int saturation)
+    {
+        var color = new VideoColorMetadata(range, matrix, primaries, Transfer: 5, ChromaSiting: 0);
+        await CreateFixtureAsync(0, withAudio: true, nv12Color: color);
+        Assert.True(color.IsPreservedIn(VideoColorMetadata.ReadEncoded(Source)));
+        byte[] source = await File.ReadAllBytesAsync(Source, Token);
+        var options = new VideoEditOptions(Brightness: 7, Contrast: 112, Stabilization: StabilizationOptions.Default,
+            TrimStart: TimeSpan.FromSeconds(0.25), TrimEnd: TimeSpan.FromSeconds(1.75), PlaybackSpeedPercent: 75);
+        using var baseline = await VideoEditingService.CreateAsync(Source, options, Token);
+        using var sepia = await VideoEditingService.CreateAsync(Source,
+            options with { Sepia = true, SaturationPercent = saturation }, Token);
+        Assert.Equal(VideoPreviewPreparationResult.Ready, await baseline.PreparePreviewAsync(token: Token));
+        Assert.Equal(VideoPreviewPreparationResult.Ready, await sepia.PreparePreviewAsync(token: Token));
+        string previewPath = Assert.IsType<string>(sepia.PreviewPath);
+        byte[] preview = await File.ReadAllBytesAsync(previewPath, Token);
+        await sepia.ExportAsync(Output, Token);
+        Assert.Equal(preview, await File.ReadAllBytesAsync(Output, Token));
+        Assert.Equal(source, await File.ReadAllBytesAsync(Source, Token));
+        var encodedColor = VideoColorMetadata.ReadEncoded(Output);
+        Assert.True(color.IsPreservedIn(encodedColor));
+
+        var sourcePatches = ReadColorPatches(Source);
+        var neutralPatches = ReadColorPatches(baseline.PreviewPath!);
+        var sepiaPatches = ReadColorPatches(previewPath);
+        for (int i = 0; i < sepiaPatches.Length; i++)
+        {
+            Assert.InRange(Math.Abs(sourcePatches[i].U - neutralPatches[i].U), 0, 4);
+            Assert.InRange(Math.Abs(sourcePatches[i].V - neutralPatches[i].V), 0, 4);
+            Assert.InRange(Math.Abs(sepiaPatches[i].Y - neutralPatches[i].Y), 0, 3);
+            double luma = range == 1 ? neutralPatches[i].Y / 255 : (neutralPatches[i].Y - 16) / 219;
+            double strength = 2 * Math.Min(luma, 1 - luma) * saturation / 100;
+            Assert.InRange(Math.Abs(sepiaPatches[i].U - (128 - (range == 1 ? 36 : 32) * strength)), 0, 4);
+            Assert.InRange(Math.Abs(sepiaPatches[i].V - (128 + (range == 1 ? 27 : 24) * strength)), 0, 4);
+            var (red, green, blue) = ToSdrRgb(sepiaPatches[i], encodedColor.Range, encodedColor.Matrix);
+            Assert.InRange(red - green, 0.04, 0.35);
+            Assert.InRange(green - blue, 0.04, 0.40);
+        }
+
+        var baselineTiming = ReadTiming(baseline.PreviewPath!);
+        var editedTiming = ReadTiming(Output);
+        Assert.NotEmpty(editedTiming.Video);
+        Assert.Equal(baselineTiming.Video, editedTiming.Video);
+        Assert.Equal(baselineTiming.Audio, editedTiming.Audio);
+        Assert.InRange(editedTiming.AudioLevel / baselineTiming.AudioLevel, 0.98, 1.02);
+        var (videoStart, videoDuration) = editedTiming.Video[^1];
+        var (audioStart, audioDuration, _) = editedTiming.Audio[^1];
+        long videoEnd = videoStart + videoDuration;
+        Assert.InRange(TimeSpan.FromTicks(videoEnd).TotalSeconds, 1.95, 2.05);
+        Assert.InRange(Math.Abs(audioStart + audioDuration - videoEnd), 0, TimeSpan.FromMilliseconds(65).Ticks);
+
+        if (saturation == 100)
+        {
+            using var monochrome = await VideoEditingService.CreateAsync(Source,
+                options with { Sepia = true, SaturationPercent = 0 }, Token);
+            Assert.Equal(VideoPreviewPreparationResult.Ready, await monochrome.PreparePreviewAsync(token: Token));
+            Assert.All(ReadColorPatches(monochrome.PreviewPath!), patch =>
+            {
+                Assert.InRange(patch.U, 125, 131);
+                Assert.InRange(patch.V, 125, 131);
+            });
+        }
+
+        (List<(long Timestamp, long Duration)> Video, List<(long Timestamp, long Duration, int Bytes)> Audio,
+            double AudioLevel) ReadTiming(string path)
+        {
+            using var reader = new MediaFoundationFrameReader(path, 192, 128, includeAudio: true);
+            var video = new List<(long, long)>();
+            while (reader.Read(video: true, Token) is { } frame)
+                video.Add((frame.Timestamp, frame.Duration));
+            var audio = new List<(long, long, int)>();
+            var samples = new List<short>();
+            while (reader.Read(video: false, Token) is { } packet)
+            {
+                audio.Add((packet.Timestamp, packet.Duration, packet.Data.Length));
+                for (int offset = 0; offset < packet.Data.Length; offset += sizeof(short))
+                    samples.Add(BitConverter.ToInt16(packet.Data, offset));
+            }
+            Assert.NotEmpty(samples);
+            return (video, audio, Rms(samples));
+        }
+    }
+
+    [Theory]
+    [InlineData(1u, 1u)]
+    [InlineData(1u, 2u)]
+    [InlineData(1u, 3u)]
+    [InlineData(2u, 1u)]
+    [InlineData(2u, 2u)]
+    [InlineData(2u, 3u)]
+    public void Nv12SepiaUsesLumaForWarmMidtonesAndProtectsBlackWhiteAndEdges(uint range, uint matrix)
+    {
+        byte black = range == 1 ? (byte)0 : (byte)16;
+        byte white = range == 1 ? (byte)255 : (byte)235;
+        byte middle = (byte)((black + white) / 2);
+        byte[] luma = [black, black, middle, middle, white, white, middle, middle,
+                       black, black, middle, middle, white, white, black, white];
+        byte[] first = [.. luma, 150, 128, 40, 180, 90, 150, 130, 131];
+        byte[] second = [.. luma, 50, 230, 200, 30, 104, 151, 92, 83];
+        VideoToneAdjustment.ApplySepiaNv12(first, 8, 2, range, Token);
+        VideoToneAdjustment.ApplySepiaNv12(second, 8, 2, range, Token);
+        Assert.Equal(luma, first[..luma.Length]);
+        Assert.Equal(first, second);
+        var (red, green, blue) = ToSdrRgb((middle, first[18], first[19]), range, matrix);
+        Assert.InRange(red, 0.63, 0.70);
+        Assert.InRange(green, 0.44, 0.51);
+        Assert.InRange(blue, 0.22, 0.27);
+        Assert.Equal<byte>([128, 128], first[16..18]);
+        Assert.Equal<byte>([128, 128, 128, 128], first[20..]);
+    }
+
+    private static (double R, double G, double B) ToSdrRgb((double Y, double U, double V) patch,
+        uint range, uint matrix)
+    {
+        (double kr, double kb) = matrix switch
+        {
+            1 => (0.2126, 0.0722),
+            2 => (0.299, 0.114),
+            3 => (0.212, 0.087),
+            _ => throw new ArgumentOutOfRangeException(nameof(matrix))
+        };
+        double luma = range == 1 ? patch.Y / 255 : (patch.Y - 16) / 219;
+        double chromaSpan = range == 1 ? 255 : 224;
+        double red = luma + 2 * (1 - kr) * (patch.V - 128) / chromaSpan;
+        double blue = luma + 2 * (1 - kb) * (patch.U - 128) / chromaSpan;
+        return (red, (luma - kr * red - kb * blue) / (1 - kr - kb), blue);
+    }
+
+    [Theory]
     [InlineData(1u, 0, 255, 175, 83)]
     [InlineData(2u, 16, 240, 169, 88)]
     public void Nv12SaturationScalesChromaPairsAround128WithoutChangingLuma(
@@ -683,7 +814,7 @@ public sealed class VideoEditingTests : IDisposable
     }
 
     [Fact]
-    public async Task UnsupportedSaturationLeavesNoPreparedCopyAndDoesNotBlockNeutralEdits()
+    public async Task UnsupportedColorLeavesNoPreparedCopyAndDoesNotBlockNeutralEdits()
     {
         var wideGamut = new VideoColorMetadata(Range: 2, Matrix: 4, Primaries: 9, Transfer: 5, ChromaSiting: 0);
         await CreateFixtureAsync(0, withAudio: false, nv12Color: wideGamut);
@@ -693,6 +824,11 @@ public sealed class VideoEditingTests : IDisposable
         Assert.Equal(VideoPreviewPreparationResult.UnsupportedSaturationColor, await active.PreparePreviewAsync(token: Token));
         Assert.Null(active.PreviewPath);
         Assert.False(File.Exists(active.TemporaryPreviewPath));
+
+        using var sepia = await VideoEditingService.CreateAsync(Source, new() { Sepia = true }, Token);
+        Assert.Equal(VideoPreviewPreparationResult.UnsupportedSepiaColor, await sepia.PreparePreviewAsync(token: Token));
+        Assert.Null(sepia.PreviewPath);
+        Assert.False(File.Exists(sepia.TemporaryPreviewPath));
 
         using var neutral = await VideoEditingService.CreateAsync(Source, new(ClockwiseQuarterTurns: 1), Token);
         Assert.Equal(VideoPreviewPreparationResult.Ready, await neutral.PreparePreviewAsync(token: Token));
@@ -745,7 +881,7 @@ public sealed class VideoEditingTests : IDisposable
         await CreateFixtureAsync(0, withAudio: true);
         using var editing = await VideoEditingService.CreateAsync(Source,
             new(1, Brightness: 25, Contrast: 120, ReduceWindNoise: true, EnhanceSpeech: true,
-                SaturationPercent: 125), Token);
+                SaturationPercent: 125) { Sepia = true }, Token);
         byte[] source = await File.ReadAllBytesAsync(Source, Token);
         using var canceled = new CancellationTokenSource();
         canceled.Cancel();

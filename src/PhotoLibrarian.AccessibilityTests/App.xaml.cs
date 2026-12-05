@@ -150,7 +150,7 @@ public partial class App : Application
             else if (Environment.GetCommandLineArgs().Contains("--video-saturation"))
             {
                 bool preview = Environment.GetCommandLineArgs().Contains("--preview");
-                await RunVideoSaturationTestsAsync(preview);
+                await RunVideoColorTestsAsync(preview);
                 if (preview) return;
             }
             else if (Environment.GetCommandLineArgs().Contains("--viewer-context-menu"))
@@ -507,13 +507,13 @@ public partial class App : Application
             .Single(control => AutomationProperties.GetAutomationId(control) == id);
     }
 
-    private async Task RunVideoSaturationTestsAsync(bool preview)
+    private async Task RunVideoColorTestsAsync(bool preview)
     {
         var ribbon = new TopRibbon { VerticalAlignment = VerticalAlignment.Top };
         var layout = new Grid { Style = (Style)Resources["TestSurfaceStyle"] };
         layout.RequestedTheme = Environment.GetCommandLineArgs().Contains("--dark") ? ElementTheme.Dark : ElementTheme.Light;
         layout.Children.Add(ribbon);
-        _window = new Window { Title = "Video saturation toolbar test", Content = layout };
+        _window = new Window { Title = "Video color toolbar test", Content = layout };
         int width = Environment.GetCommandLineArgs().Contains("--compact") ? 950 : 1400;
         _window.AppWindow.Resize(new SizeInt32(width, 360));
         ribbon.SetPhotoContext(hasPhoto: true, editorActive: false);
@@ -522,26 +522,28 @@ public partial class App : Application
         await Task.Delay(150);
 
         var toolbar = (CommandBar)FindControl(ribbon, "VideoEditToolbar");
-        var saturation = toolbar.SecondaryCommands.OfType<AppBarButton>()
-            .Single(button => AutomationProperties.GetAutomationId(button) == "VideoEditSaturation");
+        var color = toolbar.SecondaryCommands.OfType<AppBarButton>()
+            .Single(button => AutomationProperties.GetAutomationId(button) == "VideoEditColor");
         var export = toolbar.PrimaryCommands.OfType<AppBarButton>()
             .Single(button => AutomationProperties.GetAutomationId(button) == "VideoEditExport");
-        var flyout = (Flyout)FlyoutBase.GetAttachedFlyout(saturation);
-        var slider = (Slider)flyout.Content;
+        var flyout = (Flyout)FlyoutBase.GetAttachedFlyout(color);
+        var controls = (StackPanel)flyout.Content;
+        var slider = controls.Children.OfType<Slider>().Single();
+        var sepia = controls.Children.OfType<ToggleSwitch>().Single();
         int changes = 0;
         ribbon.VideoEditOptionsChanged += (_, _) => changes++;
 
-        Check(ribbon.TryGetVideoEditOptions(out var initial) && initial.SaturationPercent == 100 &&
-            !ribbon.HasVideoEditChanges, "Saturation starts neutral and does not create an edit");
+        Check(ribbon.TryGetVideoEditOptions(out var initial) && initial.SaturationPercent == 100 && !initial.Sepia &&
+            !ribbon.HasVideoEditChanges, "Saturation and Sepia start neutral and do not create an edit");
         toolbar.IsOpen = true;
         await Task.Delay(100);
-        var buttonPeer = FrameworkElementAutomationPeer.CreatePeerForElement(saturation);
-        Check(buttonPeer.GetName() == "Saturation" && buttonPeer.GetPattern(PatternInterface.Invoke) is IInvokeProvider,
-            "The video overflow exposes a named Saturation command with Invoke");
+        var buttonPeer = FrameworkElementAutomationPeer.CreatePeerForElement(color);
+        Check(buttonPeer.GetName() == "Color" && buttonPeer.GetPattern(PatternInterface.Invoke) is IInvokeProvider,
+            "The video overflow exposes a named Color command with Invoke");
         ((IInvokeProvider)buttonPeer.GetPattern(PatternInterface.Invoke)).Invoke();
         await Task.Delay(100);
         Check(ribbon.IsVideoOptionsFlyoutOpen && !toolbar.IsOpen && changes == 0,
-            "Opening Saturation dismisses the overflow without changing the edit");
+            "Opening Color dismisses the overflow without changing the edit");
 
         var sliderPeer = FrameworkElementAutomationPeer.CreatePeerForElement(slider);
         var range = (IRangeValueProvider)sliderPeer.GetPattern(PatternInterface.RangeValue);
@@ -549,24 +551,39 @@ public partial class App : Application
             sliderPeer.GetAutomationId() == "VideoEditSaturationSlider" &&
             range.Minimum == 0 && range.Maximum == 150 && range.Value == 100 && !range.IsReadOnly,
             "Saturation exposes a named UI Automation percentage range");
+        var sepiaPeer = FrameworkElementAutomationPeer.CreatePeerForElement(sepia);
+        var toggle = (IToggleProvider)sepiaPeer.GetPattern(PatternInterface.Toggle);
+        Check(sepiaPeer.GetName() == "Sepia" && sepiaPeer.GetAutomationId() == "VideoEditSepia" &&
+            toggle.ToggleState == ToggleState.Off, "Sepia exposes a named, initially off UI Automation toggle");
         ribbon.SetVideoEditState(false, preparing: false, hasPreview: true, progress: 100, status: "");
-        range.SetValue(0);
-        Check(ribbon.TryGetVideoEditOptions(out var mono) && mono.SaturationPercent == 0 &&
+        toggle.Toggle();
+        Check(ribbon.TryGetVideoEditOptions(out var warm) && warm.Sepia && warm.SaturationPercent == 100 &&
             ribbon.HasVideoEditChanges && !export.IsEnabled && changes == 1,
-            "Setting monochrome immediately invalidates the prepared export");
+            "Turning on Sepia invalidates the prepared export and leaves saturation unchanged");
         if (preview) return;
 
+        toggle.Toggle();
+        Check(ribbon.TryGetVideoEditOptions(out var restored) && !restored.Sepia &&
+            !ribbon.HasVideoEditChanges && changes == 2, "Turning Sepia off restores neutral color without a reset");
+        range.SetValue(0);
+        Check(ribbon.TryGetVideoEditOptions(out var mono) && mono.SaturationPercent == 0 &&
+            ribbon.HasVideoEditChanges && !export.IsEnabled && changes == 3,
+            "Setting monochrome immediately invalidates the prepared export");
+
         ribbon.SetVideoEditState(true, preparing: true, hasPreview: false, progress: 0, status: "");
-        Check(saturation.IsEnabled && slider.IsEnabled, "Saturation can supersede an obsolete preview in progress");
+        Check(color.IsEnabled && slider.IsEnabled && sepia.IsEnabled,
+            "Color adjustments can supersede an obsolete preview in progress");
         range.SetValue(150);
-        Check(ribbon.TryGetVideoEditOptions(out var boosted) && boosted.SaturationPercent == 150 && changes == 2,
-            "The saturation boost is sent to the editor");
+        toggle.Toggle();
+        Check(ribbon.TryGetVideoEditOptions(out var boosted) && boosted.SaturationPercent == 150 &&
+            boosted.Sepia && changes == 5, "Saturation and Sepia compose in the edit options");
         ribbon.SetVideoEditState(true, preparing: false, hasPreview: true, progress: 0, status: "");
-        Check(!saturation.IsEnabled && !slider.IsEnabled && !ribbon.IsVideoOptionsFlyoutOpen,
-            "Export locks and dismisses saturation controls");
+        Check(!color.IsEnabled && !slider.IsEnabled && !sepia.IsEnabled && !ribbon.IsVideoOptionsFlyoutOpen,
+            "Export locks and dismisses color controls");
         ribbon.ExitVideoEditMode();
-        Check(ribbon.TryGetVideoEditOptions(out var reset) && reset.SaturationPercent == 100 &&
-            !ribbon.HasVideoEditChanges, "Reset restores neutral saturation");
+        Check(ribbon.TryGetVideoEditOptions(out var reset) && reset.SaturationPercent == 100 && !reset.Sepia &&
+            toggle.ToggleState == ToggleState.Off && changes == 5 && !ribbon.HasVideoEditChanges,
+            "Reset restores neutral saturation and turns off Sepia");
     }
 
     private async Task RunViewerCommandTestsAsync()

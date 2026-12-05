@@ -43,12 +43,12 @@ internal readonly record struct VideoColorMetadata(
         }
     }
 
-    public bool IsPreservedIn(VideoColorMetadata encoded) =>
-        Range == encoded.Range &&
-        (Matrix == 0 || Matrix == encoded.Matrix) &&
-        (Primaries == 0 || Primaries == encoded.Primaries) &&
-        (Transfer == 0 || Transfer == encoded.Transfer) &&
-        (ChromaSiting == 0 || ChromaSiting == encoded.ChromaSiting);
+    public bool IsPreservedIn(VideoColorMetadata other) =>
+        (Range == 0 || Range == other.Range) &&
+        (Matrix == 0 || Matrix == other.Matrix) &&
+        (Primaries == 0 || Primaries == other.Primaries) &&
+        (Transfer == 0 || Transfer == other.Transfer) &&
+        (ChromaSiting == 0 || ChromaSiting == other.ChromaSiting);
 
     public static VideoColorMetadata ReadEncoded(string path)
     {
