@@ -20,6 +20,7 @@ public partial class ImageViewerViewModel : ObservableObject
     private TaskCompletionSource? _resumeReads;
     private bool _readsStopping;
     private string? _pendingExportPath;
+    private ViewerRasterFrame? _loadedRaster;
     private readonly ViewerEffectService _effects = new(new OriginalBackupService());
     public bool IsApplyingEffect { get; private set; }
     public bool IsEffectImageUpdate { get; private set; }
@@ -112,6 +113,17 @@ public partial class ImageViewerViewModel : ObservableObject
 
     [ObservableProperty]
     public partial BitmapImage? CurrentImage { get; set; }
+
+    internal ViewerCropSource? GetCropSource(BitmapImage bitmap)
+    {
+        if (_loadedRaster is not { Identity: { } identity, Recipe: { } recipe } frame ||
+            !ReferenceEquals(CurrentImage, bitmap) || !ReferenceEquals(frame.Bitmap, bitmap) ||
+            !string.Equals(CurrentEntry?.FilePath, frame.Path, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        // A BitmapImage can finish opening after the loader returns.
+        return new(frame.Path, identity, new((uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight, recipe));
+    }
 
     [ObservableProperty]
     public partial string Title { get; set; }
@@ -249,6 +261,7 @@ public partial class ImageViewerViewModel : ObservableObject
         IsOpen = false;
         CurrentImage = null;
         IsAnimatedGif = false;
+        _loadedRaster = default;
         VideoPath = null;
         IsVideo = false;
         RaiseCurrentEntryChanged();
@@ -370,6 +383,7 @@ public partial class ImageViewerViewModel : ObservableObject
         Title = entry.FileName;
         ImageInfo = $"{_currentIndex + 1} / {_allImages.Count}";
         IsAnimatedGif = false;
+        _loadedRaster = default;
         CurrentImage = null;
         RaiseCurrentEntryChanged();
 
@@ -394,9 +408,10 @@ public partial class ImageViewerViewModel : ObservableObject
         {
             using var read = await BeginFileReadAsync();
             if (read is null || loadVersion != _loadVersion) return;
-            var bmp = await ViewerImageLoader.LoadRasterAsync(entry.FilePath);
+            var loaded = await ViewerImageLoader.LoadViewerRasterAsync(entry.FilePath);
             if (loadVersion != _loadVersion) return;
-            CurrentImage = bmp;
+            _loadedRaster = loaded;
+            CurrentImage = loaded.Bitmap;
             ZoomFactor = 1.0;
         }
         catch (Exception ex)

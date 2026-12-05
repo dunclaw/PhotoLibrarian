@@ -75,6 +75,12 @@ pending spot-retouch strokes, or if a read-only photo's cropped copy would lose
 pending edits stored in a sidecar. Cropping does not bake or discard those edits
 to bypass the protection.
 
+With a pending exact 90°, 180°, or 270° rotation, Viewer Crop maps the
+selection back to the oriented original and keeps the rotation as a pending
+edit. Other pending angles cannot be cropped in the viewer. Pending detail
+effects may respond differently near the new crop edges. If the photo or its
+recipe changed since opening it, reopen the photo before cropping.
+
 ### Batch Auto-adjust
 
 Select multiple photos in the grid, right-click, and choose **Auto-adjust**.

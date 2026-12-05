@@ -83,6 +83,42 @@ public sealed class FileEditTransaction : IDisposable
         return string.Join("|", hashes);
     }
 
+    /// <summary>Reads a preview while existing image and sidecar bytes are locked against replacement.</summary>
+    public static async Task<(T Value, string? Identity)> ReadWithIdentityAsync<T>(
+        string photoPath, Func<Task<T>> read, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var paths = RelatedPaths(Path.GetFullPath(photoPath));
+        var leases = new FileStream?[paths.Length];
+        try
+        {
+            leases[0] = File.OpenRead(paths[0]);
+            for (var i = 1; i < paths.Length; i++)
+                if (File.Exists(paths[i])) leases[i] = File.OpenRead(paths[i]);
+            var companions = GetMediaCompanions(photoPath);
+            var reading = read();
+            var hashing = HashInputsAsync();
+            await Task.WhenAll(reading, hashing);
+
+            var consistent = paths.Select(File.Exists).SequenceEqual(leases.Select(lease => lease is not null)) &&
+                companions.SequenceEqual(GetMediaCompanions(photoPath), StringComparer.OrdinalIgnoreCase);
+            return (await reading, consistent ? await hashing : null);
+        }
+        finally
+        {
+            foreach (var lease in leases) lease?.Dispose();
+        }
+
+        async Task<string> HashInputsAsync()
+        {
+            var hashes = new string[leases.Length];
+            for (var i = 0; i < leases.Length; i++)
+                hashes[i] = leases[i] is { } lease
+                    ? Convert.ToHexString(await SHA256.HashDataAsync(lease, cancellationToken)) : "-";
+            return string.Join("|", hashes);
+        }
+    }
+
     private static string[] RelatedPaths(string path) => [path, Path.ChangeExtension(path, ".xmp"), path + ".xmp"];
 
     internal static string[] GetMediaCompanions(string sourcePath)

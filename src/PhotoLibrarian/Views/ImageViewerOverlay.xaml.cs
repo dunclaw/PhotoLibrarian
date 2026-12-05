@@ -90,6 +90,12 @@ public sealed partial class ImageViewerOverlay : UserControl
     // Gap left around the image while cropping so the handles — which overhang the crop rect
     // by half their hit size — are never clipped by the viewport edge.
     private const double CropInset = 20;
+    private BitmapImage? _cropBitmap;
+
+    internal ViewerCropSource? GetCropSource() =>
+        _cropBitmap is { } bitmap && ReferenceEquals(FullImage.Source, bitmap) &&
+        bitmap.PixelWidth == _currentImagePixelWidth && bitmap.PixelHeight == _currentImagePixelHeight
+            ? ViewModel?.GetCropSource(bitmap) : null;
 
     public void EnterCropMode()
     {
@@ -98,6 +104,7 @@ public sealed partial class ImageViewerOverlay : UserControl
         if (IsStraightening) ExitStraightenMode();
         if (IsRedEyeRemoving) ExitRedEyeMode();
 
+        _cropBitmap = FullImage.Source as BitmapImage;
         IsCropping = true;
         ZoomActualSizeButton.IsEnabled = false;
 
@@ -128,6 +135,7 @@ public sealed partial class ImageViewerOverlay : UserControl
 
         CropOverlayView.Visibility = Visibility.Collapsed;
         IsCropping = false;
+        _cropBitmap = null;
         SetZoomControlsEnabled(true);
 
         PreviousButton.Visibility = Visibility.Visible;

@@ -374,7 +374,8 @@ public sealed class UnifiedEditPersistenceTests
         Assert.True(main.EditHistory.CanUndo, main.StatusText);
         await main.ApplyTagToImagePathsAsync("Trips/Spring", paths);
         Assert.Contains("add tag", main.EditHistory.UndoLabel);
-        await main.ApplyViewerCropAsync(first.FilePath, new BitmapBounds { Width = 16, Height = 12 });
+        await main.ApplyViewerCropAsync(await ViewerCropSafetyTests.CaptureAsync(first.FilePath),
+            new BitmapBounds { Width = 16, Height = 12 });
         Assert.Contains("crop", main.EditHistory.UndoLabel);
         main.MetadataPanel.ShowMetadata((await library.Images.GetByPathAsync(second.FilePath))!);
         Assert.True(await main.MetadataPanel.SetDateTakenAsync(new DateTime(2020, 3, 5, 10, 0, 0)), main.StatusText);
