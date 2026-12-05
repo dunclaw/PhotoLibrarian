@@ -17,6 +17,9 @@
   <data name="RecoveryFailedTitle" xml:space="preserve"><value>Recovery could not be applied</value></data>
   <data name="RecoveryRetryDetails" xml:space="preserve"><value>Check the photo and recovery checkpoints, then try again.</value></data>
   <data name="RecoveryContinue" xml:space="preserve"><value>Continue</value></data>
+  <data name="ViewerCropBlockedPendingRetouch" xml:space="preserve"><value>Crop would invalidate pending spot retouch. In Adjust, remove those strokes or finish retouching on a separate copy before cropping.</value></data>
+  <data name="ViewerCropBlockedPendingSidecarRecipe" xml:space="preserve"><value>A cropped copy would lose edits stored in the XMP sidecar. Make an editable copy with its sidecar, then crop that copy.</value></data>
+  <data name="ViewerCropBlockedSourceReadOnly" xml:space="preserve"><value>The photo or its sidecar became read-only. Reopen the photo and try again.</value></data>
   <data name="EditorMonochromePanel.Header" xml:space="preserve"><value>Black and white</value></data>
   <data name="EditorMonochromeToggle.Header" xml:space="preserve"><value>Convert to black and white</value></data>
   <data name="EditorMonochromeToggle.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Convert to black and white</value></data>

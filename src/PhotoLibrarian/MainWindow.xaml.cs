@@ -1569,23 +1569,7 @@ public sealed partial class MainWindow : Window
             resumeFaceDetection = await ViewModel.PauseFaceDetectionAsync();
             ViewModel.StatusText = "Applying crop…";
 
-            // Back up the original first (no-op if a backup already exists).
-            // A read-only original is left untouched; the crop is written to a new file instead.
-            var sidecar = FaceMetadataStore.GetSidecarPathForImage(entry.FilePath);
-            var readOnlyOriginal = new System.IO.FileInfo(entry.FilePath).IsReadOnly ||
-                (File.Exists(sidecar) && new FileInfo(sidecar).IsReadOnly);
-            if (readOnlyOriginal)
-            {
-                var result = await CropService.CropImageAsync(entry.FilePath, bounds.Value);
-                if (result.CopyPath is not null)
-                {
-                    await ViewModel.IndexCroppedCopyAsync(result.CopyPath);
-                    ViewModel.StatusText = "Created a cropped copy. Undo does not delete exported copies.";
-                }
-            }
-            else
-                await ViewModel.RunPhotoEditAsync("crop", [entry.FilePath], async copies =>
-                    _ = await CropService.CropImageAsync(copies[Path.GetFullPath(entry.FilePath)], bounds.Value));
+            await ViewModel.ApplyViewerCropAsync(entry.FilePath, bounds.Value);
         }
         catch (Exception ex)
         {

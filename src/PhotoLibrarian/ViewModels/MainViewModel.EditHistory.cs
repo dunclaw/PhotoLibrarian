@@ -29,9 +29,18 @@ public partial class MainViewModel
         return result.Status is EditHistoryStatus.Applied or EditHistoryStatus.Empty;
     }
 
-    internal async Task<EditHistoryResult> RunPhotoEditWithResultAsync(
+    internal Task<EditHistoryResult> RunPhotoEditWithResultAsync(
         string label, IReadOnlyCollection<string> paths,
         Func<IReadOnlyDictionary<string, string>, Task> prepare,
+        string? expectedIdentity = null,
+        IReadOnlyDictionary<string, string>? expectedIdentities = null,
+        CancellationToken cancellationToken = default) =>
+        RunPhotoEditWithResultAsync(label, paths, prepare, backupAfterPreparation: false,
+            expectedIdentity, expectedIdentities, cancellationToken);
+
+    private async Task<EditHistoryResult> RunPhotoEditWithResultAsync(
+        string label, IReadOnlyCollection<string> paths,
+        Func<IReadOnlyDictionary<string, string>, Task> prepare, bool backupAfterPreparation,
         string? expectedIdentity = null,
         IReadOnlyDictionary<string, string>? expectedIdentities = null,
         CancellationToken cancellationToken = default)
@@ -89,12 +98,8 @@ public partial class MainViewModel
                 }
             }
             before = await CaptureCacheAsync(originals, cancellationToken);
-            foreach (var path in originals)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!RawToneMappingService.IsRaw(path))
-                    await _backupService.BackupOriginalAsync(path);
-            }
+            if (!backupAfterPreparation)
+                await BackUpOriginalsAsync();
             transaction = await FileEditTransaction.PrepareAsync(
                 _editHistoryDirectory, originals, prepare, cancellationToken);
             if (expectedIdentity is not null && transaction.InputIdentity(originals.Single()) != expectedIdentity)
@@ -120,6 +125,16 @@ public partial class MainViewModel
             {
                 transaction.Dispose();
                 return new(EditHistoryStatus.Empty);
+            }
+            // A crop rejected on the staged source must not leave a backup behind.
+            if (backupAfterPreparation)
+            {
+                try { await BackUpOriginalsAsync(); }
+                catch
+                {
+                    transaction.Dispose();
+                    throw;
+                }
             }
             using var viewerPause = await ImageViewer.PauseFileReadsAsync();
             EditHistoryResult result;
@@ -153,6 +168,16 @@ public partial class MainViewModel
             if (result.Status != EditHistoryStatus.Applied)
                 transaction.Dispose();
             return result;
+        }
+
+        async Task BackUpOriginalsAsync()
+        {
+            foreach (var path in originals)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!RawToneMappingService.IsRaw(path))
+                    await _backupService.BackupOriginalAsync(path);
+            }
         }
 
         async Task<EditHistoryResult> MoveAsync(bool undo)

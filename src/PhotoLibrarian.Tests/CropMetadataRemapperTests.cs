@@ -180,15 +180,23 @@ public sealed class CropMetadataRemapperTests
 
         try
         {
-            await WicTestImage.CreateAsync(imagePath, 100, 80);
+            await WicTestImage.CreateAsync(imagePath, 100, 80, jpeg: false,
+                (x, y) => ((byte)(x + y), (byte)y, (byte)x));
+            await EmbeddedMetadataWriter.WriteAsync(imagePath, orientation: 6);
+            var before = await WindowsImagingCodec.DecodeAsync(imagePath, cancellationToken: cancellationToken);
+            Assert.Equal((80u, 100u), (before.Width, before.Height));
 
             var result = await CropService.CropImageAsync(
                 imagePath,
-                new BitmapBounds { X = 0, Y = 0, Width = 80, Height = 80 });
+                new BitmapBounds { X = 5, Y = 20, Width = 70, Height = 75 });
 
-            Assert.Equal((uint)80, result.Width);
-            Assert.Equal((uint)80, result.Height);
-            Assert.Equal((80u, 80u), await WicTestImage.ReadSizeAsync(imagePath));
+            Assert.Equal((70u, 75u), (result.Width, result.Height));
+            Assert.Equal((70u, 75u), await WicTestImage.ReadSizeAsync(imagePath));
+            var cropped = await WindowsImagingCodec.DecodeAsync(imagePath, cancellationToken: cancellationToken);
+            Assert.Equal((70u, 75u), (cropped.Width, cropped.Height));
+            for (var y = 0; y < 75; y++)
+                Assert.True(before.Pixels.AsSpan(((20 + y) * 80 + 5) * 4, 70 * 4)
+                    .SequenceEqual(cropped.Pixels.AsSpan(y * 70 * 4, 70 * 4)));
         }
         finally
         {
