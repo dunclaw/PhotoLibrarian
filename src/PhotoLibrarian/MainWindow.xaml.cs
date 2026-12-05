@@ -1266,14 +1266,19 @@ public sealed partial class MainWindow : Window
 
     private void OnRibbonCropClicked(object? sender, EventArgs e)
     {
-        if (!ViewModel.ImageViewer.IsOpen) return;
-        if (ViewModel.ImageViewer.IsVideo) return;
+        if (ViewModel.ImageViewer.IsVideo || ViewModel.ImageViewer.CurrentEntry is not { } entry) return;
+        if (!CropService.IsSupported(entry.FilePath))
+        {
+            ViewModel.StatusText = ResourceStrings.Get("ViewerCropUnsupportedFormat");
+            return;
+        }
         if (ViewerOverlay.IsStraightening)
         {
             ViewerOverlay.ExitStraightenMode();
             TopRibbon.ExitStraightenMode();
         }
         ViewerOverlay.EnterCropMode();
+        if (!ViewerOverlay.IsCropping) return;
         ViewerOverlay.CropOverlay.AspectRatio = _pendingAspect;
         TopRibbon.EnterCropMode();
         UpdateHistoryControls();
@@ -1561,6 +1566,7 @@ public sealed partial class MainWindow : Window
         var bounds = ViewerOverlay.CropOverlay.GetCropBoundsInImagePixels();
         var entry = ViewModel.ImageViewer.CurrentEntry;
         if (bounds is null || entry is null) return;
+        var cropSource = ViewerOverlay.GetCropSource();
 
         TopRibbon.IsEnabled = false;
         var resumeFaceDetection = false;
@@ -1569,7 +1575,10 @@ public sealed partial class MainWindow : Window
             resumeFaceDetection = await ViewModel.PauseFaceDetectionAsync();
             ViewModel.StatusText = "Applying crop…";
 
-            await ViewModel.ApplyViewerCropAsync(entry.FilePath, bounds.Value);
+            if (cropSource is null)
+                ViewModel.StatusText = ResourceStrings.Get("ViewerCropBlockedPreviewChanged");
+            else
+                await ViewModel.ApplyViewerCropAsync(cropSource, bounds.Value);
         }
         catch (Exception ex)
         {

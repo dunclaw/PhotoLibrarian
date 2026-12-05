@@ -8,28 +8,42 @@ using Windows.Storage.Streams;
 
 namespace PhotoLibrarian.Services;
 
+internal sealed record ViewerCropSource(string Path, string Identity, ViewerCropGrid Grid);
+internal sealed record ViewerRasterFrame(BitmapImage Bitmap, string Path, string? Identity, EditParameters? Recipe);
+
 /// <summary>Read-only, source-resolution loading shared with the full-photo viewer.</summary>
 internal static class ViewerImageLoader
 {
     internal static async Task<BitmapImage> LoadRasterAsync(string path, CancellationToken token = default)
+        => (await LoadRasterFrameAsync(path, token)).Bitmap;
+
+    internal static async Task<ViewerRasterFrame> LoadViewerRasterAsync(string path)
+    {
+        if (!CropService.IsSupported(path))
+            return new(await LoadRasterAsync(path), path, null, null);
+
+        var (frame, identity) = await FileEditTransaction.ReadWithIdentityAsync(
+            path, () => LoadRasterFrameAsync(path, CancellationToken.None));
+        return new(frame.Bitmap, path, identity, frame.Recipe);
+    }
+
+    private static async Task<(BitmapImage Bitmap, EditParameters? Recipe)> LoadRasterFrameAsync(
+        string path, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (ImageEditRenderer.IsSupported(path))
+        var recipe = ImageEditRenderer.IsSupported(path) ? ImageEditService.ReadEditParameters(path) : null;
+        if (recipe?.HasAdjustments == true)
         {
-            var recipe = ImageEditService.ReadEditParameters(path);
-            if (recipe.HasAdjustments)
-            {
-                var rendered = await ViewerEffectService.RenderAsync(path, recipe, token);
-                token.ThrowIfCancellationRequested();
-                return await CreateBitmapAsync(rendered, token);
-            }
+            var rendered = await ViewerEffectService.RenderAsync(path, recipe, token);
+            token.ThrowIfCancellationRequested();
+            return (await CreateBitmapAsync(rendered, token), recipe);
         }
         var file = await StorageFile.GetFileFromPathAsync(path).AsTask(token);
         using var stream = await file.OpenReadAsync().AsTask(token);
         var bitmap = new BitmapImage { AutoPlay = false };
         await bitmap.SetSourceAsync(stream).AsTask(token);
         token.ThrowIfCancellationRequested();
-        return bitmap;
+        return (bitmap, recipe);
     }
 
     internal static async Task<BitmapImage> LoadPhotoAsync(string path, CancellationToken token)

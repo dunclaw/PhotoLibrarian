@@ -7,14 +7,27 @@ namespace PhotoLibrarian.ViewModels;
 
 public partial class MainViewModel
 {
-    internal async Task ApplyViewerCropAsync(string filePath, BitmapBounds bounds)
+    internal async Task ApplyViewerCropAsync(ViewerCropSource source, BitmapBounds bounds)
     {
+        var filePath = source.Path;
+        if (await FileEditTransaction.ReadIdentityAsync(filePath) != source.Identity)
+        {
+            ShowCropBlockReason(CropBlockReason.PreviewChanged);
+            return;
+        }
+
         var (createCopy, blockReason) = await Task.Run(() => CropService.CheckSource(filePath));
         if (ShowCropBlockReason(blockReason)) return;
+        if (!source.Grid.SupportsRotation)
+        {
+            ShowCropBlockReason(CropBlockReason.UnsupportedTransform);
+            return;
+        }
 
         if (createCopy)
         {
-            var result = await CropService.CropImageAsync(filePath, bounds, CropWriteMode.CreateCopy);
+            var result = await CropService.CropViewerImageAsync(
+                filePath, bounds, CropWriteMode.CreateCopy, source.Grid, source.Identity);
             if (ShowCropBlockReason(result.BlockReason)) return;
             if (result.CopyPath is not { } copyPath)
                 throw new InvalidOperationException("The crop did not produce a copy.");
@@ -25,12 +38,17 @@ public partial class MainViewModel
 
         var history = await RunPhotoEditWithResultAsync("crop", [filePath], async copies =>
         {
-            var result = await CropService.CropImageAsync(
-                copies[Path.GetFullPath(filePath)], bounds, CropWriteMode.ReplaceOriginal);
+            var result = await CropService.CropViewerImageAsync(copies[Path.GetFullPath(filePath)],
+                bounds, CropWriteMode.ReplaceOriginal, source.Grid, source.Identity);
             blockReason = result.BlockReason;
-        }, backupAfterPreparation: true);
+        }, backupAfterPreparation: true, expectedIdentity: source.Identity);
 
         if (history.Status == EditHistoryStatus.Empty && ShowCropBlockReason(blockReason)) return;
+        if (history.Status == EditHistoryStatus.Conflict)
+        {
+            ShowCropBlockReason(CropBlockReason.PreviewChanged);
+            return;
+        }
         if (history.Message is not null) StatusText = history.Message;
     }
 
