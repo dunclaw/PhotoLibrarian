@@ -95,6 +95,22 @@ open so you can see the outcome. A failed or cancelled run may report an
 unpublished `.partial` file. Do not use it to recover the index; retry the
 backup after resolving the reported issue.
 
+## Check an index backup
+
+Use **Settings > Library index maintenance > Check index backup** and choose a
+completed local `.db` file from **Save index backup**. The check runs SQLite's
+integrity check and verifies that the core PhotoLibrarian index tables and
+identifying columns are present. It rejects `.partial` files, databases open
+for writing, WAL-format files (even without companions), hard-linked files, and
+files with adjacent `-journal`, `-wal`, or `-shm` entries. Use an exported copy
+rather than copying the live database or deleting its companion files.
+
+The check is read-only: it changes neither the selected file nor its folder,
+the live index, photos, or sidecars. You can cancel from Settings; a close
+request asks the check to cancel and keeps Settings available for the result.
+Passing does not restore or migrate the database, recover missing files, or
+guarantee the backup contains every record or that the indexed photos still exist.
+
 A snapshot does not make a clean rebuild safe. Old cache-only state and
 pending people exports still require preservation, and unavailable folders
 cannot be reconstructed from their photos until those folders are accessible.

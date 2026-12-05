@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.Windows.Storage.Pickers;
 using PhotoLibrarian.ML.Services;
 using PhotoLibrarian.Services;
 using PhotoLibrarian.ViewModels;
@@ -150,6 +151,7 @@ public sealed partial class SettingsPanel : UserControl
             CachePathText.Text = ViewModel.CacheLocation;
             RepairLibraryIndexButton.IsEnabled = ViewModel.CanStartIndexMaintenance;
             SaveIndexBackupButton.IsEnabled = ViewModel.CanStartIndexMaintenance;
+            CheckIndexBackupButton.IsEnabled = ViewModel.CanStartIndexMaintenance;
             CancelIndexMaintenanceButton.Visibility =
                 ViewModel.IsIndexMaintenanceRunning
                     ? Visibility.Visible
@@ -409,6 +411,23 @@ public sealed partial class SettingsPanel : UserControl
 
         await App.LibraryInitialization;
         return folder.Path;
+    }
+
+    private async void OnCheckIndexBackup(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is { CanStartIndexMaintenance: true } viewModel)
+            await viewModel.CheckIndexBackupCommand.ExecuteAsync(PickIndexBackupFileAsync);
+    }
+
+    private async Task<string?> PickIndexBackupFileAsync()
+    {
+        var picker = new FileOpenPicker(XamlRoot.ContentIslandEnvironment.AppWindowId)
+        {
+            SuggestedStartLocation = PickerLocationId.DocumentsLibrary
+        };
+        picker.FileTypeFilter.Add(".db");
+        picker.FileTypeFilter.Add(".partial");
+        return (await picker.PickSingleFileAsync())?.Path;
     }
 
     private void OnCancelIndexMaintenance(

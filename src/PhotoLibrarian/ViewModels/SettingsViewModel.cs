@@ -9,6 +9,7 @@ using PhotoLibrarian.ML.Services;
 using PhotoLibrarian.Services;
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Runtime.InteropServices;
 
 namespace PhotoLibrarian.ViewModels;
 
@@ -24,6 +25,7 @@ public partial class SettingsViewModel : ObservableObject
     private Dictionary<string, AutoTagQualityStatus> _qualityStatuses = [];
     private bool _isInitializing;
     private bool _stoppingIndexBackup;
+    private bool _checkingIndexBackup;
     private CancellationTokenSource? _modelDownloadCancellation;
     private CancellationTokenSource? _indexMaintenanceCancellation;
 
@@ -343,39 +345,62 @@ public partial class SettingsViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task SaveIndexBackupAsync(
+    private Task SaveIndexBackupAsync(
         Func<Task<string?>> pickFolder,
+        CancellationToken cancellationToken) =>
+        RunIndexBackupOperationAsync(pickFolder, check: false, cancellationToken);
+
+    [RelayCommand]
+    private Task CheckIndexBackupAsync(
+        Func<Task<string?>> pickFile,
+        CancellationToken cancellationToken) =>
+        RunIndexBackupOperationAsync(pickFile, check: true, cancellationToken);
+
+    private async Task RunIndexBackupOperationAsync(
+        Func<Task<string?>> pickPath,
+        bool check,
         CancellationToken cancellationToken)
     {
         if (_stoppingIndexBackup || !CanStartIndexMaintenance)
             return;
 
+        _checkingIndexBackup = check;
         IsIndexBackupActive = true;
         try
         {
-            var folderPath = await pickFolder();
+            var path = await pickPath();
             if (cancellationToken.IsCancellationRequested)
             {
                 IndexMaintenanceDiagnostics = "";
-                PresentIndexBackupResult(new(CacheSnapshotStatus.Cancelled));
+                if (check)
+                    PresentIndexBackupCheck(new(CacheSnapshotCheckStatus.Cancelled));
+                else
+                    PresentIndexBackupResult(new(CacheSnapshotStatus.Cancelled));
                 return;
             }
-            if (folderPath is null)
+            if (path is null)
                 return;
 
             IndexMaintenanceDiagnostics = "";
             IndexMaintenanceProgress = 0;
             IsIndexMaintenanceProgressIndeterminate = true;
-            IndexMaintenanceStatus = LibraryIndexMaintenanceStrings.Get("IndexBackupStarting");
+            IndexMaintenanceStatus = LibraryIndexMaintenanceStrings.Get(
+                check ? "IndexBackupCheckStarting" : "IndexBackupStarting");
             IsIndexMaintenanceRunning = true;
 
-            var result = await Task.Run(() => BackupToFolder(folderPath, cancellationToken));
-            PresentIndexBackupResult(result);
+            if (check)
+                PresentIndexBackupCheck(await Task.Run(() => CacheDatabaseSnapshot.Check(path, cancellationToken)));
+            else
+                PresentIndexBackupResult(await Task.Run(() => BackupToFolder(path, cancellationToken)));
         }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is COMException or IOException or UnauthorizedAccessException or
+            InvalidOperationException or ArgumentException or NotSupportedException or SqliteException)
         {
             IndexMaintenanceDiagnostics = "";
-            PresentIndexBackupResult(new(CacheSnapshotStatus.Failed, Message: exception.Message));
+            if (check)
+                PresentIndexBackupCheck(new(CacheSnapshotCheckStatus.Failed, exception.Message));
+            else
+                PresentIndexBackupResult(new(CacheSnapshotStatus.Failed, Message: exception.Message));
         }
         finally
         {
@@ -425,11 +450,31 @@ public partial class SettingsViewModel : ObservableObject
         }
     }
 
+    private void PresentIndexBackupCheck(CacheSnapshotCheckResult result)
+    {
+        IndexMaintenanceStatus = result.Status switch
+        {
+            CacheSnapshotCheckStatus.Passed => LibraryIndexMaintenanceStrings.Get("IndexBackupCheckPassed"),
+            CacheSnapshotCheckStatus.Cancelled => LibraryIndexMaintenanceStrings.Get("IndexBackupCheckCancelled"),
+            CacheSnapshotCheckStatus.Unfinished => LibraryIndexMaintenanceStrings.Get("IndexBackupCheckUnfinished"),
+            CacheSnapshotCheckStatus.LocalFileRequired => LibraryIndexMaintenanceStrings.Get("IndexBackupCheckLocalFile"),
+            CacheSnapshotCheckStatus.NotStandalone => LibraryIndexMaintenanceStrings.Get("IndexBackupCheckNotStandalone"),
+            CacheSnapshotCheckStatus.InvalidDatabase => LibraryIndexMaintenanceStrings.Get("IndexBackupCheckInvalidDatabase"),
+            CacheSnapshotCheckStatus.UnrecognizedSchema => LibraryIndexMaintenanceStrings.Get("IndexBackupCheckUnrecognizedSchema"),
+            _ => LibraryIndexMaintenanceStrings.Format("IndexBackupCheckFailed", result.Message)
+        };
+        if (result.Status is not (CacheSnapshotCheckStatus.Passed or CacheSnapshotCheckStatus.Cancelled))
+            PhotoLibrarian.Core.Diagnostics.DebugLog.WriteLine($"Index backup check: {IndexMaintenanceStatus}");
+    }
+
     internal Task StopIndexBackupAsync()
     {
         _stoppingIndexBackup = true;
         SaveIndexBackupCommand.Cancel();
-        return SaveIndexBackupCommand.ExecutionTask ?? Task.CompletedTask;
+        CheckIndexBackupCommand.Cancel();
+        return Task.WhenAll(
+            SaveIndexBackupCommand.ExecutionTask ?? Task.CompletedTask,
+            CheckIndexBackupCommand.ExecutionTask ?? Task.CompletedTask);
     }
 
     [RelayCommand]
@@ -437,9 +482,13 @@ public partial class SettingsViewModel : ObservableObject
     {
         if (IsIndexBackupActive)
         {
-            SaveIndexBackupCommand.Cancel();
+            if (_checkingIndexBackup)
+                CheckIndexBackupCommand.Cancel();
+            else
+                SaveIndexBackupCommand.Cancel();
             if (IsIndexMaintenanceRunning)
-                IndexMaintenanceStatus = LibraryIndexMaintenanceStrings.Get("IndexBackupCancelling");
+                IndexMaintenanceStatus = LibraryIndexMaintenanceStrings.Get(
+                    _checkingIndexBackup ? "IndexBackupCheckCancelling" : "IndexBackupCancelling");
             return;
         }
         _indexMaintenanceCancellation?.Cancel();
