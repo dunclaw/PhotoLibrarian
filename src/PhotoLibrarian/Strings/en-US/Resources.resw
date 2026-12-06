@@ -638,6 +638,21 @@ Backup: {3}
   <data name="FuseSaved" xml:space="preserve"><value>Saved Photo Fuse copy: {0}</value></data>
   <data name="FuseTitle" xml:space="preserve"><value>Photo Fuse</value></data>
   <data name="FuseStatusBar.Title" xml:space="preserve"><value>Photo Fuse</value></data>
+  <data name="FuseSelectedMenu" xml:space="preserve"><value>Photo Fuse selected shots...</value></data>
+  <data name="FuseSelectedTitle" xml:space="preserve"><value>Photo Fuse: selected shots</value></data>
+  <data name="FuseSelectedConfirm" xml:space="preserve"><value>Use {0} as the base? Only the other shots in this selection ({1:N0}) will be searched for replacements.</value></data>
+  <data name="FuseSelectedStart" xml:space="preserve"><value>Start Photo Fuse</value></data>
+  <data name="FuseSelectedCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="FuseSelectedStartUnavailable" xml:space="preserve"><value>Return to the photo grid and finish any edits before starting Photo Fuse.</value></data>
+  <data name="FuseSelectedEmpty" xml:space="preserve"><value>No other shots selected. Exit Photo Fuse and select the base and at least one other photo.</value></data>
+  <data name="FuseSelectedUnsupported" xml:space="preserve"><value>{0}: Photo Fuse supports only opaque JPEG and 8-bit PNG stills.</value></data>
+  <data name="FuseSelectedMissing" xml:space="preserve"><value>{0}: The selected file is missing or unavailable.</value></data>
+  <data name="FuseSelectedChanged" xml:space="preserve"><value>{0}: The selected file changed. Refresh the library before fusing.</value></data>
+  <data name="FuseSelectedSearching" xml:space="preserve"><value>Looking for replacements... {0}/{1} selected shots</value></data>
+  <data name="FuseSelectedNoOptions" xml:space="preserve"><value>No aligned faces found in the selected shots for this position.</value></data>
+  <data name="FuseSelectedOptionsGuidance" xml:space="preserve"><value>Choose a face from the selected shots. These are spatial suggestions, not verified identities.</value></data>
+  <data name="FuseSelectedReplacementList" xml:space="preserve"><value>Face replacements from selected shots</value></data>
+  <data name="FuseSelectedDonorNotInSelection" xml:space="preserve"><value>That replacement is not from this Photo Fuse selection. Find shots again.</value></data>
   <data name="FuseFindingFaces" xml:space="preserve"><value>Finding faces in this photo...</value></data>
   <data name="FuseSearching" xml:space="preserve"><value>Looking for replacements... {0}/{1} nearby photos</value></data>
   <data name="FuseNoFaces" xml:space="preserve"><value>No faces found. Use Select region, or Add people tags in the details rail to mark a missed face.</value></data>
@@ -660,7 +675,7 @@ Backup: {3}
   <data name="FuseClosed" xml:space="preserve"><value>Photo Fuse closed. No changes were saved.</value></data>
   <data name="FuseDiscard.Content" xml:space="preserve"><value>Discard and exit</value></data>
   <data name="FuseCancelSave" xml:space="preserve"><value>Cancel save</value></data>
-  <data name="FuseRegionButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Select an area to replace from a nearby shot</value></data>
+  <data name="FuseRegionButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Select an area to replace from another shot</value></data>
   <data name="FuseRegionButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Draw a box, or use arrow keys to move it and Shift plus arrow keys to resize. Press Enter to find shots or Escape to cancel.</value></data>
   <data name="FuseRegionSelect" xml:space="preserve"><value>Select region</value></data>
   <data name="FuseRegionFind" xml:space="preserve"><value>Find shots</value></data>

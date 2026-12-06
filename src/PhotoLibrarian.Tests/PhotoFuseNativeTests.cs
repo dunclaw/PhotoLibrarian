@@ -49,6 +49,64 @@ public sealed class PhotoFuseNativeTests(ITestOutputHelper output) : IDisposable
         }
     }
 
+    [Fact]
+    public async Task SelectedRegionPublishesANativeCopyWithOnlyTheChosenSources()
+    {
+        const int width = 3201, height = 2401;
+        var basePath = Path.Combine(_folder, "base.png");
+        var donorPath = Path.Combine(_folder, "selected.png");
+        var excludedPath = Path.Combine(_folder, "nearby.png");
+        var collision = Path.Combine(_folder, "base - Fused.png");
+        TileCodecFeasibility.Encode(new Pattern(width, height, replace: true), basePath, ProbeImageFormat.Png, Token);
+        TileCodecFeasibility.Encode(new Pattern(width, height), donorPath, ProbeImageFormat.Png, Token);
+        File.Copy(donorPath, excludedPath);
+        File.Copy(basePath, collision);
+        string baseHash = await HashAsync(basePath), donorHash = await HashAsync(donorPath);
+        var basis = IndexedShot(1, basePath);
+        var selected = IndexedShot(2, donorPath);
+        var excluded = IndexedShot(3, excludedPath);
+        using var workspace = new PhotoFuseViewModel((_, _) => Task.FromResult(new List<ImageEntry> { excluded }),
+            (_, _) => Task.FromResult<IReadOnlyList<FaceRegion>>([]), _ => Task.FromResult(new List<FaceRegion>()));
+        await workspace.StartAsync(new PhotoFuseSelection(basis, [selected, basis]));
+        var area = new PhotoFuseArea(Face.X, Face.Y, Face.Width, Face.Height);
+        var donor = Assert.Single(await workspace.FindAreaDonorsAsync(area));
+        Assert.Equal(donorPath, donor.Image.FilePath);
+        await workspace.SelectAreaAsync(area, donor);
+        Assert.True(workspace.HasChanges, workspace.Status);
+        Assert.Throws<IOException>(() => File.Open(donorPath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite));
+        Assert.Equal(1600, workspace.Width);
+        string? saved = await workspace.FinishAsync();
+        Assert.True(saved is not null, workspace.Status);
+        Assert.EndsWith("base - Fused (2).png", saved, StringComparison.Ordinal);
+        using var decoded = new WicTileSource(saved);
+        Assert.Equal(width, decoded.Width);
+        Assert.Equal(height, decoded.Height);
+        int x = (int)((Face.X + Face.Width / 2) * width), y = (int)((Face.Y + Face.Height / 2) * height);
+        var repaired = new byte[4];
+        decoded.Read(new(x, y, 1, 1), repaired, Token);
+        Assert.InRange(Math.Abs(repaired[0] - new Pattern(width, height).Level(x, y, 0)), 0, 1);
+        var xmp = ImageMetadataReader.ReadMetadata(saved).OfType<XmpDirectory>().Single().XmpMeta!;
+        using var sources = JsonDocument.Parse(xmp.GetPropertyString(PhotoFuseSession.ProvenanceNamespace, "Sources"));
+        Assert.Equal(new[] { "base.png", "selected.png" },
+            sources.RootElement.EnumerateArray().Select(source => source.GetProperty("Name").GetString()));
+        Assert.Equal(new[] { baseHash, donorHash },
+            sources.RootElement.EnumerateArray().Select(source => source.GetProperty("Sha256").GetString()));
+        Assert.Equal(baseHash, await HashAsync(basePath));
+        Assert.Equal(baseHash, await HashAsync(collision));
+        Assert.Equal(donorHash, await HashAsync(donorPath));
+        Assert.Equal(donorHash, await HashAsync(excludedPath));
+        AssertNoStagingFiles();
+
+        static ImageEntry IndexedShot(long id, string path)
+        {
+            var file = new FileInfo(path);
+            return new ImageEntry
+            {
+                Id = id, FilePath = path, FileName = file.Name, FileSize = file.Length, DateModified = file.LastWriteTimeUtc
+            };
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -138,7 +138,7 @@ public sealed partial class TopRibbon : UserControl
             ? Visibility.Visible : Visibility.Collapsed;
         CropTools.Visibility = Visibility.Collapsed;
         StraightenTools.Visibility = Visibility.Collapsed;
-        SetContextSubLabel(null);
+        SetContextSubLabel(_photoFuseActive ? PhotoFuseStrings.Get("FuseHint") : null);
     }
 
     public void EnterVideoEditMode()

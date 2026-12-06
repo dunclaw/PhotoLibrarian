@@ -15,6 +15,14 @@ face replacement is aligned and seam-checked separately.
 The search reports progress and incompatible shots; clicking Fuse again cancels a
 search and exits (saving any previously accepted changes).
 
+To limit Fuse to a burst or bracket you chose, select the shots in the photo grid.
+Right-click the selected photo you want as the **base** (or open its menu with
+Shift+F10), choose **Photo Fuse selected shots...**, and confirm the named base.
+Both face and region searches use only the other selected shots, even outside the
+nearby time window. The selection stays fixed until you exit Fuse. Unsupported,
+missing, changed, and incompatible donor shots are skipped; Fuse never fills in
+with nearby photos.
+
 Click a face box to see thumbnails of faces near its registered position in the
 other shots. Proposals must have similar size and lie within 1.25 target-face widths/
 heights of the inverse-mapped center. They are **spatial suggestions, not verified
@@ -38,7 +46,7 @@ together when their blend masks do not overlap.
 The whole drawn box is replaced, with an adaptive feather outside it. Leave room
 around the box for matching textured detail and a clean seam. Regions cannot
 replace a known face on either shot, extend to an image edge, or use a
-questionable alignment. The search uses nearby indexed stills and existing face
+questionable alignment. The search uses the current Fuse scope and existing face
 boxes for donor exclusions; it does not write face tags.
 
 Use the viewer's normal zoom/1:1/pan controls to inspect eyes and seams. Click

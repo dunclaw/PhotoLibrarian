@@ -760,6 +760,142 @@ public sealed class PhotoFuseTests : IDisposable
     }
 
     [Fact]
+    public async Task SelectedFaceAndRegionSearchesUseTheSameFrozenShotsInsteadOfTheTimeWindow()
+    {
+        using var db = new CacheDatabase(Path.Combine(_folder, "selection-index.db"));
+        await db.InitializeAsync();
+        var repo = new ImageRepository(db);
+        DateTime time = new(2026, 11, 8, 12, 0, 0, DateTimeKind.Utc);
+        var basis = Entry(await WriteFrameAsync("base.png", Frame()), 0);
+        var far = Entry(await WriteFrameAsync("selected-later.png", FaceFrame(1)), 0);
+        var near = Entry(await WriteFrameAsync("unselected-nearby.png", FaceFrame(1)), 0);
+        basis.DateTaken = time;
+        far.DateTaken = time.AddHours(3);
+        near.DateTaken = time.AddSeconds(30);
+        foreach (var image in new[] { basis, far, near })
+            image.Id = await repo.UpsertImageAsync(image);
+
+        int nearbySearches = 0;
+        using var workspace = new PhotoFuseViewModel((image, token) =>
+        {
+            nearbySearches++;
+            return repo.GetNearbyBurstAsync(image, TimeSpan.FromMinutes(2), token);
+        }, (image, _) => Task.FromResult<IReadOnlyList<FaceRegion>>([Face(image.Id, image.Id, 80)]),
+            image => Task.FromResult(new List<FaceRegion> { Face(image.Id, image.Id, 80) }));
+        var area = new PhotoFuseArea(258.0 / Size, 258.0 / Size, 48.0 / Size, 48.0 / Size);
+        var chosen = new List<ImageEntry> { far, basis, far };
+        var frozen = new PhotoFuseSelection(basis, chosen);
+        string selectedPath = far.FilePath;
+        chosen.Clear();
+        chosen.AddRange([basis, near]);
+        far.FilePath = near.FilePath;
+
+        await workspace.StartAsync(frozen);
+        var face = Assert.Single(workspace.Faces);
+        Assert.Equal(basis.Id, face.ImageId);
+        Assert.Equal(selectedPath, Assert.Single(workspace.GetReplacements(face)).Image.FilePath);
+        var previousDonor = Assert.Single(await workspace.FindAreaDonorsAsync(area));
+        Assert.Equal(selectedPath, previousDonor.Image.FilePath);
+        await workspace.RefreshFacesAsync();
+        Assert.Equal(selectedPath, Assert.Single(workspace.GetReplacements(Assert.Single(workspace.Faces))).Image.FilePath);
+        await workspace.DiscardAsync();
+
+        await workspace.StartAsync(new PhotoFuseSelection(basis, chosen));
+        Assert.Equal(near.Id, Assert.Single(workspace.GetReplacements(Assert.Single(workspace.Faces))).Image.Id);
+        Assert.Equal(near.Id, Assert.Single(await workspace.FindAreaDonorsAsync(area)).Image.Id);
+        await workspace.SelectAreaAsync(area, previousDonor);
+        Assert.False(workspace.HasChanges);
+        Assert.Contains("not from this Photo Fuse selection", workspace.Status);
+        Assert.Equal(0, nearbySearches);
+        await workspace.DiscardAsync();
+
+        await workspace.StartAsync(basis);
+        Assert.False(workspace.UsesSelectedShots);
+        Assert.Equal(near.Id, Assert.Single(workspace.GetReplacements(Assert.Single(workspace.Faces))).Image.Id);
+        Assert.Equal(near.Id, Assert.Single(await workspace.FindAreaDonorsAsync(area)).Image.Id);
+        Assert.Equal(2, nearbySearches);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EmptySelectedShotsNeverFallBackToNearbyPhotos(bool includeBasis)
+    {
+        var basis = Entry(await WriteFrameAsync("base.png", Frame()), 1);
+        var nearby = Entry(await WriteFrameAsync("nearby.png", FaceFrame(1)), 2);
+        int nearbySearches = 0;
+        using var workspace = new PhotoFuseViewModel((_, _) =>
+        {
+            nearbySearches++;
+            return Task.FromResult(new List<ImageEntry> { nearby });
+        }, (image, _) => Task.FromResult<IReadOnlyList<FaceRegion>>([Face(image.Id, image.Id, 80)]),
+            _ => Task.FromResult(new List<FaceRegion>()));
+        await workspace.StartAsync(new PhotoFuseSelection(basis, includeBasis ? [basis] : []));
+        Assert.Contains("No other shots selected", workspace.Status);
+        Assert.Empty(workspace.Faces);
+        var area = new PhotoFuseArea(0.5, 0.5, 0.15, 0.15);
+        Assert.Empty(await workspace.FindAreaDonorsAsync(area));
+        Assert.Equal(0, nearbySearches);
+        Assert.Null(await workspace.FinishAsync());
+    }
+
+    [Theory]
+    [InlineData("missing.png", "missing or unavailable")]
+    [InlineData("unsupported.mp4", "JPEG and 8-bit PNG")]
+    [InlineData("pending.png", "pending")]
+    public async Task SelectedSearchesReportRejectedShotsAlongsideCompatibleOnes(string name, string reason)
+    {
+        var basis = Entry(await WriteFrameAsync("base.png", Frame()), 1);
+        var donor = Entry(await WriteFrameAsync("clean.png", FaceFrame(1)), 2);
+        string rejectedPath = Path.Combine(_folder, name);
+        if (name == "pending.png")
+        {
+            await WriteFrameAsync(name, FaceFrame(1));
+            await File.WriteAllTextAsync(rejectedPath + ".xmp",
+                """
+                <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+                  <rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:HasCrop="True"/>
+                </rdf:RDF>
+                """, Token);
+        }
+        var rejected = Entry(rejectedPath, 3);
+        using var workspace = new PhotoFuseViewModel((_, _) => Task.FromResult(new List<ImageEntry>()),
+            (photo, _) => Task.FromResult<IReadOnlyList<FaceRegion>>([Face(photo.Id, photo.Id, 80)]),
+            photo => Task.FromResult(new List<FaceRegion> { Face(photo.Id, photo.Id, 80) }));
+
+        await workspace.StartAsync(new PhotoFuseSelection(basis, [basis, donor, rejected]));
+        Assert.Equal(donor.Id, Assert.Single(workspace.GetReplacements(Assert.Single(workspace.Faces))).Image.Id);
+        Assert.Contains(name, workspace.Status);
+        Assert.Contains(reason, workspace.Status, StringComparison.OrdinalIgnoreCase);
+        var area = new PhotoFuseArea(258.0 / Size, 258.0 / Size, 48.0 / Size, 48.0 / Size);
+        Assert.Equal(donor.Id, Assert.Single(await workspace.FindAreaDonorsAsync(area)).Image.Id);
+        Assert.Contains(name, workspace.Status);
+        Assert.Contains(reason, workspace.Status, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ChangedSelectedShotCannotBeAppliedAfterRegionDiscovery()
+    {
+        var basis = Entry(await WriteFrameAsync("base.png", FaceFrame(1)), 1);
+        var donor = Entry(await WriteFrameAsync("donor.png", Frame()), 2);
+        using var workspace = new PhotoFuseViewModel((_, _) => Task.FromResult(new List<ImageEntry>()),
+            (_, _) => Task.FromResult<IReadOnlyList<FaceRegion>>([]), _ => Task.FromResult(new List<FaceRegion>()));
+
+        await workspace.StartAsync(new PhotoFuseSelection(basis, [basis, donor]));
+        var area = new PhotoFuseArea(68.0 / Size, 68.0 / Size, 48.0 / Size, 48.0 / Size);
+        var shot = Assert.Single(await workspace.FindAreaDonorsAsync(area));
+        string altered = await WriteFrameAsync("altered.png", Frame(changed: 2));
+        File.Move(altered, donor.FilePath, overwrite: true);
+        await workspace.SelectAreaAsync(area, shot);
+        Assert.False(workspace.HasChanges);
+        Assert.Contains("changed", workspace.Status, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(await workspace.FindAreaDonorsAsync(area));
+        Assert.Contains("donor.png: The selected file changed", workspace.Status);
+        Assert.Null(await workspace.FinishAsync());
+        Assert.Empty(System.IO.Directory.GetFiles(_folder, "*Fused*"));
+    }
+
+    [Fact]
     public void NineIndependentRegionsAreNotRejectedByAnArbitraryCountCap()
     {
         var basis = Frame();
