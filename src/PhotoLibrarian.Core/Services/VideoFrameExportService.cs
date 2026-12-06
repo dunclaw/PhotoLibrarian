@@ -76,10 +76,14 @@ public static class VideoFrameExportService
             for (int number = 1; ; number++)
             {
                 var suffix = number == 1 ? " - Frame" : $" - Frame ({number})";
-                var output = Path.Combine(outputFolder, $"{stem}{suffix}.png");
+                var candidateStem = stem + suffix;
+                var output = Path.Combine(outputFolder, candidateStem + ".png");
                 token.ThrowIfCancellationRequested();
-                if (Path.Exists(output)) continue;
                 if (!isCurrent()) return new(VideoFrameExportStatus.PlaybackChanged);
+                // Recheck at publication so neither orphan sidecars nor another image share this stem.
+                if (Directory.EnumerateFileSystemEntries(outputFolder, candidateStem + ".*").Any())
+                    continue;
+                token.ThrowIfCancellationRequested();
                 try
                 {
                     File.Move(stage, output, overwrite: false);

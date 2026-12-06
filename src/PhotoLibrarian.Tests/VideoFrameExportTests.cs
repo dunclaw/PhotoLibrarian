@@ -208,6 +208,50 @@ public sealed class VideoFrameExportTests : IDisposable
     }
 
     [Fact]
+    public async Task SkipsOrphanSidecarsAndOtherImagesWithTheSameStem()
+    {
+        await CreateFixtureAsync();
+        string[] existing = ["sequence - Frame.xmp", "sequence - Frame (2).png.xmp", "sequence - Frame (3).jpg"];
+        foreach (var name in existing)
+            File.WriteAllText(Path.Combine(_directory, name), name);
+
+        var result = await SaveAsync(TimeSpan.Zero);
+
+        Assert.Equal(VideoFrameExportStatus.Saved, result.Status);
+        Assert.Equal(Path.Combine(_directory, "sequence - Frame (4).png"), result.FilePath);
+        foreach (var name in existing)
+            Assert.Equal(name, File.ReadAllText(Path.Combine(_directory, name)));
+        Assert.Empty(Directory.GetFiles(_directory, "*.tmp"));
+    }
+
+    [Fact]
+    public async Task SkipsSidecarThatAppearsJustBeforePublication()
+    {
+        await CreateFixtureAsync();
+        var sidecar = Path.Combine(_directory, "sequence - Frame.png.xmp");
+        bool staged = false;
+        bool appeared = false;
+        var result = await SaveAsync(TimeSpan.Zero, () =>
+        {
+            if (!Directory.EnumerateFiles(_directory, "*.tmp").Any()) return true;
+            if (staged && !appeared)
+            {
+                File.WriteAllText(sidecar, "late sidecar");
+                appeared = true;
+            }
+            staged = true;
+            return true;
+        });
+
+        Assert.True(appeared);
+        Assert.Equal(VideoFrameExportStatus.Saved, result.Status);
+        Assert.Equal(Path.Combine(_directory, "sequence - Frame (2).png"), result.FilePath);
+        Assert.Equal("late sidecar", File.ReadAllText(sidecar));
+        Assert.False(File.Exists(Path.Combine(_directory, "sequence - Frame.png")));
+        Assert.Empty(Directory.GetFiles(_directory, "*.tmp"));
+    }
+
+    [Fact]
     public async Task RefusesSourceChangedSincePlaybackOpened()
     {
         await CreateFixtureAsync();
