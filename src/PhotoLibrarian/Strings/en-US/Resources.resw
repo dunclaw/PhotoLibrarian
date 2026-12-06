@@ -695,6 +695,19 @@ Backup: {3}
   <data name="ViewerPlaybackSpeedFiveQuarter.Content" xml:space="preserve"><value>1.25×</value></data>
   <data name="ViewerPlaybackSpeedOneAndHalf.Content" xml:space="preserve"><value>1.5×</value></data>
   <data name="ViewerPlaybackSpeedDouble.Content" xml:space="preserve"><value>2×</value></data>
+  <data name="ViewerSaveVideoFrame.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save frame</value></data>
+  <data name="ViewerSaveVideoFrame.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save the paused video frame as a PNG.</value></data>
+  <data name="VideoFrameSaveLabel" xml:space="preserve"><value>Save frame</value></data>
+  <data name="VideoFramePlaybackChanged" xml:space="preserve"><value>The video or playhead changed. Pause and wait for seeking to finish, then choose Save frame again.</value></data>
+  <data name="VideoFrameSourceChanged" xml:space="preserve"><value>The video file changed on disk. Reopen it before saving a frame.</value></data>
+  <data name="VideoFrameCancelled" xml:space="preserve"><value>Frame save canceled. No image was created.</value></data>
+  <data name="VideoFrameSaving" xml:space="preserve"><value>Saving video frame...</value></data>
+  <data name="VideoFrameNoFrame" xml:space="preserve"><value>No video frame is available at this position.</value></data>
+  <data name="VideoFrameUnsupportedVideo" xml:space="preserve"><value>This video's track or display format does not support saving still frames.</value></data>
+  <data name="VideoFrameUnsupportedColor" xml:space="preserve"><value>This video uses an unsupported color format. Save frame supports standard SDR video only.</value></data>
+  <data name="VideoFrameSaved" xml:space="preserve"><value>Saved video frame: {0}</value></data>
+  <data name="VideoFrameIndexFailed" xml:space="preserve"><value>Saved the frame at {0}, but the library could not be refreshed: {1}</value></data>
+  <data name="VideoFrameFailed" xml:space="preserve"><value>Could not save the video frame: {0}</value></data>
   <data name="VideoEditRotateLeft.Label" xml:space="preserve"><value>Rotate left</value></data>
   <data name="VideoEditRotateLeft.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Rotate 90 degrees counterclockwise</value></data>
   <data name="VideoEditResetRotation.Label" xml:space="preserve"><value>0°</value></data>

@@ -1544,7 +1544,7 @@ public sealed partial class ImageEditorView : UserControl
             {
                 try
                 {
-                    await main.IndexRawDerivativeAsync(result.FilePath);
+                    await main.IndexDerivativeAsync(result.FilePath);
                 }
                 catch (Exception ex)
                 {
