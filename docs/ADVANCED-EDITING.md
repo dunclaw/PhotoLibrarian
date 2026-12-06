@@ -276,6 +276,11 @@ not resize or reframe the mask. Cropping retains the pending recipe and
 re-centers the mask in the new frame; it does not bake the prior vignette.
 Format padding around rotated content is composited separately from the
 photo's pixels, as before.
+When rotation or frame placement lands between pixels, the draw pass renders
+to a temporary output-sized GPU target before applying Vignette. This
+preserves the normal draw's exact alpha coverage at partially transparent
+edges, including on the Direct2D software renderer. Pixel-aligned frames
+do not need the extra target.
 
 The editor, comparison and histogram, recipe thumbnails, and viewer and copy
 rendering share this graph; active vignette thumbnails retain the original

@@ -127,12 +127,13 @@ public sealed class ImageRenderParityTests : IDisposable
     }
 
     [Theory]
-    [InlineData(0, 1, false)]
-    [InlineData(90, 6, false)]
-    [InlineData(270, 8, false)]
-    [InlineData(13, 1, true)]
+    [InlineData(0, 1, false, false)]
+    [InlineData(90, 6, false, false)]
+    [InlineData(270, 8, false, false)]
+    [InlineData(13, 1, true, false)]
+    [InlineData(13, 1, true, true)]
     public async Task VignetteUsesTheFinalOutputPixelGrid(
-        double angle, ushort orientation, bool bakeCrop)
+        double angle, ushort orientation, bool bakeCrop, bool softwareRenderer)
     {
         var jpeg = orientation != 1;
         var path = Path.Combine(_directory, jpeg ? "vignette.jpg" : "vignette.png");
@@ -149,7 +150,7 @@ public sealed class ImageRenderParityTests : IDisposable
         recipe.Crop = new CropRect { Left = 0.25, Top = 0.25, Width = 0.5, Height = 0.5 };
         recipe.Vignette = settings;
 
-        using var device = CreateGraphicsDevice();
+        using var device = new CanvasDevice(forceSoftwareRenderer: softwareRenderer);
         using var source = await ImageEditRenderer.LoadOrientedAsync(device, path);
         var neutral = await ImageEditRenderer.RenderToPixelsAsync(device, path, baseline, cancellationToken: token);
         var edited = await ImageEditRenderer.RenderToPixelsAsync(device, path, recipe, cancellationToken: token);
@@ -173,20 +174,23 @@ public sealed class ImageRenderParityTests : IDisposable
             Assert.Equal(edited.Pixels, comparison.GetPixelBytes());
         }
 
-        // Reduction uses the production gallery decode/render path and the same fitted draw.
-        const int thumbnailSize = 43;
-        var thumbnail = await EffectThumbnailSession.RenderRecipeThumbnailAsync(path, recipe, thumbnailSize, token);
-        var sourceSize = new Vector2(source.SizeInPixels.Width, source.SizeInPixels.Height);
-        var extent = EditEffectGraph.ComputeOutputExtent(sourceSize.X, sourceSize.Y, angle);
-        var scale = thumbnailSize / Math.Max(outputSize.X, outputSize.Y);
-        using var fitted = new CanvasRenderTarget(device, thumbnail.Width, thumbnail.Height, 96);
-        using (var session = fitted.CreateDrawingSession())
+        // Compare thumbnails to a fitted draw on the same backend. The gallery uses the default device.
+        if (!softwareRenderer)
         {
-            session.Clear(ImageEditRenderer.GetBackgroundColor(path));
-            ImageEditRenderPass.Draw(session, source, recipe, sourceSize,
-                Matrix3x2.CreateTranslation(extent.Offset) * Matrix3x2.CreateScale(scale));
+            const int thumbnailSize = 43;
+            var thumbnail = await EffectThumbnailSession.RenderRecipeThumbnailAsync(path, recipe, thumbnailSize, token);
+            var sourceSize = new Vector2(source.SizeInPixels.Width, source.SizeInPixels.Height);
+            var extent = EditEffectGraph.ComputeOutputExtent(sourceSize.X, sourceSize.Y, angle);
+            var scale = thumbnailSize / Math.Max(outputSize.X, outputSize.Y);
+            using var fitted = new CanvasRenderTarget(device, thumbnail.Width, thumbnail.Height, 96);
+            using (var session = fitted.CreateDrawingSession())
+            {
+                session.Clear(ImageEditRenderer.GetBackgroundColor(path));
+                ImageEditRenderPass.Draw(session, source, recipe, sourceSize,
+                    Matrix3x2.CreateTranslation(extent.Offset) * Matrix3x2.CreateScale(scale));
+            }
+            Assert.Equal(fitted.GetPixelBytes(), thumbnail.Pixels);
         }
-        Assert.Equal(fitted.GetPixelBytes(), thumbnail.Pixels);
         Assert.Equal(file, await File.ReadAllBytesAsync(path, token));
     }
 
@@ -208,7 +212,8 @@ public sealed class ImageRenderParityTests : IDisposable
                 neutral.Pixels[i], neutral.Pixels[i + 3]) / 255f;
             Assert.True(PostCropEffectReference.TryEvaluate(input, reference, edited.Width, edited.Height,
                 x + 0.5, y + 0.5, 1, 1, out var expected, out var error), error);
-            Assert.Equal(neutral.Pixels[i + 3], edited.Pixels[i + 3]);
+            Assert.True(neutral.Pixels[i + 3] == edited.Pixels[i + 3],
+                $"Output pixel ({x}, {y}) alpha changed from {neutral.Pixels[i + 3]} to {edited.Pixels[i + 3]}.");
             Assert.InRange(Math.Abs(edited.Pixels[i] - Math.Round(expected.Z * 255)), 0, 1);
             Assert.InRange(Math.Abs(edited.Pixels[i + 1] - Math.Round(expected.Y * 255)), 0, 1);
             Assert.InRange(Math.Abs(edited.Pixels[i + 2] - Math.Round(expected.X * 255)), 0, 1);
