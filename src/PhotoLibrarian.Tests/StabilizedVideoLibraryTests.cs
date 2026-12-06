@@ -288,7 +288,7 @@ public sealed class StabilizedVideoLibraryTests
                 new PhotoLibrarian.Services.GridLayoutSettingsStore(Path.Combine(Root, "grid-layout.json")));
         }
 
-        public static async Task<LibraryFixture> CreateAsync()
+        public static async Task<LibraryFixture> CreateAsync(bool monitorFileChanges = true)
         {
             var result = new LibraryFixture();
             await result._database.InitializeAsync();
@@ -299,7 +299,9 @@ public sealed class StabilizedVideoLibraryTests
                 command.Parameters.AddWithValue("$path", result.Photos);
                 await command.ExecuteNonQueryAsync();
             }
-            await result.Main.FolderNav.LoadWatchedFoldersAsync();
+            // Tests that seed metadata themselves can use explicit indexing without background file reads.
+            if (monitorFileChanges)
+                await result.Main.FolderNav.LoadWatchedFoldersAsync();
             await result.Main.PauseFaceDetectionAsync();
             return result;
         }
