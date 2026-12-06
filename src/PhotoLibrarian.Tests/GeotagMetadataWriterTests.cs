@@ -46,6 +46,45 @@ public sealed class GeotagMetadataWriterTests : IDisposable
         Assert.Equal("", MetadataPanelViewModel.FormatGpsCoordinates([image, other]));
     }
 
+    [Fact]
+    public void CopyLocationUsesOnlyValidLoadedMetadataFromOneCurrentPhoto()
+    {
+        var panel = new MetadataPanelViewModel();
+        var photo = new ImageEntry { FilePath = "copy.jpg", FileName = "copy.jpg" };
+        panel.ShowMetadata(photo);
+        var revision = panel.GeotagSelectionRevision;
+        panel.GpsLatitude = "10";
+        panel.GpsLongitude = "20";
+        Assert.False(panel.TryCopyGeotag(revision));
+        Assert.Null(panel.CopiedGeotag);
+
+        var loaded = new ImageEntry
+        {
+            FilePath = photo.FilePath, FileName = photo.FileName,
+            GpsLatitude = 12.123456789, GpsLongitude = -98.987654321
+        };
+        panel.ShowMetadata(loaded);
+        Assert.True(panel.TryCopyGeotag(revision));
+        var point = new GeoCoordinate(12.123456789, -98.987654321);
+        Assert.Equal(point, panel.CopiedGeotag);
+
+        var invalid = new ImageEntry
+        {
+            FilePath = "invalid.jpg", FileName = "invalid.jpg",
+            GpsLatitude = double.NaN, GpsLongitude = point.Longitude
+        };
+        panel.ShowMetadata([loaded, invalid]);
+        Assert.False(panel.TryCopyGeotag(panel.GeotagSelectionRevision));
+        panel.ShowMetadata(invalid);
+        Assert.False(panel.TryCopyGeotag(panel.GeotagSelectionRevision));
+
+        panel.ShowMetadata(loaded);
+        Assert.False(panel.TryCopyGeotag(revision));
+        panel.Clear();
+        Assert.Equal(point, panel.CopiedGeotag);
+        Assert.Null(new MetadataPanelViewModel().CopiedGeotag);
+    }
+
     [Theory]
     [InlineData(-91, 0, "latitude")]
     [InlineData(91, 0, "latitude")]

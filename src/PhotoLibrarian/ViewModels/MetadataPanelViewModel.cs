@@ -1069,10 +1069,36 @@ public partial class MetadataPanelViewModel : ObservableObject
         return true;
     }
 
-    internal async Task<GeotagBatchResult?> SetGeotagForSelectionAsync(
-        GeoCoordinate coordinate, long selectionRevision)
+    internal GeoCoordinate? CopiedGeotag { get; private set; }
+
+    internal bool CanCopyGeotag(long selectionRevision) =>
+        TryGetCopyableGeotag(selectionRevision, out _);
+
+    internal bool TryCopyGeotag(long selectionRevision)
     {
-        if (selectionRevision != GeotagSelectionRevision ||
+        if (!TryGetCopyableGeotag(selectionRevision, out var coordinate))
+            return false;
+
+        CopiedGeotag = coordinate;
+        return true;
+    }
+
+    private bool TryGetCopyableGeotag(long selectionRevision, out GeoCoordinate coordinate)
+    {
+        coordinate = default;
+        if (_isStopping || selectionRevision != GeotagSelectionRevision || _entries.Count != 1)
+            return false;
+
+        var photo = _entries[0];
+        return photo.MediaType == Core.Models.MediaType.Image &&
+            photo.GpsLatitude is double latitude && photo.GpsLongitude is double longitude &&
+            GeoCoordinate.TryCreate(latitude, longitude, out coordinate);
+    }
+
+    internal async Task<GeotagBatchResult?> SetGeotagForSelectionAsync(
+        GeoCoordinate? approvedPoint, long selectionRevision)
+    {
+        if (approvedPoint is not { } coordinate || selectionRevision != GeotagSelectionRevision ||
             _isStopping || _entries.Count == 0 || !CanEditGeotag || _geotagEditor is null)
             return null;
 
