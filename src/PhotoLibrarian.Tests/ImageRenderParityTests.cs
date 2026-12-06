@@ -127,6 +127,173 @@ public sealed class ImageRenderParityTests : IDisposable
     }
 
     [Theory]
+    [InlineData(0, 1, false)]
+    [InlineData(90, 6, false)]
+    [InlineData(270, 8, false)]
+    [InlineData(13, 1, true)]
+    public async Task VignetteUsesTheFinalOutputPixelGrid(
+        double angle, ushort orientation, bool bakeCrop)
+    {
+        var jpeg = orientation != 1;
+        var path = Path.Combine(_directory, jpeg ? "vignette.jpg" : "vignette.png");
+        var token = TestContext.Current.CancellationToken;
+        await RenderQualityFixtures.WriteImageAsync(path, 128, 80,
+            RenderQualityFixtures.CreatePixels(RenderQualityFixtureKind.Gradient, 128, 80, alpha: !jpeg),
+            orientation: orientation, jpeg: jpeg);
+        if (bakeCrop)
+            await CropService.CropImageAsync(path, new BitmapBounds { X = 21, Y = 7, Width = 88, Height = 60 });
+        var file = await File.ReadAllBytesAsync(path, token);
+        var settings = new VignetteSettings { Amount = -0.8, Feather = 0.72, Roundness = 0.25, HighlightPriority = 0.38 };
+        var baseline = new EditParameters { RotationAngle = angle, Contrast = 0.15 };
+        var recipe = baseline.Clone();
+        recipe.Crop = new CropRect { Left = 0.25, Top = 0.25, Width = 0.5, Height = 0.5 };
+        recipe.Vignette = settings;
+
+        using var device = CreateGraphicsDevice();
+        using var source = await ImageEditRenderer.LoadOrientedAsync(device, path);
+        var neutral = await ImageEditRenderer.RenderToPixelsAsync(device, path, baseline, cancellationToken: token);
+        var edited = await ImageEditRenderer.RenderToPixelsAsync(device, path, recipe, cancellationToken: token);
+        Assert.Equal((neutral.Width, neutral.Height), (edited.Width, edited.Height));
+        Assert.False(neutral.Pixels.AsSpan().SequenceEqual(edited.Pixels));
+        AssertVignetteMatchesReference(neutral, edited, settings);
+        var zeroAmount = recipe.Clone();
+        zeroAmount.Vignette = settings with { Amount = 0 };
+        var bypass = await ImageEditRenderer.RenderToPixelsAsync(device, path, zeroAmount, cancellationToken: token);
+        Assert.Equal(neutral.Pixels, bypass.Pixels);
+
+        var outputSize = new Vector2(edited.Width, edited.Height);
+        using (var comparison = new CanvasRenderTarget(device, edited.Width, edited.Height, 96))
+        {
+            using (var session = comparison.CreateDrawingSession())
+            {
+                session.Clear(ImageEditRenderer.GetBackgroundColor(path));
+                EditorComparisonRenderer.Draw(session, source, source, recipe, EditorComparisonMode.After,
+                    new EditorViewport(), outputSize, 0.5f);
+            }
+            Assert.Equal(edited.Pixels, comparison.GetPixelBytes());
+        }
+
+        // Reduction uses the production gallery decode/render path and the same fitted draw.
+        const int thumbnailSize = 43;
+        var thumbnail = await EffectThumbnailSession.RenderRecipeThumbnailAsync(path, recipe, thumbnailSize, token);
+        var sourceSize = new Vector2(source.SizeInPixels.Width, source.SizeInPixels.Height);
+        var extent = EditEffectGraph.ComputeOutputExtent(sourceSize.X, sourceSize.Y, angle);
+        var scale = thumbnailSize / Math.Max(outputSize.X, outputSize.Y);
+        using var fitted = new CanvasRenderTarget(device, thumbnail.Width, thumbnail.Height, 96);
+        using (var session = fitted.CreateDrawingSession())
+        {
+            session.Clear(ImageEditRenderer.GetBackgroundColor(path));
+            ImageEditRenderPass.Draw(session, source, recipe, sourceSize,
+                Matrix3x2.CreateTranslation(extent.Offset) * Matrix3x2.CreateScale(scale));
+        }
+        Assert.Equal(fitted.GetPixelBytes(), thumbnail.Pixels);
+        Assert.Equal(file, await File.ReadAllBytesAsync(path, token));
+    }
+
+    private static void AssertVignetteMatchesReference(
+        ImageEditRenderer.RenderedPixels neutral, ImageEditRenderer.RenderedPixels edited, VignetteSettings settings)
+    {
+        var reference = new PostCropEffectSettings
+        {
+            VignetteAmount = settings.Amount,
+            Feather = settings.Feather,
+            Roundness = settings.Roundness,
+            HighlightPriority = settings.HighlightPriority
+        };
+        for (var y = 0; y < edited.Height; y++)
+        for (var x = 0; x < edited.Width; x++)
+        {
+            var i = (int)(y * edited.Width + x) * 4;
+            var input = new Vector4(neutral.Pixels[i + 2], neutral.Pixels[i + 1],
+                neutral.Pixels[i], neutral.Pixels[i + 3]) / 255f;
+            Assert.True(PostCropEffectReference.TryEvaluate(input, reference, edited.Width, edited.Height,
+                x + 0.5, y + 0.5, 1, 1, out var expected, out var error), error);
+            Assert.Equal(neutral.Pixels[i + 3], edited.Pixels[i + 3]);
+            Assert.InRange(Math.Abs(edited.Pixels[i] - Math.Round(expected.Z * 255)), 0, 1);
+            Assert.InRange(Math.Abs(edited.Pixels[i + 1] - Math.Round(expected.Y * 255)), 0, 1);
+            Assert.InRange(Math.Abs(edited.Pixels[i + 2] - Math.Round(expected.X * 255)), 0, 1);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task VignetteRecipeThumbnailsAndExportHonorTheEmbeddedRecipe(bool jpeg)
+    {
+        var path = Path.Combine(_directory, jpeg ? "portable.jpg" : "portable.png");
+        var token = TestContext.Current.CancellationToken;
+        await RenderQualityFixtures.WriteImageAsync(path, 128, 80,
+            RenderQualityFixtures.CreatePixels(RenderQualityFixtureKind.Gradient, 128, 80), jpeg: jpeg);
+        await MetadataWriterService.WriteCaptionAsync(path, "Keep this caption");
+        using var device = CreateGraphicsDevice();
+        using var original = await ImageEditRenderer.LoadOrientedAsync(device, path);
+        var recipe = new EditParameters
+        {
+            Exposure = 0.1,
+            RotationAngle = 90,
+            Vignette = new() { Amount = 0.75, Feather = 1, Roundness = 0.6, HighlightPriority = 0.9 }
+        };
+        await ImageEditService.WritePendingRecipeAsync(path, recipe, token);
+        Assert.False(File.Exists(Path.ChangeExtension(path, ".xmp")));
+        var stored = ImageEditService.ReadEditParameters(path);
+        Assert.True(EditRecipeComposer.ContentEquals(recipe, stored));
+        Assert.Equal("Keep this caption", new MetadataReaderService().ReadMetadata(path).Caption);
+        using var afterWrite = await ImageEditRenderer.LoadOrientedAsync(device, path);
+        Assert.Equal(original.GetPixelBytes(), afterWrite.GetPixelBytes());
+        var published = await File.ReadAllBytesAsync(path, token);
+
+        var expected = await ViewerEffectService.RenderAsync(path, stored, token);
+        using var previewSession = new EditRecipePreviewSession();
+        var preset = Assert.IsType<EditRecipePreview>(await previewSession.RequestAsync(path, stored));
+        Assert.Equal(expected.Pixels, preset.Pixels);
+        var thumbnailPng = await RecipeThumbnailService.GetThumbnailStreamAsync(path, 43, token);
+        Assert.NotNull(thumbnailPng);
+        using var stream = new InMemoryRandomAccessStream();
+        await stream.WriteAsync(thumbnailPng.AsBuffer()).AsTask(token);
+        stream.Seek(0);
+        var thumbnail = await BitmapDecoder.CreateAsync(stream).AsTask(token);
+        var pixels = await thumbnail.GetPixelDataAsync().AsTask(token);
+        var reduced = await EffectThumbnailSession.RenderRecipeThumbnailAsync(path, recipe, 43, token);
+        Assert.Equal(reduced.Pixels, pixels.DetachPixelData());
+
+        var unsupported = await ImageExportService.ExportAsync([path], _directory, new(), cancellationToken: token);
+        Assert.Empty(unsupported.ExportedPaths);
+        Assert.Contains("vignette", Assert.Single(unsupported.Failures).Message);
+        var rendered = false;
+        var exported = await ImageExportService.ExportAsync([path], _directory,
+            new ImageExportOptions { Size = 43, Quality = 100 }, cancellationToken: token,
+            renderRecipe: async (source, pending, ct) =>
+            {
+                Assert.Equal(recipe.Vignette, pending.Vignette);
+                var preview = await ViewerEffectService.RenderAsync(source, pending, ct);
+                Assert.Equal(expected.Pixels, preview.Pixels);
+                rendered = true;
+                return new(preview.Width, preview.Height, preview.Pixels);
+            });
+        Assert.True(rendered);
+        Assert.Empty(exported.Failures);
+        Assert.Equal(((uint)reduced.Width, (uint)reduced.Height),
+            await WicTestImage.ReadSizeAsync(Assert.Single(exported.ExportedPaths)));
+        Assert.Equal(published, await File.ReadAllBytesAsync(path, token));
+    }
+
+    [Theory]
+    [InlineData(".dng")]
+    [InlineData(".tiff")]
+    [InlineData(".bmp")]
+    public async Task UnsupportedFormatsCannotPersistAVignette(string extension)
+    {
+        var path = Path.Combine(_directory, "excluded" + extension);
+        var token = TestContext.Current.CancellationToken;
+        byte[] bytes = [1, 2, 3, 4];
+        await File.WriteAllBytesAsync(path, bytes, token);
+        var recipe = new EditParameters { Vignette = new() { Amount = -0.5 } };
+        await Assert.ThrowsAsync<NotSupportedException>(() => ImageEditService.WritePendingRecipeAsync(path, recipe, token));
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(path, token));
+        Assert.False(File.Exists(Path.ChangeExtension(path, ".xmp")));
+    }
+
+    [Theory]
     [InlineData(true, 0, 88, 88, 60)]
     [InlineData(true, 0, 44, 44, 30)]
     [InlineData(false, 90, 128, 80, 128)]

@@ -30,6 +30,7 @@ public partial class ImageEditorViewModel : ObservableObject
     private ToneCurves _toneCurves = new();
     private ColorAdjustments _colorAdjustments = new();
     private MonochromeMix _monochromeMix = new();
+    internal VignetteSettings Vignette { get; private set; } = new();
     private CancellationTokenSource? _rawExport;
     private List<ImageEntry> _images = [];
     private int _openVersion;
@@ -136,6 +137,8 @@ public partial class ImageEditorViewModel : ObservableObject
     public bool CanRedo => IsOpen && !IsBusy && _redoHistory.Count > 0;
     public bool CanEditMonochromeMix =>
         IsOpen && !IsBusy && !IsRawPreview && Effect == PhotoEffect.BlackAndWhite;
+    internal bool CanEditVignette => IsOpen && !IsBusy && ImagePath is { } path &&
+        ImageEditService.SupportsVignetteRecipe(path);
 
     partial void OnIsSavingChanged(bool value) => NotifyHistoryChanged();
     partial void OnIsOpenChanged(bool value) => NotifyHistoryChanged();
@@ -361,9 +364,10 @@ public partial class ImageEditorViewModel : ObservableObject
         var parameters = GetCurrentParameters();
         var keepSourceDetail = parameters.Dehaze != 0 || parameters.Texture != 0 ||
             _baseline.Dehaze != 0 || _baseline.Texture != 0;
+        var keepVignette = !parameters.Vignette.IsDefault || !_baseline.Vignette.IsDefault;
         if (!parameters.HasAdjustments && _baseline.ToneCurves.IsDefault &&
             _baseline.ColorAdjustments.IsDefault && _baseline.MonochromeMix.IsDefault &&
-            _baseline.Effect != PhotoEffect.BlackAndWhite && !keepSourceDetail) return false;
+            _baseline.Effect != PhotoEffect.BlackAndWhite && !keepSourceDetail && !keepVignette) return false;
 
         IsSaving = true;
         try
@@ -372,11 +376,11 @@ public partial class ImageEditorViewModel : ObservableObject
                 !parameters.ColorAdjustments.IsDefault || !_baseline.ColorAdjustments.IsDefault ||
                 !parameters.MonochromeMix.IsDefault || !_baseline.MonochromeMix.IsDefault ||
                 parameters.Effect == PhotoEffect.BlackAndWhite ||
-                _baseline.Effect == PhotoEffect.BlackAndWhite || keepSourceDetail)
+                _baseline.Effect == PhotoEffect.BlackAndWhite || keepSourceDetail || keepVignette)
             {
                 if (PersistEditAsync is not null)
                 {
-                    var kept = await PersistEditAsync(keepSourceDetail ? "adjustment recipe" : "color recipe",
+                    var kept = await PersistEditAsync(keepSourceDetail || keepVignette ? "adjustment recipe" : "color recipe",
                         _currentEntry.FilePath, _openedIdentity,
                         copy => ImageEditService.WritePendingRecipeAsync(copy, parameters));
                     if (!kept) return false;
@@ -445,6 +449,7 @@ public partial class ImageEditorViewModel : ObservableObject
         ToneCurves = _toneCurves.Clone(),
         ColorAdjustments = _colorAdjustments.Clone(),
         MonochromeMix = _monochromeMix.Clone(),
+        Vignette = Vignette,
         RotationAngle = RotationAngle,
         Crop = _crop?.Clone(),
         RetouchStrokes = _retouchStrokes.Select(stroke => stroke.Copy()).ToList()
@@ -489,6 +494,14 @@ public partial class ImageEditorViewModel : ObservableObject
         if (_monochromeMix.ContentEquals(mix)) return;
         _monochromeMix = mix.Clone();
         OnParameterChanged(label);
+    }
+
+    internal void SetVignette(VignetteSettings settings)
+    {
+        if (!CanEditVignette || settings == Vignette) return;
+        settings.Validate();
+        Vignette = settings;
+        OnParameterChanged(EditorEffectStrings.Get("EditGroupVignette"));
     }
 
     public async Task<bool> KeepRawPreviewRecipeAsync()
@@ -645,6 +658,7 @@ public partial class ImageEditorViewModel : ObservableObject
         _toneCurves = p.ToneCurves.Clone();
         _colorAdjustments = p.ColorAdjustments.Clone();
         _monochromeMix = p.MonochromeMix.Clone();
+        Vignette = p.Vignette;
         _crop = p.Crop?.Clone();
         Brightness = p.Brightness;
         Contrast = p.Contrast;
@@ -816,6 +830,7 @@ public partial class ImageEditorViewModel : ObservableObject
         CropEqual(a.Crop, b.Crop) && a.ToneCurves.ContentEquals(b.ToneCurves) &&
         a.ColorAdjustments.ContentEquals(b.ColorAdjustments) &&
         a.MonochromeMix.ContentEquals(b.MonochromeMix) &&
+        a.Vignette == b.Vignette &&
         RetouchStroke.SequenceEqual(a.RetouchStrokes, b.RetouchStrokes);
 
     private static bool CropEqual(CropRect? a, CropRect? b) =>

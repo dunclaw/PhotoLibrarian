@@ -155,7 +155,7 @@ public partial class App
 
             var groupDialogTask = EditSettingGroupDialog.ShowAsync(
                 viewer.XamlRoot, viewer.ActualTheme, "Save synthetic preset",
-                EditSettingGroup.All, includeName: true);
+                EditSettingGroup.All | EditSettingGroup.Vignette, includeName: true);
             await UntilAsync(() => FindOpenContentDialog() is not null &&
                 FindDialogControl("EditPresetName") is not null);
             var groupDialog = FindOpenContentDialog()!;

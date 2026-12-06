@@ -49,6 +49,7 @@ public sealed class EditParameters
     public ToneCurves ToneCurves { get; set; } = new();
     public ColorAdjustments ColorAdjustments { get; set; } = new();
     public MonochromeMix MonochromeMix { get; set; } = new();
+    public VignetteSettings Vignette { get; set; } = new();
 
     // Crop & Rotation
     public double RotationAngle { get; set; }
@@ -64,7 +65,7 @@ public sealed class EditParameters
         UnsharpMaskRadius != 1.0 || UnsharpMaskThreshold != 0.02 ||
         BlackPoint != 0 || WhitePoint != 1.0 || Midtones != 0.5 || !ToneCurves.IsDefault ||
         !ColorAdjustments.IsDefault ||
-        !MonochromeMix.IsDefault ||
+        !MonochromeMix.IsDefault || !Vignette.IsDefault ||
         RotationAngle != 0 || Crop is not null || RetouchStrokes.Count != 0;
 
     public EditParameters Clone() => new()
@@ -95,6 +96,7 @@ public sealed class EditParameters
         ToneCurves = ToneCurves.Clone(),
         ColorAdjustments = ColorAdjustments.Clone(),
         MonochromeMix = MonochromeMix.Clone(),
+        Vignette = Vignette,
         RotationAngle = RotationAngle,
         Crop = Crop?.Clone(),
         RetouchStrokes = RetouchStrokes.Select(stroke => stroke.Copy()).ToList()
@@ -118,6 +120,7 @@ public sealed class EditParameters
         ToneCurves = new();
         ColorAdjustments = new();
         MonochromeMix = new();
+        Vignette = new();
         RotationAngle = 0;
         Crop = null;
         RetouchStrokes.Clear();

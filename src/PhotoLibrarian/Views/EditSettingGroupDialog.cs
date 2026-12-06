@@ -20,6 +20,7 @@ internal static class EditSettingGroupDialog
         EditSettingGroup.Detail,
         EditSettingGroup.ToneCurves,
         EditSettingGroup.ColorAdjustments,
+        EditSettingGroup.Vignette,
         EditSettingGroup.Geometry,
         EditSettingGroup.Retouch,
         EditSettingGroup.RawDevelopment
@@ -28,7 +29,8 @@ internal static class EditSettingGroupDialog
     internal static EditSettingGroup AvailableForPhoto(string path) =>
         RawToneMappingService.IsRaw(path)
             ? EditSettingGroup.All
-            : EditSettingGroup.All & ~EditSettingGroup.RawDevelopment;
+            : (EditSettingGroup.All & ~EditSettingGroup.RawDevelopment) |
+                (ImageEditService.SupportsVignetteRecipe(path) ? EditSettingGroup.Vignette : EditSettingGroup.None);
 
     internal static async Task<EditSettingGroupDialogResult?> ShowAsync(
         XamlRoot root,

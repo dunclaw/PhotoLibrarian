@@ -720,6 +720,7 @@ public partial class ImageGridViewModel : ObservableObject
     
     private async Task LoadSingleThumbnailAsync(ImageThumbnailViewModel vm, CancellationToken ct)
     {
+        var version = vm.ThumbnailVersion;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         var loadToken = timeout.Token;
@@ -737,7 +738,7 @@ public partial class ImageGridViewModel : ObservableObject
                 }
                 
                 // Load thumbnail stream on background thread
-                var streamBytes = await WindowsThumbnailService.GetThumbnailStreamAsync(vm.Entry.FilePath, 180, loadToken)
+                var streamBytes = await RecipeThumbnailService.GetThumbnailStreamAsync(vm.Entry.FilePath, 180, loadToken)
                     .WaitAsync(loadToken);
                 DebugLog.WriteLine($"[LOAD] Got {streamBytes?.Length ?? 0} bytes for {vm.Entry.FileName}");
                 
@@ -755,7 +756,7 @@ public partial class ImageGridViewModel : ObservableObject
                     {
                         try
                         {
-                            if (!loadToken.IsCancellationRequested)
+                            if (!loadToken.IsCancellationRequested && version == vm.ThumbnailVersion)
                             {
                                 DebugLog.WriteLine($"[LOAD] Creating BitmapImage for {vm.Entry.FileName}");
                                 // Create BitmapImage on UI thread
@@ -767,7 +768,7 @@ public partial class ImageGridViewModel : ObservableObject
                                 
                                 DebugLog.WriteLine($"[LOAD] Setting Thumbnail directly for {vm.Entry.FileName}");
                                 // Apply directly - no buffer/flush needed with custom virtualization
-                                if (!loadToken.IsCancellationRequested)
+                                if (!loadToken.IsCancellationRequested && version == vm.ThumbnailVersion)
                                 {
                                     vm.Thumbnail = bitmapImage;
                                     vm.IsLoading = false;
@@ -805,9 +806,14 @@ public partial class ImageGridViewModel : ObservableObject
             // Observable WinUI-bound state must also finish on the UI thread on cancellation/timeout.
             var dispatcher = App.MainWindow?.DispatcherQueue;
             if (dispatcher?.HasThreadAccess == true)
-                vm.IsLoading = false;
-            else if (dispatcher?.TryEnqueue(() => vm.IsLoading = false) != true)
+                FinishLoading();
+            else if (dispatcher?.TryEnqueue(FinishLoading) != true)
                 DebugLog.WriteLine($"[LOAD] Could not finish thumbnail state for {vm.FileName}: UI dispatcher unavailable.");
+        }
+
+        void FinishLoading()
+        {
+            if (version == vm.ThumbnailVersion) vm.IsLoading = false;
         }
     }
 

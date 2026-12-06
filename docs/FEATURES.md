@@ -218,6 +218,21 @@ the same full-resolution graph; zoom only scales its result. Image dimensions
 and alpha are unchanged by denoising. Undo/redo, Reset, pending XMP edits, and
 the existing original-backup/save flow include the new amount.
 
+### Vignette
+
+In **Adjust > Vignette**, use a negative **Amount** to darken the edges or a
+positive amount to brighten them. Zero leaves the image unchanged.
+**Feather** softens the falloff, **Roundness** shifts the shape from an ellipse
+fitted to the photo toward a circle, and **Highlight priority** protects bright
+areas when darkening. Vignette uses the final cropped and rotated frame; zoom
+and comparison dividers do not change its position.
+
+Vignette is available on `.jpg`, `.jpeg` and `.png` photos. It is a reversible,
+embedded recipe, not a change to the source pixels. You can transfer it as a
+separate preset or edit group, and resized and shared copies render the effect
+into their pixels. Formats outside that list, including RAW, TIFF and BMP,
+cannot receive the Vignette group.
+
 ### Sharing and email
 
 Select still photos and use **Share selected photos** in the grid toolbar, or

@@ -11,7 +11,7 @@ public sealed record EditRecipeComposition(
 /// <summary>Copies selected edit groups and composes their continuous values at a chosen amount.</summary>
 public static class EditRecipeComposer
 {
-    private const EditSettingGroup AllGroups = EditSettingGroup.All;
+    private const EditSettingGroup AllGroups = EditSettingGroup.All | EditSettingGroup.Vignette;
 
     public static EditRecipeComposition Compose(
         EditParameters current,
@@ -19,7 +19,27 @@ public static class EditRecipeComposer
         EditSettingGroup groups,
         int amountPercent,
         bool isRawTarget,
-        bool sameSource)
+        bool sameSource) =>
+        Compose(current, source, groups, amountPercent, isRawTarget, sameSource, supportsVignette: !isRawTarget);
+
+    public static EditRecipeComposition Compose(
+        EditParameters current,
+        EditParameters source,
+        EditSettingGroup groups,
+        int amountPercent,
+        string targetPath,
+        bool sameSource) =>
+        Compose(current, source, groups, amountPercent, RawToneMappingService.IsRaw(targetPath), sameSource,
+            ImageEditService.SupportsVignetteRecipe(targetPath));
+
+    private static EditRecipeComposition Compose(
+        EditParameters current,
+        EditParameters source,
+        EditSettingGroup groups,
+        int amountPercent,
+        bool isRawTarget,
+        bool sameSource,
+        bool supportsVignette)
     {
         ArgumentNullException.ThrowIfNull(current);
         ArgumentNullException.ThrowIfNull(source);
@@ -77,6 +97,14 @@ public static class EditRecipeComposer
             result.ColorAdjustments = BlendColorAdjustments(
                 current.ColorAdjustments, source.ColorAdjustments, amount);
 
+        if (groups.HasFlag(EditSettingGroup.Vignette))
+        {
+            if (!supportsVignette)
+                skipped.Add(EditSettingGroup.Vignette);
+            else
+                result.Vignette = BlendVignette(current.Vignette, source.Vignette, amount);
+        }
+
         if (groups.HasFlag(EditSettingGroup.Geometry))
         {
             result.RotationAngle = BlendAngle(current.RotationAngle, source.RotationAngle, amount);
@@ -117,7 +145,8 @@ public static class EditRecipeComposer
     {
         ArgumentNullException.ThrowIfNull(source);
         ValidateGroups(groups);
-        return Compose(new EditParameters(), source, groups, 100, isRawTarget: true, sameSource: true)
+        return Compose(new EditParameters(), source, groups, 100,
+                isRawTarget: true, sameSource: true, supportsVignette: true)
             .Parameters;
     }
 
@@ -129,6 +158,21 @@ public static class EditRecipeComposer
         if (!double.IsFinite(current) || !double.IsFinite(source))
             throw new InvalidDataException("Edit recipe values must be finite.");
         return Math.Clamp(current + amount * (source - current), minimum, maximum);
+    }
+
+    private static VignetteSettings BlendVignette(VignetteSettings current, VignetteSettings source, double amount)
+    {
+        if (current is null || source is null) throw new InvalidDataException("Vignette settings are missing.");
+        current.Validate();
+        source.Validate();
+        if (amount == 1) return source;
+        return new()
+        {
+            Amount = Blend(current.Amount, source.Amount, amount, -1, 1),
+            Feather = Blend(current.Feather, source.Feather, amount, 0, 1),
+            Roundness = Blend(current.Roundness, source.Roundness, amount, 0, 1),
+            HighlightPriority = Blend(current.HighlightPriority, source.HighlightPriority, amount, 0, 1)
+        };
     }
 
     private static ToneCurves BlendCurves(ToneCurves current, ToneCurves source, double amount)

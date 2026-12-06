@@ -686,6 +686,41 @@
                             TickFrequency="180" TickPlacement="Inline"
                             Value="0" ValueChanged="OnSliderChanged" />
                 </StackPanel>
+
+                <Expander x:Name="VignettePanel" x:Uid="EditorVignettePanel"
+                          AutomationProperties.AutomationId="EditorVignette"
+                          HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                    <StackPanel Spacing="8">
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Uid="EditorVignetteAmountLabel" Style="{StaticResource CaptionTextBlockStyle}" />
+                            <Slider x:Name="VignetteAmountSlider" x:Uid="EditorVignetteAmount"
+                                    AutomationProperties.AutomationId="EditorVignetteAmount"
+                                    Minimum="-1" Maximum="1" StepFrequency="0.01" SmallChange="0.01"
+                                    ValueChanged="OnSliderChanged" />
+                        </StackPanel>
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Uid="EditorVignetteFeatherLabel" Style="{StaticResource CaptionTextBlockStyle}" />
+                            <Slider x:Name="VignetteFeatherSlider" x:Uid="EditorVignetteFeather"
+                                    AutomationProperties.AutomationId="EditorVignetteFeather"
+                                    Maximum="1" StepFrequency="0.01" SmallChange="0.01" Value="0.5"
+                                    ValueChanged="OnSliderChanged" />
+                        </StackPanel>
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Uid="EditorVignetteRoundnessLabel" Style="{StaticResource CaptionTextBlockStyle}" />
+                            <Slider x:Name="VignetteRoundnessSlider" x:Uid="EditorVignetteRoundness"
+                                    AutomationProperties.AutomationId="EditorVignetteRoundness"
+                                    Maximum="1" StepFrequency="0.01" SmallChange="0.01"
+                                    ValueChanged="OnSliderChanged" />
+                        </StackPanel>
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Uid="EditorVignetteHighlightPriorityLabel" Style="{StaticResource CaptionTextBlockStyle}" />
+                            <Slider x:Name="VignetteHighlightPrioritySlider" x:Uid="EditorVignetteHighlightPriority"
+                                    AutomationProperties.AutomationId="EditorVignetteHighlightPriority"
+                                    Maximum="1" StepFrequency="0.01" SmallChange="0.01" Value="0.5"
+                                    ValueChanged="OnSliderChanged" />
+                        </StackPanel>
+                    </StackPanel>
+                </Expander>
             </StackPanel>
         </ScrollViewer>
     </Grid>

@@ -97,8 +97,10 @@ public sealed class EditorComparisonTests : IDisposable
         Assert.Equal(EditorComparisonMode.After, vm.ComparisonMode);
     }
 
-    [Fact]
-    public void SplitAndSideBySideDrawExactUneditedAndEditedHalvesWithoutChangingInputs()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SplitAndSideBySideDrawExactUneditedAndEditedHalvesWithoutChangingInputs(bool vignette)
     {
         const int width = 24, height = 16;
         using var device = new CanvasDevice();
@@ -107,6 +109,8 @@ public sealed class EditorComparisonTests : IDisposable
         using var before = CanvasBitmap.CreateFromBytes(device, pixels, width, height, DirectXPixelFormat.B8G8R8A8UIntNormalized);
         using var after = CanvasBitmap.CreateFromBytes(device, retouched, width, height, DirectXPixelFormat.B8G8R8A8UIntNormalized);
         var parameters = new EditParameters { Exposure = .3, Saturation = -.2 };
+        if (vignette)
+            parameters.Vignette = new() { Amount = -0.9, Feather = 1, Roundness = 0.4 };
         var edited = Render(device, before, after, parameters, EditorComparisonMode.After, width, height);
         var split = Render(device, before, after, parameters, EditorComparisonMode.Split, width, height);
         var side = Render(device, before, after, parameters, EditorComparisonMode.SideBySide, width * 2, height);

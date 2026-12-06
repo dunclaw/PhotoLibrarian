@@ -229,6 +229,42 @@ public sealed class ViewerCropSafetyTests
     }
 
     [Fact]
+    public async Task VignetteRemainsPendingAndCentersOnTheActualQuarterTurnCrop()
+    {
+        await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync();
+        var path = (await library.AddPhotoAsync("vignette-crop.png")).FilePath;
+        var token = TestContext.Current.CancellationToken;
+        var baseline = new EditParameters { RotationAngle = 90 };
+        var recipe = baseline.Clone();
+        recipe.Vignette = new() { Amount = -1, Feather = 1, Roundness = 0.2, HighlightPriority = 0 };
+        await ImageEditService.WritePendingRecipeAsync(path, recipe, token);
+        var original = await File.ReadAllBytesAsync(path, token);
+        var beforeCrop = await ViewerEffectService.RenderAsync(path, baseline, token);
+        var oldFrame = await ViewerEffectService.RenderAsync(path, recipe, token);
+        var bounds = new BitmapBounds { X = 3, Y = 5, Width = 13, Height = 9 };
+        await library.Main.ApplyViewerCropAsync(await CaptureAsync(path), bounds);
+
+        var retained = ImageEditService.ReadEditParameters(path);
+        Assert.True(EditRecipeComposer.ContentEquals(recipe, retained));
+        var newFrame = await ViewerEffectService.RenderAsync(path, retained, token);
+        var cropped = await ViewerEffectService.RenderAsync(path, baseline, token);
+        Assert.Equal((13u, 9u), (newFrame.Width, newFrame.Height));
+        for (var y = 0; y < bounds.Height; y++)
+        {
+            var start = (int)((bounds.Y + y) * beforeCrop.Width + bounds.X) * 4;
+            var rowSize = (int)bounds.Width * 4;
+            Assert.True(beforeCrop.Pixels.AsSpan(start, rowSize).SequenceEqual(cropped.Pixels.AsSpan(y * rowSize, rowSize)));
+        }
+        var center = (4 * 13 + 6) * 4;
+        var previousCenter = ((5 + 4) * (int)oldFrame.Width + 3 + 6) * 4;
+        Assert.Equal(cropped.Pixels[center..(center + 4)], newFrame.Pixels[center..(center + 4)]);
+        Assert.NotEqual(oldFrame.Pixels[previousCenter], newFrame.Pixels[center]);
+        Assert.True(newFrame.Pixels[0] < cropped.Pixels[0]);
+        Assert.Equal(EditHistoryStatus.Applied, (await library.Main.EditHistory.UndoAsync()).Status);
+        Assert.Equal(original, await File.ReadAllBytesAsync(path, token));
+    }
+
+    [Fact]
     public async Task QuarterTurnCropMapsThroughExifOrientationBeforeRecipeRotation()
     {
         await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync();

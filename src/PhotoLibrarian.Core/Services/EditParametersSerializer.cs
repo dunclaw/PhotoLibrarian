@@ -22,7 +22,8 @@ public static class EditParametersSerializer
         "BlackPoint", "WhitePoint", "Midtones", "RotationAngle",
         "CropLeft", "CropTop", "CropWidth", "CropHeight", "SpotRetouchV1",
         "ToneCurveVersion", "ToneCurvesV1", "ColorAdjustmentsVersion", "ColorAdjustmentsV1",
-        "MonochromeMixVersion", "MonochromeMixV1", "DehazeV1", "TextureV1"
+        "MonochromeMixVersion", "MonochromeMixV1", "DehazeV1", "TextureV1",
+        "VignetteVersion", "VignetteV1"
     ];
     private static readonly HashSet<string> SupportedEditProperties =
         new(EditProperties, StringComparer.Ordinal);
@@ -37,6 +38,8 @@ public static class EditParametersSerializer
     public static void WriteToXmp(IXmpMeta xmp, EditParameters p)
     {
         ValidateSourceDetail(p.Dehaze, p.Texture);
+        if (p.Vignette is null) throw new InvalidDataException("Vignette settings are missing.");
+        p.Vignette.Validate();
         XmpMetaFactory.SchemaRegistry.RegisterNamespace(Ns, Pre);
         if (p.Dehaze == 0) DeleteProp(xmp, "DehazeV1");
         else SetDouble(xmp, "DehazeV1", p.Dehaze);
@@ -98,6 +101,16 @@ public static class EditParametersSerializer
         {
             xmp.SetProperty(Ns, $"{Pre}:MonochromeMixVersion", "1");
             xmp.SetProperty(Ns, $"{Pre}:MonochromeMixV1", JsonSerializer.Serialize(p.MonochromeMix));
+        }
+        if (p.Vignette.IsDefault)
+        {
+            DeleteProp(xmp, "VignetteVersion");
+            DeleteProp(xmp, "VignetteV1");
+        }
+        else
+        {
+            xmp.SetProperty(Ns, $"{Pre}:VignetteVersion", "1");
+            xmp.SetProperty(Ns, $"{Pre}:VignetteV1", JsonSerializer.Serialize(p.Vignette));
         }
         SetDouble(xmp, "RotationAngle", p.RotationAngle);
         SpotRetouchProcessor.Validate(p.RetouchStrokes);
@@ -173,6 +186,7 @@ public static class EditParametersSerializer
             Midtones = GetDouble(xmp, "Midtones", 0.5),
             ColorAdjustments = ReadColorAdjustments(xmp),
             MonochromeMix = ReadMonochromeMix(xmp),
+            Vignette = ReadVignette(xmp),
             RotationAngle = GetDouble(xmp, "RotationAngle")
         };
 
@@ -296,6 +310,30 @@ public static class EditParametersSerializer
             return mix;
         }
         catch (JsonException ex) { throw new InvalidDataException("Invalid monochrome mix recipe.", ex); }
+    }
+
+    private static VignetteSettings ReadVignette(IXmpMeta xmp)
+    {
+        var hasVersion = xmp.DoesPropertyExist(Ns, $"{Pre}:VignetteVersion");
+        var hasRecipe = xmp.DoesPropertyExist(Ns, $"{Pre}:VignetteV1");
+        if (hasVersion && xmp.GetPropertyString(Ns, $"{Pre}:VignetteVersion") != "1")
+            throw new NotSupportedException("The vignette recipe uses an unsupported version.");
+        if (hasVersion != hasRecipe)
+            throw new InvalidDataException("Vignette recipe version and data must be present together.");
+        if (!hasRecipe) return new();
+
+        try
+        {
+            var settings = JsonSerializer.Deserialize<VignetteSettings>(
+                xmp.GetPropertyString(Ns, $"{Pre}:VignetteV1"),
+                new JsonSerializerOptions
+                {
+                    UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
+                }) ?? throw new InvalidDataException("Vignette recipe is null.");
+            settings.Validate();
+            return settings;
+        }
+        catch (JsonException ex) { throw new InvalidDataException("Invalid vignette recipe.", ex); }
     }
 
     private static PhotoEffect GetEffect(IXmpMeta xmp)

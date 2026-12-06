@@ -21,16 +21,25 @@ internal sealed record EditorPreviewAnalysis(float[] Bins, bool HasShadows, bool
         var sampleHeight = Math.Max(1, (int)Math.Round(height * scale));
         using var target = new CanvasRenderTarget(source, sampleWidth, sampleHeight, 96,
             DirectXPixelFormat.R32G32B32A32Float, CanvasAlphaMode.Premultiplied);
-        var image = raw ? source : EditEffectGraph.Build(source, size, parameters);
+        var hasVignette = !raw && parameters.Vignette.Amount != 0;
+        var image = raw || hasVignette ? source : EditEffectGraph.Build(source, size, parameters);
         try
         {
             using (var session = target.CreateDrawingSession())
             {
                 session.Clear(Microsoft.UI.Colors.Transparent);
-                session.Transform = Matrix3x2.CreateScale(
+                var scaleTransform = Matrix3x2.CreateScale(
                     (float)(sampleWidth / (double)width), (float)(sampleHeight / (double)height));
-                session.DrawImage(image, Vector2.Zero, new Rect(-offset.X, -offset.Y, width, height),
-                    1, CanvasImageInterpolation.NearestNeighbor);
+                if (hasVignette)
+                    ImageEditRenderPass.Draw(session, source, parameters, size,
+                        Matrix3x2.CreateTranslation(offset) * scaleTransform,
+                        showShadows: false, showHighlights: false, sampleVignette: true);
+                else
+                {
+                    session.Transform = scaleTransform;
+                    session.DrawImage(image, Vector2.Zero, new Rect(-offset.X, -offset.Y, width, height),
+                        1, CanvasImageInterpolation.NearestNeighbor);
+                }
             }
             return Calculate(MemoryMarshal.Cast<byte, float>(target.GetPixelBytes()));
         }
