@@ -21,7 +21,8 @@ Shift+F10), choose **Photo Fuse selected shots...**, and confirm the named base.
 Both face and region searches use only the other selected shots, even outside the
 nearby time window. The selection stays fixed until you exit Fuse. Unsupported,
 missing, changed, and incompatible donor shots are skipped; Fuse never fills in
-with nearby photos.
+with nearby photos. If the confirmed base leaves the grid or changes before the
+viewer opens, Fuse reports the problem and does not open a different photo.
 
 Click a face box to see thumbnails of faces near its registered position in the
 other shots. Proposals must have similar size and lie within 1.25 target-face widths/

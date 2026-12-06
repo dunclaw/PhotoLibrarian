@@ -76,14 +76,18 @@ public sealed partial class MainWindow : Window
             if (_isClosing || !_photoFuseOpen) return;
             if (selection is not null)
             {
-                if (!CanOpenSelectedPhotoFuse())
+                var viewerImages = ViewModel.ImageGrid.GetViewerImages();
+                var (liveBasis, rejection) = CanOpenSelectedPhotoFuse()
+                    ? selection.ResolveViewerBasis(viewerImages)
+                    : (null, PhotoFuseStrings.Get("FuseSelectedStartUnavailable"));
+                if (liveBasis is null)
                 {
                     _photoFuseOpen = false;
                     ViewModel.ResumeRecognitionAfterPhotoFuse();
-                    ViewModel.StatusText = PhotoFuseStrings.Get("FuseSelectedStartUnavailable");
+                    ViewModel.StatusText = rejection ?? PhotoFuseStrings.Get("FuseSelectedStartUnavailable");
                     return;
                 }
-                ViewModel.ImageViewer.OpenImage(basis, ViewModel.ImageGrid.GetViewerImages());
+                ViewModel.ImageViewer.OpenImage(liveBasis, viewerImages);
             }
             ViewModel.ImageViewer.IsPhotoFuseActive = true;
             ViewModel.ImageViewer.IsInformationPaneVisible = true;

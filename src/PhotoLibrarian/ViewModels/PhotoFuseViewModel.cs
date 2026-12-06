@@ -27,6 +27,17 @@ public sealed class PhotoFuseSelection
             .DistinctBy(image => image.FilePath, StringComparer.OrdinalIgnoreCase).Select(Snapshot).ToArray();
     }
 
+    public (ImageEntry? Entry, string? Rejection) ResolveViewerBasis(IReadOnlyList<ImageEntry> viewerImages)
+    {
+        var entry = viewerImages.FirstOrDefault(image =>
+            StringComparer.OrdinalIgnoreCase.Equals(image.FilePath, Basis.FilePath));
+        if (entry is not { MediaType: MediaType.Image })
+            return (null, PhotoFuseStrings.Format("FuseSelectedBaseNotVisible", Basis.FileName));
+        return PhotoFuseViewModel.GetSelectedSourceRejection(Basis) is { } rejection
+            ? (null, rejection)
+            : (entry, null);
+    }
+
     // Library entries can be updated in place (for example during a rename).
     private static ImageEntry Snapshot(ImageEntry image) => new()
     {

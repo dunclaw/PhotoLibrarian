@@ -644,6 +644,7 @@ Backup: {3}
   <data name="FuseSelectedStart" xml:space="preserve"><value>Start Photo Fuse</value></data>
   <data name="FuseSelectedCancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="FuseSelectedStartUnavailable" xml:space="preserve"><value>Return to the photo grid and finish any edits before starting Photo Fuse.</value></data>
+  <data name="FuseSelectedBaseNotVisible" xml:space="preserve"><value>{0} is no longer available in the current photo grid. Select the base again to start Photo Fuse.</value></data>
   <data name="FuseSelectedEmpty" xml:space="preserve"><value>No other shots selected. Exit Photo Fuse and select the base and at least one other photo.</value></data>
   <data name="FuseSelectedUnsupported" xml:space="preserve"><value>{0}: Photo Fuse supports only opaque JPEG and 8-bit PNG stills.</value></data>
   <data name="FuseSelectedMissing" xml:space="preserve"><value>{0}: The selected file is missing or unavailable.</value></data>

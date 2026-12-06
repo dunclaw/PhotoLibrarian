@@ -760,6 +760,35 @@ public sealed class PhotoFuseTests : IDisposable
     }
 
     [Fact]
+    public async Task SelectedViewerBasisMustStillBeVisibleAndMatchTheConfirmedSource()
+    {
+        string path = await WriteFrameAsync("base.png", Frame());
+        var basis = Entry(path, 1);
+        var donor = Entry(await WriteFrameAsync("donor.png", FaceFrame(1)), 2);
+        var selection = new PhotoFuseSelection(basis, [basis, donor]);
+        var refreshedBasis = Entry(path, 1);
+        refreshedBasis.Orientation = 6;
+
+        var visible = selection.ResolveViewerBasis([donor, refreshedBasis]);
+        Assert.Same(refreshedBasis, visible.Entry);
+        Assert.Null(visible.Rejection);
+
+        var filteredOut = selection.ResolveViewerBasis([donor]);
+        Assert.Null(filteredOut.Entry);
+        Assert.Contains("base.png is no longer available", filteredOut.Rejection);
+
+        refreshedBasis.MediaType = MediaType.Video;
+        var noLongerStill = selection.ResolveViewerBasis([donor, refreshedBasis]);
+        Assert.Null(noLongerStill.Entry);
+        Assert.Contains("base.png is no longer available", noLongerStill.Rejection);
+
+        File.SetLastWriteTimeUtc(path, basis.DateModified.AddMinutes(1));
+        var changed = selection.ResolveViewerBasis([Entry(path, 1), donor]);
+        Assert.Null(changed.Entry);
+        Assert.Contains("base.png: The selected file changed", changed.Rejection);
+    }
+
+    [Fact]
     public async Task SelectedFaceAndRegionSearchesUseTheSameFrozenShotsInsteadOfTheTimeWindow()
     {
         using var db = new CacheDatabase(Path.Combine(_folder, "selection-index.db"));
