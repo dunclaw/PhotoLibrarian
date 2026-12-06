@@ -16,6 +16,7 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
     private const long FastClockRoundingTicks = TimeSpan.TicksPerMillisecond;
     private readonly MediaFoundationFrameReader _reader;
     private readonly VideoSoundtrackSource? _soundtrack;
+    private readonly VideoSoundtrackMixer? _mixer;
     private readonly IEnumerator<DecodedSample>? _cleanedAudio;
     private readonly object _gate = new();
     private readonly CancellationToken _cancellationToken;
@@ -49,7 +50,8 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
         CancellationToken cancellationToken, int brightness = 0, int contrast = 100,
         TimeSpan trimStart = default, TimeSpan? trimEnd = null, int playbackSpeedPercent = 100,
         VideoSoundtrackSource? soundtrack = null, int audioVolumePercent = 100,
-        bool reduceWindNoise = false, bool enhanceSpeech = false, int saturationPercent = 100, bool sepia = false)
+        bool reduceWindNoise = false, bool enhanceSpeech = false, int saturationPercent = 100, bool sepia = false,
+        int originalAudioMixPercent = 0)
     {
         _cancellationToken = cancellationToken;
         _soundtrack = soundtrack;
@@ -67,8 +69,9 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
         int width = checked((int)profile.Video.Width), height = checked((int)profile.Video.Height);
         _width = width;
         _height = height;
+        bool decodeOriginalAudio = profile.Audio is not null && (soundtrack is null || originalAudioMixPercent > 0);
         _reader = new MediaFoundationFrameReader(sourcePath, width, height,
-            includeAudio: profile.Audio is not null && soundtrack is null, cancellationToken,
+            includeAudio: decodeOriginalAudio, cancellationToken,
             inspectVideoColor: saturationPercent != 100, requireSourceColorMatch: sepia);
         try
         {
@@ -91,19 +94,30 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
             video.PixelAspectRatio.Numerator = profile.Video.PixelAspectRatio.Numerator;
             video.PixelAspectRatio.Denominator = profile.Video.PixelAspectRatio.Denominator;
             var videoDescriptor = new VideoStreamDescriptor(video);
-            if (profile.Audio is not null)
+            if (profile.Audio is { } outputAudio)
             {
                 uint rate = soundtrack?.Rate ?? checked((uint)Math.Round(
                     _reader.AudioRate * (playbackSpeedPercent / 100d)));
                 if (rate == 0)
                     throw new NotSupportedException("The selected playback speed is not supported by this audio track.");
-                var audio = AudioEncodingProperties.CreatePcm(rate, soundtrack?.Channels ?? _reader.AudioChannels, 16);
+                uint channels = soundtrack is null ? _reader.AudioChannels : outputAudio.ChannelCount;
+                var audio = AudioEncodingProperties.CreatePcm(rate, channels, 16);
                 StreamSource = new MediaStreamSource(videoDescriptor, new AudioStreamDescriptor(audio));
-                if (soundtrack is null && (reduceWindNoise || enhanceSpeech))
+                if (decodeOriginalAudio)
                 {
-                    var cleanup = new VideoAudioCleanup(_reader.AudioRate, checked((int)_reader.AudioChannels),
-                        reduceWindNoise, enhanceSpeech);
-                    _cleanedAudio = cleanup.Process(ReadSourceAudioPackets(), cancellationToken).GetEnumerator();
+                    var original = ReadSourceAudioPackets();
+                    if (reduceWindNoise || enhanceSpeech)
+                    {
+                        var cleanup = new VideoAudioCleanup(_reader.AudioRate, checked((int)_reader.AudioChannels),
+                            reduceWindNoise, enhanceSpeech);
+                        original = cleanup.Process(original, cancellationToken);
+                    }
+                    if (soundtrack is not null)
+                        _mixer = new VideoSoundtrackMixer(original, _reader.AudioRate, _reader.AudioChannels,
+                            _reader.AudioChannelMask, playbackSpeedPercent, soundtrack.Rate, soundtrack.Channels,
+                            channels, originalAudioMixPercent, cancellationToken);
+                    else if (reduceWindNoise || enhanceSpeech)
+                        _cleanedAudio = original.GetEnumerator();
                 }
             }
             else
@@ -118,6 +132,8 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
         }
         catch
         {
+            _mixer?.Dispose();
+            _cleanedAudio?.Dispose();
             _reader.Dispose();
             throw;
         }
@@ -210,7 +226,10 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
     private DecodedSample? ReadAudio()
     {
         if (_soundtrack is { } soundtrack)
-            return soundtrack.Read(_cancellationToken);
+        {
+            var music = soundtrack.Read(_cancellationToken);
+            return music is { } packet && _mixer is not null ? _mixer.Mix(packet) : music;
+        }
         DecodedSample? pcm = _cleanedAudio is { } cleaned
             ? (cleaned.MoveNext() ? cleaned.Current : null)
             : ReadSourceAudio();
@@ -299,6 +318,7 @@ internal sealed class WindowsStabilizedVideoSource : IDisposable
             _disposed = true;
             StreamSource.SampleRequested -= OnSampleRequested;
             StreamSource.Starting -= OnStarting;
+            _mixer?.Dispose();
             _cleanedAudio?.Dispose();
             _reader.Dispose();
         }
