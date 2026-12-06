@@ -256,6 +256,7 @@ public sealed class StabilizedVideoLibraryTests
         public string Root { get; } = Path.Combine(Path.GetTempPath(), $"PhotoLibrarian-Export-{Guid.NewGuid():N}");
         public string Photos => Path.Combine(Root, "photos");
         private readonly CacheDatabase _database;
+        private readonly FolderScannerService _scanner = new();
         private readonly LibraryIndexingService _indexer;
         public ImageRepository Images { get; }
         public MainViewModel Main { get; }
@@ -268,10 +269,9 @@ public sealed class StabilizedVideoLibraryTests
             Images = new ImageRepository(_database);
             var tags = new TagRepository(_database);
             var faces = new FaceRepository(_database);
-            var scanner = new FolderScannerService();
             var reader = new MetadataReaderService();
             var metadataStore = new FaceMetadataStore();
-            _indexer = new LibraryIndexingService(_database, Images, tags, faces, scanner, reader, metadataStore);
+            _indexer = new LibraryIndexingService(_database, Images, tags, faces, _scanner, reader, metadataStore);
             var sessions = new OnnxSessionManager(Path.Combine(Root, "models"));
             var models = new AutoTagModelManager(sessions);
             var tagger = new AutoTaggingService(sessions, models);
@@ -279,7 +279,7 @@ public sealed class StabilizedVideoLibraryTests
             var pipeline = new RecognitionPipeline(faces, tags, null!, null!, null!, models, tagger, activity, null!);
             var review = new FaceReviewService(faces, Images, new FaceClusteringService(),
                 new FaceRecognitionService(), metadataStore);
-            Main = new MainViewModel(_database, Images, tags, faces, scanner, reader, _indexer,
+            Main = new MainViewModel(_database, Images, tags, faces, _scanner, reader, _indexer,
                 new OriginalBackupService(Path.Combine(Root, "backups")), pipeline, review, sessions,
                 new AutoTaggingSettingsStore(Path.Combine(Root, "settings.json")), models,
                 new AutoTagBenchmarkProcessor(models, tagger),
@@ -300,6 +300,8 @@ public sealed class StabilizedVideoLibraryTests
                 await command.ExecuteNonQueryAsync();
             }
             await result.Main.FolderNav.LoadWatchedFoldersAsync();
+            // Keep the folder in the library, but let these tests index explicitly without racing watcher reads.
+            result._scanner.StopWatching(result.Photos);
             await result.Main.PauseFaceDetectionAsync();
             return result;
         }
