@@ -312,7 +312,7 @@ public sealed class UnifiedEditPersistenceTests
     [Fact]
     public async Task CopiedLocationDoesNotWriteOnCancelOrAfterThePreviewSelectionChanges()
     {
-        await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync(monitorFileChanges: false);
+        await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync();
         var source = await AddGeotaggedSourceAsync(library, new GeoCoordinate(10, -20));
         var first = await library.AddPhotoAsync("copy-first.jpg", jpeg: true);
         var second = await library.AddPhotoAsync("copy-second.jpg", jpeg: true);
@@ -346,7 +346,7 @@ public sealed class UnifiedEditPersistenceTests
     [Fact]
     public async Task CopiedLocationReplaysOneBatchWithoutChangingTheSourceOrRawCompanion()
     {
-        await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync(monitorFileChanges: false);
+        await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync();
         var point = new GeoCoordinate(-33.875, 151.25);
         var source = await AddGeotaggedSourceAsync(library, point);
         var jpeg = await library.AddPhotoAsync("copy-pair.jpg", jpeg: true);
