@@ -60,8 +60,10 @@ internal static class ImageEditRenderPass
                 HighlightPriority = parameters.Vignette.HighlightPriority
             };
             var shaderInput = (ICanvasImage?)drawnFrame ?? alignedFrame ?? effect;
+            // Direct2D reports scene positions in pixels at the target DPI. The output frame is at 96 DPI.
+            var scenePixelToOutput = new Vector2(96f / session.Dpi);
             if (!PostCropEffect.TryCreate(shaderInput, outputSize, settings, outputSize,
-                Vector2.Zero, Vector2.One, out var finished, out var error))
+                Vector2.Zero, scenePixelToOutput, out var finished, out var error))
                 throw new InvalidDataException(error);
             using var lease = finished as IDisposable;
             // Cancel the caller's frame placement in its matrix, not with another effect that would resample alpha.

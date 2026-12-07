@@ -224,8 +224,8 @@ In **Adjust > Vignette**, use a negative **Amount** to darken the edges or a
 positive amount to brighten them. Zero leaves the image unchanged.
 **Feather** softens the falloff, **Roundness** shifts the shape from an ellipse
 fitted to the photo toward a circle, and **Highlight priority** protects bright
-areas when darkening. Vignette uses the final cropped and rotated frame; zoom
-and comparison dividers do not change its position.
+areas when darkening. Vignette is centered on the final cropped and rotated
+frame; display scaling, zoom, and comparison dividers do not move it.
 
 Vignette is available on `.jpg`, `.jpeg` and `.png` photos. It is a reversible,
 embedded recipe, not a change to the source pixels. You can transfer it as a

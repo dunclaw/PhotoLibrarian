@@ -127,6 +127,66 @@ public sealed class ImageRenderParityTests : IDisposable
     }
 
     [Theory]
+    [InlineData(96, false)]
+    [InlineData(120, false)]
+    [InlineData(144, false)]
+    [InlineData(192, false)]
+    [InlineData(120, true)]
+    [InlineData(144, true)]
+    public void VignetteStaysCenteredAtDisplayDpi(float dpi, bool fittedComparison)
+    {
+        const int width = 120, height = 160, insetX = 17;
+        var insetY = fittedComparison ? 0 : 11;
+        var physicalScale = fittedComparison ? 0.5f : 1f;
+        var displayWidth = (int)(width * physicalScale);
+        var displayHeight = (int)(height * physicalScale);
+        using var device = CreateGraphicsDevice();
+        var pixels = new byte[width * height * 4];
+        for (var i = 0; i < pixels.Length; i += 4)
+        {
+            pixels[i] = pixels[i + 1] = pixels[i + 2] = 64;
+            pixels[i + 3] = 255;
+        }
+        using var source = CanvasBitmap.CreateFromBytes(device, pixels, width, height,
+            Windows.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized);
+        var pixelToDip = 96 / dpi;
+        var canvasSize = new Vector2(displayWidth + 2 * insetX, displayHeight + 2 * insetY) * pixelToDip;
+        using var target = new CanvasRenderTarget(device, canvasSize.X, canvasSize.Y, dpi);
+        var recipe = new EditParameters { Vignette = new() { Amount = 1, Feather = 1, Roundness = 0.35 } };
+        using (var draw = target.CreateDrawingSession())
+        {
+            draw.Clear(Microsoft.UI.Colors.Transparent);
+            if (fittedComparison)
+                EditorComparisonRenderer.Draw(draw, source, source, recipe, EditorComparisonMode.After,
+                    new EditorViewport(), canvasSize, 0.5f);
+            else
+                ImageEditRenderPass.Draw(draw, source, recipe, new(width, height),
+                    Matrix3x2.CreateScale(pixelToDip) * Matrix3x2.CreateTranslation(insetX * pixelToDip, insetY * pixelToDip));
+        }
+
+        var output = target.GetPixelBytes();
+        var stride = (int)target.SizeInPixels.Width * 4;
+        var reference = new PostCropEffectSettings { VignetteAmount = 1, Feather = 1, Roundness = 0.35 };
+        (int X, int Y)[] samples =
+        [
+            (4, 4), (displayWidth - 5, 4),
+            (4, displayHeight - 5), (displayWidth - 5, displayHeight - 5),
+            (displayWidth / 2, displayHeight / 2)
+        ];
+        foreach (var (x, y) in samples)
+        {
+            Assert.True(PostCropEffectReference.TryEvaluate(new Vector4(64 / 255f, 64 / 255f, 64 / 255f, 1),
+                reference, width, height, (x + 0.5) / physicalScale, (y + 0.5) / physicalScale,
+                1, 1, out var expected, out var error), error);
+            var index = (y + insetY) * stride + (x + insetX) * 4;
+            Assert.Equal(255, output[index + 3]);
+            var expectedByte = Math.Round(expected.X * 255);
+            Assert.True(Math.Abs(output[index] - expectedByte) <= 1,
+                $"DPI {dpi}, displayed photo pixel ({x}, {y}): expected {expectedByte}, got {output[index]}.");
+        }
+    }
+
+    [Theory]
     [InlineData(0, 1, false, false)]
     [InlineData(90, 6, false, false)]
     [InlineData(270, 8, false, false)]
