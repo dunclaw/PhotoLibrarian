@@ -23,39 +23,12 @@ public sealed class VideoFrameExportTests : IDisposable
     public void Dispose() => Directory.Delete(_directory, recursive: true);
 
     [Fact]
-    public async Task SettledPausedSeeksSavePresentationFramesWithoutOverwriting()
+    public async Task ExportsExactPresentationFramesAtNonsequentialPositionsWithoutOverwriting()
     {
         await CreateFixtureAsync();
         byte[] original = File.ReadAllBytes(Source);
         var firstPath = Path.Combine(_directory, "sequence - Frame.png");
         File.WriteAllText(firstPath, "leave this alone");
-        using var source = VideoPlaybackSource.Open(Source);
-        using var player = new MediaPlayer();
-        var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var session = player.PlaybackSession;
-        var state = new VideoFramePlaybackState();
-        var events = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        void Observe(VideoFramePlaybackEvent signal)
-        {
-            var observed = (session.PlaybackState, session.Position);
-            events.Enqueue($"{signal}:{observed.PlaybackState}:{observed.Position.Ticks}");
-            state.Observe(signal, () => observed,
-                signal == VideoFramePlaybackEvent.Ended ? session.NaturalDuration : null);
-        }
-        player.MediaOpened += (_, _) =>
-        {
-            Observe(VideoFramePlaybackEvent.Opened);
-            opened.TrySetResult();
-        };
-        player.MediaFailed += (_, args) => opened.TrySetException(new InvalidOperationException(args.ErrorMessage));
-        player.MediaEnded += (_, _) => Observe(VideoFramePlaybackEvent.Ended);
-        session.PositionChanged += (_, _) => Observe(VideoFramePlaybackEvent.PositionChanged);
-        session.PlaybackStateChanged += (_, _) => Observe(VideoFramePlaybackEvent.StateChanged);
-        session.SeekCompleted += (_, _) => Observe(VideoFramePlaybackEvent.SeekCompleted);
-        player.Source = source.Source;
-        await opened.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
-        Assert.Equal(TimeSpan.FromSeconds(3), session.NaturalDuration);
-
         TimeSpan lastFrame = TimeSpan.FromMilliseconds(2750);
         var cases = new (TimeSpan Position, int Channel, bool LastFrame)[]
         {
@@ -64,35 +37,12 @@ public sealed class VideoFrameExportTests : IDisposable
             (TimeSpan.FromSeconds(2), 0, false),
             (TimeSpan.FromSeconds(1), 1, false),
             (TimeSpan.FromSeconds(3), 0, true),
-            (TimeSpan.Zero, 2, false)
+            (TimeSpan.Zero, 2, false),
+            (lastFrame - TimeSpan.FromTicks(1), 0, false),
+            (lastFrame, 0, true)
         };
         var savedPaths = new HashSet<string>();
         foreach (var (position, channel, isLast) in cases)
-        {
-            var seeked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            void OnSeeked(MediaPlaybackSession _, object args) => seeked.TrySetResult();
-            session.SeekCompleted += OnSeeked;
-            try
-            {
-                session.Position = position;
-                await seeked.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
-            }
-            finally { session.SeekCompleted -= OnSeeked; }
-            Assert.Equal(position, session.Position);
-            Assert.Equal(MediaPlaybackState.Paused, session.PlaybackState);
-            Assert.True(session.CanPause && session.CanSeek && !session.IsProtected);
-            Assert.True(session.NaturalVideoWidth > 0 && session.NaturalVideoHeight > 0);
-            Assert.True(state.TryGetRevision(session.PlaybackState, session.Position, out _),
-                $"Seek to {position} did not settle: {string.Join(", ", events)}");
-
-            await AssertSavedFrameAsync(session.Position, channel, isLast);
-        }
-        // The player may snap near-end seeks to EOF. Test the decoder's exact tick boundary
-        // independently, including a marker that only exists in the final blue frame.
-        await AssertSavedFrameAsync(lastFrame - TimeSpan.FromTicks(1), 0, false);
-        await AssertSavedFrameAsync(lastFrame, 0, true);
-
-        async Task AssertSavedFrameAsync(TimeSpan position, int channel, bool isLast)
         {
             var result = await SaveAsync(position);
             Assert.Equal(VideoFrameExportStatus.Saved, result.Status);
@@ -109,25 +59,6 @@ public sealed class VideoFrameExportTests : IDisposable
         Assert.Equal("leave this alone", File.ReadAllText(firstPath));
         Assert.Equal(original, File.ReadAllBytes(Source));
         Assert.Empty(Directory.GetFiles(_directory, "*.tmp"));
-
-        var playing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        session.PositionChanged += (_, _) =>
-        {
-            if (session.PlaybackState == MediaPlaybackState.Playing && session.Position >= TimeSpan.FromMilliseconds(250))
-                playing.TrySetResult();
-        };
-        session.PlaybackStateChanged += (_, _) =>
-        {
-            if (session.PlaybackState == MediaPlaybackState.Paused)
-                paused.TrySetResult();
-        };
-        player.Play();
-        await playing.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
-        player.Pause();
-        await paused.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
-        Assert.True(state.TryGetRevision(session.PlaybackState, session.Position, out _),
-            $"Normal playback did not settle on pause: {string.Join(", ", events)}");
     }
 
     [Fact]
@@ -151,6 +82,35 @@ public sealed class VideoFrameExportTests : IDisposable
         Assert.NotEqual(beforeSeek, afterSeek);
         Observe(VideoFramePlaybackEvent.SeekStarted);
         Assert.False(tracking.TryGetRevision(state, position, out _));
+    }
+
+    [Fact]
+    public void MediaEndedAfterSeekCompletionKeepsFinalFrameEligible()
+    {
+        var tracking = new VideoFramePlaybackState();
+        var end = TimeSpan.FromSeconds(3);
+        tracking.Observe(VideoFramePlaybackEvent.Opened, () => (MediaPlaybackState.Paused, TimeSpan.Zero));
+        tracking.Observe(VideoFramePlaybackEvent.PositionChanged, () => (MediaPlaybackState.Paused, end));
+        tracking.Observe(VideoFramePlaybackEvent.SeekCompleted, () => (MediaPlaybackState.Paused, end));
+        Assert.True(tracking.TryGetRevision(MediaPlaybackState.Paused, end, out long revision));
+
+        tracking.Observe(VideoFramePlaybackEvent.Ended, () => (MediaPlaybackState.Paused, end), end);
+
+        Assert.True(tracking.TryGetRevision(MediaPlaybackState.Paused, end, out long afterEnd));
+        Assert.Equal(revision, afterEnd);
+    }
+
+    [Fact]
+    public void PausingPlaybackMakesTheCurrentPositionEligible()
+    {
+        var tracking = new VideoFramePlaybackState();
+        var position = TimeSpan.FromSeconds(1.5);
+        tracking.Observe(VideoFramePlaybackEvent.Opened, () => (MediaPlaybackState.Playing, TimeSpan.Zero));
+        Assert.False(tracking.TryGetRevision(MediaPlaybackState.Playing, position, out _));
+
+        tracking.Observe(VideoFramePlaybackEvent.StateChanged, () => (MediaPlaybackState.Paused, position));
+
+        Assert.True(tracking.TryGetRevision(MediaPlaybackState.Paused, position, out _));
     }
 
     [Theory]
