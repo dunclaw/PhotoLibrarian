@@ -297,7 +297,7 @@ public partial class MainViewModel : ObservableObject
         // Don't load images on startup - wait for user to select a folder
         // This prevents showing all 535 indexed images in random order
         TotalImages = await _imageRepo.GetCountAsync(watchedOnly: true);
-        StatusText = TotalImages > 0 ? "Select a folder to view photos" : "Add folders to get started";
+        StatusText = TotalImages > 0 ? "Select a folder to view photos" : "";
 
         // Start background indexing to populate metadata (tags, dates)
         StartBackgroundIndexing();

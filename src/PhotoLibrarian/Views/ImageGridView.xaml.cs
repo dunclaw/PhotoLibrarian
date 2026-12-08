@@ -2,7 +2,9 @@
 
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using PhotoLibrarian.Core.Models;
 using PhotoLibrarian.Diagnostics;
 using PhotoLibrarian.Services;
@@ -82,17 +84,19 @@ public sealed partial class ImageGridView : UserControl
         // Wire up custom virtualization control with initial (possibly empty) collection
         PhotoGrid.SetGroups(ViewModel.GroupedImages);
         
-        // Hide empty state when images are loaded
-        ViewModel.Images.CollectionChanged += (s, e) =>
+        var main = App.ViewModel!;
+        main.FolderNav.PropertyChanged += (_, args) =>
         {
-            var shouldShow = ViewModel.Images.Count == 0;
-            DebugLog.WriteDebugLine($"[GRIDVIEW] Images changed, EmptyState visibility={shouldShow}");
-            EmptyState.Visibility = shouldShow ? Visibility.Visible : Visibility.Collapsed;
+            if (args.PropertyName is nameof(FolderNavigationViewModel.HasWatchedFolders) or
+                nameof(FolderNavigationViewModel.IsIndexingAddedFolder))
+                UpdateEmptyState();
         };
-        
-        EmptyState.Visibility = ViewModel.Images.Count == 0
-            ? Visibility.Visible : Visibility.Collapsed;
-            
+        main.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(MainViewModel.TotalImages))
+                UpdateEmptyState();
+        };
+
         // Initialize UI controls to match the restored layout.
         UpdateGroupByCombo();
         UpdateSortByCombo();
@@ -100,6 +104,7 @@ public sealed partial class ImageGridView : UserControl
         ViewModel.ResultsChanged += OnResultsChanged;
         ViewModel.SelectionRestoreRequested += OnSelectionRestoreRequested;
         InitializeRefinementControls(ViewModel.Refinement);
+        UpdateEmptyState();
         await RefreshPeopleAsync();
         UpdateActiveFilterChips();
     }
@@ -153,7 +158,86 @@ public sealed partial class ImageGridView : UserControl
 
     private void OnResultsChanged(object? sender, EventArgs e)
     {
+        UpdateEmptyState();
         RestoreGridSelection(scrollIntoView: false);
+    }
+
+    private void UpdateEmptyState()
+    {
+        if (ViewModel is not { } grid || XamlRoot is not { } root) return;
+        var state = grid.LibraryState;
+        var statusKey = state switch
+        {
+            LibraryGridState.FirstUse => "LibraryGridFirstUse",
+            LibraryGridState.Indexing => "LibraryGridIndexing",
+            LibraryGridState.EmptyFolder => "LibraryGridEmpty",
+            LibraryGridState.NoMatches => "LibraryGridNoMatches",
+            LibraryGridState.SelectFolder => "LibraryGridSelectFolder",
+            _ => null
+        };
+        var actionKey = state switch
+        {
+            LibraryGridState.NoMatches when grid.HasAppliedSearch && grid.Refinement.IsActive =>
+                "LibraryGridClearSearchAndFilters",
+            LibraryGridState.NoMatches when grid.HasAppliedSearch => "LibraryGridClearSearch",
+            LibraryGridState.NoMatches when grid.Refinement.IsActive => "LibraryGridClearFilters",
+            LibraryGridState.NoMatches or LibraryGridState.SelectFolder => "LibraryGridShowAll",
+            _ => null
+        };
+        var showFirstUse = state == LibraryGridState.FirstUse;
+        var focus = FocusManager.GetFocusedElement(root) as Control;
+        if (focus is { FocusState: not FocusState.Unfocused } &&
+            ((!showFirstUse && (focus == AddExistingFolderButton || focus == FirstUseImportButton)) ||
+             (actionKey is null && focus == EmptyStateActionButton)))
+        {
+            if (App.MainWindow is not MainWindow window || !window.FocusLibrarySearch(focus.FocusState))
+                FilterButton.Focus(focus.FocusState);
+        }
+
+        FirstUseActions.Visibility = showFirstUse ? Visibility.Visible : Visibility.Collapsed;
+        PhotoGrid.IsTabStop = grid.Images.Count > 0;
+        EmptyStateActionButton.Visibility = actionKey is null ? Visibility.Collapsed : Visibility.Visible;
+        if (actionKey is not null)
+            EmptyStateActionLabel.Text = ResourceStrings.Get(actionKey);
+        EmptyState.Visibility = statusKey is null ? Visibility.Collapsed : Visibility.Visible;
+        var status = statusKey is null ? "" : ResourceStrings.Get(statusKey);
+        if (EmptyStateStatus.Text == status) return;
+
+        EmptyStateStatus.Text = status;
+        if (statusKey is not null && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+            FrameworkElementAutomationPeer.CreatePeerForElement(EmptyStateStatus)?
+                .RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+    }
+
+    private async void OnAddExistingFolderClick(object sender, RoutedEventArgs e)
+    {
+        if (App.ViewModel?.FolderNav is not { } folders || !folders.AddFolderCommand.CanExecute(null))
+            return;
+
+        await folders.AddFolderCommand.ExecuteAsync(null);
+        if (!folders.HasWatchedFolders)
+            return;
+        await folders.AddedFolderIndexing;
+        if (folders.HasWatchedFolders && App.MainWindow is MainWindow window)
+            window.ShowAllPhotos(onlyIfNoSelection: true);
+    }
+
+    private async void OnEmptyStateActionClick(object sender, RoutedEventArgs e)
+    {
+        if (App.MainWindow is not MainWindow window || ViewModel is not { } grid)
+            return;
+
+        if (grid.HasAppliedSearch || grid.Refinement.IsActive)
+        {
+            if (grid.Refinement.IsActive)
+                ResetRefinementControls();
+            await window.ClearGridSearchAndFiltersAsync();
+            UpdateActiveFilterChips();
+        }
+        else
+        {
+            window.ShowAllPhotos();
+        }
     }
 
     private void OnSelectionRestoreRequested(

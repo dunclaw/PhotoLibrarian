@@ -308,6 +308,29 @@ public sealed partial class FolderNavigationPanel : UserControl
         });
     }
 
+    internal void ShowAllPhotos(bool onlyIfNoSelection = false)
+    {
+        if (onlyIfNoSelection && NavigationTrees.Any(tree => tree.SelectedNodes.Count > 0))
+            return;
+        if (LibraryTree.RootNodes.Count == 0)
+            RefreshLibraryTree();
+        if (LibraryTree.RootNodes.FirstOrDefault() is not { } root)
+            return;
+
+        _isRebuildingTree = true;
+        try
+        {
+            foreach (var tree in NavigationTrees)
+                tree.SelectedNodes.Clear();
+            LibraryTree.SelectedNodes.Add(root);
+        }
+        finally
+        {
+            _isRebuildingTree = false;
+        }
+        UpdateGridFromSelection();
+    }
+
     private async Task RefreshDateTreeAsync()
     {
         if (App.ViewModel?.DateNav is null) return;

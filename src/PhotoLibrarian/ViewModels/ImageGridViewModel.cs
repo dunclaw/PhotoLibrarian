@@ -27,6 +27,16 @@ public partial class PhotoGroup : ObservableObject
     public int Count => Items.Count;
 }
 
+internal enum LibraryGridState
+{
+    Hidden,
+    FirstUse,
+    Indexing,
+    EmptyFolder,
+    NoMatches,
+    SelectFolder
+}
+
 public partial class ImageGridViewModel : ObservableObject
 {
     private readonly ImageRepository _imageRepo;
@@ -79,6 +89,36 @@ public partial class ImageGridViewModel : ObservableObject
     public bool HasTagDependentFilter =>
         RequiresTagData || _currentTagRootSelected || (_currentTagFilters?.Count > 0);
     public bool IsUpdatingGridData => _gridDataUpdateDepth > 0;
+
+    internal bool HasAppliedSearch => !string.IsNullOrWhiteSpace(_searchText);
+    private bool HasFolderScope => _currentFolderFilters?.Count > 0;
+    private bool HasDateSelection =>
+        _currentDateRootSelected || _currentYearFilters?.Count > 0 || _currentMonthFilters?.Count > 0;
+    private bool HasPeopleSelection => _currentPeopleRootSelected || _currentPersonFilters?.Count > 0;
+    private bool HasTagSelection => _currentTagRootSelected || _currentTagFilters?.Count > 0;
+    private bool HasBrowseFilters =>
+        HasDateSelection || HasPeopleSelection || HasTagSelection || _currentFlaggedSelected ||
+        _currentNotTaggedSelected || _currentColorLabelFilters?.Count > 0;
+
+    internal LibraryGridState LibraryState
+    {
+        get
+        {
+            if (Images.Count != 0 || !_main.FolderNav.WatchedFoldersLoaded)
+                return LibraryGridState.Hidden;
+            if (_main.FolderNav.HasWatchedFolders && _main.FolderNav.IsIndexingAddedFolder)
+                return LibraryGridState.Indexing;
+            if (HasAppliedSearch || Refinement.IsActive)
+                return LibraryGridState.NoMatches;
+            if (!_main.FolderNav.HasWatchedFolders)
+                return LibraryGridState.FirstUse;
+            if (HasBrowseFilters)
+                return LibraryGridState.NoMatches;
+            return HasFolderScope || _main.TotalImages == 0
+                ? LibraryGridState.EmptyFolder
+                : LibraryGridState.SelectFolder;
+        }
+    }
 
     public event EventHandler? ResultsChanged;
     public event EventHandler<SelectionRestoreRequestedEventArgs>? SelectionRestoreRequested;
@@ -276,9 +316,7 @@ public partial class ImageGridViewModel : ObservableObject
         var tagsByImageId = RequiresTagData
             ? await _tagRepo.GetTagsByImageIdAsync()
             : null;
-        bool hasPeopleFilter = _currentPeopleRootSelected ||
-                               (_currentPersonFilters is not null &&
-                                _currentPersonFilters.Count > 0);
+        bool hasPeopleFilter = HasPeopleSelection;
         var personIdsByImageId = Refinement.RequiresPeople || hasPeopleFilter
             ? await _faceRepo.GetPersonIdsByImageIdAsync()
             : null;
@@ -296,24 +334,18 @@ public partial class ImageGridViewModel : ObservableObject
         }
 
         // Check if any filters are active
-        bool hasFolderFilter = _currentFolderFilters is not null && _currentFolderFilters.Count > 0;
-        bool hasDateFilter = _currentDateRootSelected || 
-                            (_currentYearFilters is not null && _currentYearFilters.Count > 0) ||
-                            (_currentMonthFilters is not null && _currentMonthFilters.Count > 0);
-        bool hasTagFilter = _currentTagRootSelected || 
-                           (_currentTagFilters is not null && _currentTagFilters.Count > 0);
+        bool hasFolderFilter = HasFolderScope;
+        bool hasDateFilter = HasDateSelection;
+        bool hasTagFilter = HasTagSelection;
         bool hasFlagFilter = _currentFlaggedSelected;
         bool hasSearch = !string.IsNullOrWhiteSpace(searchText);
 
-        // If no filters active, show nothing
-        if (!hasFolderFilter && !hasDateFilter && !hasPeopleFilter &&
-            !hasTagFilter && !hasFlagFilter && !_currentNotTaggedSelected &&
-            (_currentColorLabelFilters is null || _currentColorLabelFilters.Count == 0) &&
+        if (!hasFolderFilter && !HasBrowseFilters &&
             _revealedExportPath is null && _revealedImportedPaths.Count == 0)
         {
             _searchScope = [];
             DebugLog.WriteLine($"LoadImagesAsync: No filters active, showing empty grid");
-            _main.StatusText = "Select a folder to view photos";
+            _main.StatusText = "";
             await ApplyGroupingAsync();
             RestoreSelectionAfterLoad();
             ResultsChanged?.Invoke(this, EventArgs.Empty);
@@ -468,14 +500,7 @@ public partial class ImageGridViewModel : ObservableObject
         DebugLog.WriteLine($"LoadImagesAsync: Added {Images.Count} images to collection (matched {matchCount}, skipped {skipCount})");
 
         // Update status bar with actual grid count
-        if (Images.Count > 0)
-        {
-            _main.StatusText = $"{Images.Count:N0} items";
-        }
-        else
-        {
-            _main.StatusText = "No items match the current filter";
-        }
+        _main.StatusText = Images.Count > 0 ? $"{Images.Count:N0} items" : "";
 
         // HYBRID APPROACH: Scan folders to find any missing/new files not in database
         // This ensures we show all images even if database is stale/incomplete
@@ -1087,15 +1112,6 @@ public partial class ImageGridViewModel : ObservableObject
         DebugLog.WriteLine($"  T+{sw.ElapsedMilliseconds}ms: Starting LoadImagesAsync");
         await LoadImagesAsync();
         DebugLog.WriteLine($"  T+{sw.ElapsedMilliseconds}ms: LoadImagesAsync complete, Images.Count={Images.Count}");
-        
-        // Update empty state visibility
-        if (App.MainWindow?.DispatcherQueue != null)
-        {
-            App.MainWindow.DispatcherQueue.TryEnqueue(() =>
-            {
-                // EmptyState visibility handled in view
-            });
-        }
     }
 
     public async Task ApplyRefinementAsync(ImageRefinementFilter refinement)
@@ -1402,11 +1418,18 @@ public partial class ImageGridViewModel : ObservableObject
         await LoadImagesAsync();
     }
 
-    public async Task ApplySearchAsync(string text)
+    public Task ApplySearchAsync(string text) => ApplySearchAsync(text, clearRefinement: false);
+
+    internal async Task ApplySearchAsync(string text, bool clearRefinement)
     {
         _revealedExportPath = null;
         _revealedImportedPaths.Clear();
         _searchText = text;
+        if (clearRefinement && Refinement.IsActive)
+        {
+            Refinement = ImageRefinementFilter.Empty;
+            OnPropertyChanged(nameof(Refinement));
+        }
         await LoadImagesAsync();
     }
 

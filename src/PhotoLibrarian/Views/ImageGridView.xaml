@@ -383,21 +383,45 @@
         <!-- Custom Virtualizing Photo Grid -->
         <local:VirtualizingPhotoGrid x:Name="PhotoGrid" Grid.Row="2" />
 
-        <!-- Empty state -->
-        <StackPanel x:Name="EmptyState" Grid.Row="2"
-                    HorizontalAlignment="Center" VerticalAlignment="Center"
-                    Background="{ThemeResource LayerFillColorDefaultBrush}"
-                    Spacing="8">
-            <FontIcon Glyph="&#xEB9F;" FontSize="48"
-                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                      HorizontalAlignment="Center" />
-            <TextBlock Text="No photos yet"
-                       Style="{StaticResource SubtitleTextBlockStyle}"
-                       HorizontalAlignment="Center"
-                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            <TextBlock Text="Click + in the Library panel to add a folder"
-                       HorizontalAlignment="Center"
-                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-        </StackPanel>
+        <ScrollViewer x:Name="EmptyState" Grid.Row="2"
+                      Padding="16" VerticalAlignment="Center" HorizontalContentAlignment="Stretch"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled"
+                      IsTabStop="False" Visibility="Collapsed">
+            <StackPanel MaxWidth="400" HorizontalAlignment="Center" Spacing="8">
+                <TextBlock x:Name="EmptyStateStatus"
+                           AutomationProperties.AutomationId="LibraryGridStatus"
+                           AutomationProperties.LiveSetting="Polite"
+                           Style="{StaticResource SubtitleTextBlockStyle}"
+                           TextAlignment="Center" TextWrapping="Wrap" />
+                <StackPanel x:Name="FirstUseActions" HorizontalAlignment="Center" Spacing="8"
+                            Visibility="Collapsed">
+                    <TextBlock x:Uid="LibraryGridFirstUseDescription"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextAlignment="Center" TextWrapping="Wrap" />
+                    <Button x:Name="AddExistingFolderButton"
+                            AutomationProperties.AutomationId="AddExistingFolder"
+                            AutomationProperties.Name="{x:Bind AddExistingFolderLabel.Text}"
+                            HorizontalAlignment="Center" Click="OnAddExistingFolderClick"
+                            Style="{StaticResource AccentButtonStyle}">
+                        <TextBlock x:Name="AddExistingFolderLabel" x:Uid="LibraryGridAddFolder"
+                                   TextAlignment="Center" TextWrapping="Wrap" />
+                    </Button>
+                    <Button x:Name="FirstUseImportButton"
+                            AutomationProperties.AutomationId="FirstUseImport"
+                            AutomationProperties.Name="{x:Bind FirstUseImportLabel.Text}"
+                            HorizontalAlignment="Center" Click="OnImportClick">
+                        <TextBlock x:Name="FirstUseImportLabel" x:Uid="LibraryGridImport"
+                                   TextAlignment="Center" TextWrapping="Wrap" />
+                    </Button>
+                </StackPanel>
+                <Button x:Name="EmptyStateActionButton"
+                        AutomationProperties.AutomationId="LibraryGridEmptyAction"
+                        AutomationProperties.Name="{x:Bind EmptyStateActionLabel.Text, Mode=OneWay}"
+                        HorizontalAlignment="Center" Click="OnEmptyStateActionClick"
+                        Visibility="Collapsed">
+                    <TextBlock x:Name="EmptyStateActionLabel" TextAlignment="Center" TextWrapping="Wrap" />
+                </Button>
+            </StackPanel>
+        </ScrollViewer>
     </Grid>
 </UserControl>
