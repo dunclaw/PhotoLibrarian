@@ -46,7 +46,7 @@
 
             <!-- Center: Image Grid with Viewer Overlay -->
             <Grid Grid.Column="2">
-                <views:ImageGridView x:Name="ImageGridPanel" />
+                <views:ImageGridView x:Name="ImageGridPanel" PrintRequested="OnPrintPhotosClicked" />
                 
                 <!-- Overlay: Image Viewer (only over grid area) -->
                 <views:ImageViewerOverlay x:Name="ViewerOverlay" 

@@ -237,6 +237,8 @@ public sealed class ImageEditorNavigationTests : IDisposable
         var renderedBytes = File.ReadAllBytes(renderedPhoto);
         var vm = await OpenAsync(first, first, second);
         vm.Exposure = 0.3;
+        Assert.Equal(EditorSaveOutcome.RewritePixels, vm.SaveOutcome);
+        Assert.Contains("backing up the original", ImageEditorView.GetSaveText(vm).Description);
         var events = new List<string>();
         vm.EditsApplied += (_, args) => events.Add($"saved:{args.FilePath}");
         vm.CurrentEntryChanged += entry => events.Add($"selected:{entry?.FilePath}");
@@ -312,10 +314,30 @@ public sealed class ImageEditorNavigationTests : IDisposable
         var vm = await OpenAsync(first, first, second);
         vm.Exposure = 0; // Changed from its recipe baseline, but no pixels to apply.
 
+        Assert.Equal(EditorSaveOutcome.None, vm.SaveOutcome);
         Assert.False(await vm.NavigateAsync(1, Save, UnexpectedRenderer));
         Assert.False(await vm.TryCloseAsync(Save, UnexpectedRenderer));
         Assert.Same(first, vm.CurrentEntry);
         Assert.True(vm.HasChanges);
+    }
+
+    [Fact]
+    public async Task PortableRasterSaveUsesSidecarWhenTheFormatCannotEmbedTheRecipe()
+    {
+        var path = Path.Combine(_directory, "first.tiff");
+        await WicTestImage.CreateAsync(path, 16, 12);
+        var photo = new ImageEntry { FilePath = path, FileName = "first.tiff", MediaType = MediaType.Image };
+        var original = File.ReadAllBytes(path);
+        var vm = await OpenAsync(photo, photo);
+        vm.Effect = PhotoEffect.BlackAndWhite;
+
+        Assert.Equal(EditorSaveOutcome.KeepRecipe, vm.SaveOutcome);
+        Assert.False(ImageEditService.SupportsEmbeddedRecipe(path));
+        Assert.Contains("XMP sidecar", ImageEditorView.GetSaveText(vm).Description);
+        Assert.True(await vm.SaveAsync(UnexpectedRenderer));
+        Assert.True(File.Exists(Path.ChangeExtension(path, ".xmp")));
+        Assert.Equal(PhotoEffect.BlackAndWhite, ImageEditService.ReadEditParameters(path).Effect);
+        Assert.Equal(original, File.ReadAllBytes(path));
     }
 
     [Theory]
@@ -331,6 +353,8 @@ public sealed class ImageEditorNavigationTests : IDisposable
             TestContext.Current.CancellationToken);
         var vm = await OpenAsync(raw, raw, second);
         vm.RawExposureEv = -1.5;
+        Assert.Equal(EditorSaveOutcome.KeepRawRecipe, vm.SaveOutcome);
+        Assert.Contains("RAW file stays unchanged", ImageEditorView.GetSaveText(vm).Description);
 
         Assert.True(close
             ? await vm.TryCloseAsync(Save, UnexpectedRenderer)

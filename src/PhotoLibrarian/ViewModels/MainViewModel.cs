@@ -1412,7 +1412,7 @@ public partial class MainViewModel : ObservableObject
             viewerEntries.Add(copyEntry);
         }
         ImageViewer.OpenImage(copyEntry, viewerEntries);
-        StatusText = $"Created copy {copyEntry.FileName}; edits will not change the original";
+        StatusText = ResourceStrings.Format("ViewerCopyCreated", copyEntry.FileName);
     }
 
     public async Task RefreshAfterIndexAsync()

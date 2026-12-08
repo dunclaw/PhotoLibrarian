@@ -78,12 +78,13 @@ public partial class App
             editor.RedoClicked += async (_, _) => await MoveHistoryAsync(undoing: false);
             UpdateEditorHistory();
             Check(undo.IsEnabled && !redoButton.IsEnabled &&
-                AutomationProperties.GetName(undo) == "Undo rating - earlier photo",
+                AutomationProperties.GetName(undo) == "Undo rating - earlier photo" &&
+                AutomationProperties.GetHelpText(undo).Contains("this session"),
                 "Editor exposes earlier shared history when preview history is empty");
             vm.Exposure = .4;
             UpdateEditorHistory();
             Check(AutomationProperties.GetName(undo) == "Undo Exposure" &&
-                AutomationProperties.GetHelpText(undo).Contains("file moves/deletes"),
+                AutomationProperties.GetHelpText(undo).Contains("pending preview edits"),
                 "Editor undo identifies the pending gesture and accessible history boundary");
             Invoke(undo);
             Check(vm.Exposure == .2 && sharedValue == 1 && redoButton.IsEnabled &&
