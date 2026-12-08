@@ -60,6 +60,7 @@ public sealed partial class ImageViewerOverlay
             workspace.Faces.CollectionChanged += OnFuseFacesChanged;
             PreviousButton.Visibility = Visibility.Collapsed;
             NextButton.Visibility = Visibility.Collapsed;
+            UpdateFuseTitle();
             FuseStatusBar.Visibility = Visibility.Visible;
             FuseStatusBar.IsOpen = true;
             UpdateFuseRegionButton();
@@ -88,6 +89,7 @@ public sealed partial class ImageViewerOverlay
     private void OnFusePropertyChanged(object? sender, PropertyChangedEventArgs args)
     {
         if (_fuse is null) return;
+        if (args.PropertyName == nameof(PhotoFuseViewModel.IsActive)) UpdateFuseTitle();
         FuseStatusBar.Message = _fuse.Status;
         if (args.PropertyName == nameof(PhotoFuseViewModel.IsSaving))
             FuseDiscardButton.Content = _fuse.IsSaving ? PhotoFuseStrings.Get("FuseCancelSave") : _fuseDiscardCaption;
@@ -99,6 +101,9 @@ public sealed partial class ImageViewerOverlay
         }
         UpdateFuseRegionButton();
     }
+
+    private void UpdateFuseTitle() =>
+        FuseStatusBar.Title = PhotoFuseStrings.Get(_fuse?.UsesSelectedShots == true ? "FuseSelectedTitle" : "FuseTitle");
 
     private void OnFuseDisplayChanged(object? sender, EventArgs args)
     {
@@ -340,7 +345,9 @@ public sealed partial class ImageViewerOverlay
         var panel = new StackPanel { Width = 320, Spacing = 12 };
         panel.Children.Add(new TextBlock
         {
-            Text = PhotoFuseStrings.Get(candidates.Count == 0 ? "FuseNoOptions" : "FuseOptionsGuidance"),
+            Text = PhotoFuseStrings.Get(workspace.UsesSelectedShots
+                ? (candidates.Count == 0 ? "FuseSelectedNoOptions" : "FuseSelectedOptionsGuidance")
+                : (candidates.Count == 0 ? "FuseNoOptions" : "FuseOptionsGuidance")),
             TextWrapping = TextWrapping.Wrap
         });
         var original = new Button { Content = PhotoFuseStrings.Get("FuseOriginalButton"),
@@ -360,7 +367,8 @@ public sealed partial class ImageViewerOverlay
             SelectionMode = ListViewSelectionMode.Single
         };
         AutomationProperties.SetAutomationId(list, "FuseReplacements");
-        AutomationProperties.SetName(list, PhotoFuseStrings.Get("FuseReplacementList"));
+        AutomationProperties.SetName(list, PhotoFuseStrings.Get(
+            workspace.UsesSelectedShots ? "FuseSelectedReplacementList" : "FuseReplacementList"));
         list.ContainerContentChanging += OnFuseReplacementRealized;
         list.SelectionChanged += async (_, _) =>
         {

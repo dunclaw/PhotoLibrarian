@@ -421,7 +421,7 @@ public sealed partial class ImageViewerOverlay : UserControl
                     }
                     break;
                 case nameof(ImageViewerViewModel.CurrentImage):
-                    if (IsPhotoFusing) break;
+                    if (_fuse is { IsActive: true, DisplayPixels: not null }) break;
                     if (preserveViewer && ViewModel.CurrentImage is not null && _currentImagePixelWidth > 0)
                     {
                         FullImage.Source = ViewModel.CurrentImage;

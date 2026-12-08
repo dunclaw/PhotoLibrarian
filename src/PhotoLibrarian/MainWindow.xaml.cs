@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Input;
+using PhotoLibrarian.Core.Models;
 using PhotoLibrarian.Core.Services;
 using PhotoLibrarian.Services;
 using PhotoLibrarian.ViewModels;
@@ -43,19 +44,57 @@ public sealed partial class MainWindow : Window
             return;
         }
         if (_photoFuseOpen || ViewModel.ImageViewer.IsApplyingEffect || !CanPrintPhotos() ||
-            ViewModel.ImageViewer.CurrentEntry is not { MediaType: Core.Models.MediaType.Image } basis) return;
+            ViewModel.ImageViewer.CurrentEntry is not { MediaType: MediaType.Image } basis) return;
+        await StartPhotoFuseAsync(basis);
+    }
+
+    private async void OnSelectedPhotoFuseRequested(object? sender, PhotoFuseSelection selection)
+    {
+        if (_photoFuseFinishing || !CanPrintPhotos() || !CanOpenSelectedPhotoFuse())
+        {
+            ViewModel.StatusText = PhotoFuseStrings.Get("FuseSelectedStartUnavailable");
+            return;
+        }
+        if (PhotoFuseViewModel.GetSelectedSourceRejection(selection.Basis) is { } rejection)
+        {
+            ViewModel.StatusText = rejection;
+            return;
+        }
+        await StartPhotoFuseAsync(selection.Basis, selection);
+    }
+
+    private bool CanOpenSelectedPhotoFuse() =>
+        ActiveSurface == OverlaySurface.Library && !ViewModel.ImageViewer.IsOpen && !ViewModel.EditHistory.IsBusy;
+
+    private async Task StartPhotoFuseAsync(ImageEntry basis, PhotoFuseSelection? selection = null)
+    {
         _photoFuseOpen = true;
         TopRibbon.PhotoFuseButtonEnabled(false);
         try
         {
             await ViewModel.PauseRecognitionForPhotoFuseAsync();
             if (_isClosing || !_photoFuseOpen) return;
+            if (selection is not null)
+            {
+                var viewerImages = ViewModel.ImageGrid.GetViewerImages();
+                var (liveBasis, rejection) = CanOpenSelectedPhotoFuse()
+                    ? selection.ResolveViewerBasis(viewerImages)
+                    : (null, PhotoFuseStrings.Get("FuseSelectedStartUnavailable"));
+                if (liveBasis is null)
+                {
+                    _photoFuseOpen = false;
+                    ViewModel.ResumeRecognitionAfterPhotoFuse();
+                    ViewModel.StatusText = rejection ?? PhotoFuseStrings.Get("FuseSelectedStartUnavailable");
+                    return;
+                }
+                ViewModel.ImageViewer.OpenImage(liveBasis, viewerImages);
+            }
             ViewModel.ImageViewer.IsPhotoFuseActive = true;
             ViewModel.ImageViewer.IsInformationPaneVisible = true;
             ViewModel.MetadataPanel.IncludeUnnamedFaces = true;
             ViewerOverlay.SetPhotoFuseWorkspace(ViewModel.PhotoFuse);
             TopRibbon.SetPhotoFuseMode(true);
-            var preparing = ViewModel.PhotoFuse.StartAsync(basis);
+            var preparing = selection is null ? ViewModel.PhotoFuse.StartAsync(basis) : ViewModel.PhotoFuse.StartAsync(selection);
             TopRibbon.PhotoFuseButtonEnabled(true);
             await preparing;
             if (ViewModel.PhotoFuse.IsActive)
@@ -63,8 +102,8 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ViewModel.StatusText = PhotoFuseStrings.Format("FuseStartFailed", ex.Message);
             await FinishPhotoFuseAsync();
+            ViewModel.StatusText = PhotoFuseStrings.Format("FuseStartFailed", ex.Message);
         }
         finally { TopRibbon.PhotoFuseButtonEnabled(true); }
     }
@@ -477,6 +516,7 @@ public sealed partial class MainWindow : Window
         TopRibbon.SlideshowClicked += (_, _) => StartSlideshow(null);
         TopRibbon.SlideshowThemeChanged += (_, theme) => _slideshowTheme = theme;
         ImageGridPanel.SlideshowRequested += (_, selection) => StartSlideshow(selection);
+        ImageGridPanel.SelectedPhotoFuseRequested += OnSelectedPhotoFuseRequested;
         ViewerOverlay.PhotoContextMenuOpening += ImageGridPanel.PopulateViewerContextMenu;
         ImageGridPanel.PeopleReviewRequested += OnPeopleReviewClick;
         ImageGridPanel.DuplicateReviewRequested += OnDuplicateReviewClick;

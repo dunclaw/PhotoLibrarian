@@ -622,6 +622,8 @@ public sealed partial class ImageGridView : UserControl
     /// use, or null to use the grid's current selection.</summary>
     public event EventHandler<IReadOnlyList<Core.Models.ImageEntry>?>? SlideshowRequested;
 
+    internal event EventHandler<PhotoFuseSelection>? SelectedPhotoFuseRequested;
+
     private void OnSlideshowClick(object sender, RoutedEventArgs e) =>
         SlideshowRequested?.Invoke(this, null);
 
@@ -818,6 +820,23 @@ public sealed partial class ImageGridView : UserControl
         AutomationProperties.SetAutomationId(stitch, "StitchPanoramaSelection");
         stitch.Click += async (_, _) => await ShowPanoramaPreviewAsync(selected.ToArray());
         menu.Items.Add(stitch);
+
+        if (!isViewer && isMulti && selected.Contains(primary))
+        {
+            AddAction(new MenuFlyoutItem { Text = PhotoFuseStrings.Get("FuseSelectedMenu") }, async () =>
+            {
+                var selection = new PhotoFuseSelection(primary.Entry, selectedEntries);
+                var prompt = new TextBlock
+                {
+                    Text = PhotoFuseStrings.Format("FuseSelectedConfirm", selection.Basis.FileName, selection.Donors.Count),
+                    TextWrapping = TextWrapping.Wrap
+                };
+                var result = await DialogService.Instance.ConfirmAsync(this, PhotoFuseStrings.Get("FuseSelectedTitle"),
+                    prompt, PhotoFuseStrings.Get("FuseSelectedStart"), PhotoFuseStrings.Get("FuseSelectedCancel"));
+                if (result == ContentDialogResult.Primary)
+                    SelectedPhotoFuseRequested?.Invoke(this, selection);
+            }, "SelectedPhotoFuse");
+        }
 
         var share = new MenuFlyoutItem
         {
