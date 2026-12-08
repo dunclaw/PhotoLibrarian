@@ -184,11 +184,20 @@ public sealed partial class SettingsPanel : UserControl
             ModelProfileCombo.IsEnabled = isProfileEditable;
             ModelPurposeText.Text = ViewModel.ModelPurpose;
             ModelSizeText.Text =
-                $"Asset size: {ViewModel.ModelDownloadSize}";
+                ResourceStrings.Format("ModelDownloadSize", ViewModel.ModelDownloadSize);
             ModelDownloadStatusText.Text =
                 ViewModel.ModelDownloadStatus;
-            ModelDownloadMessageText.Text =
-                ViewModel.ModelDownloadMessage;
+            if (string.IsNullOrEmpty(ViewModel.ModelDownloadMessage))
+            {
+                FeedbackService.Instance.Dismiss(ModelDownloadInfoBar);
+            }
+            else
+            {
+                FeedbackService.Instance.Show(
+                    ModelDownloadInfoBar,
+                    ViewModel.ModelDownloadHasError ? FeedbackSeverity.Error : FeedbackSeverity.Informational,
+                    ViewModel.ModelDownloadMessage);
+            }
             ModelDownloadProgressBar.Value =
                 ViewModel.ModelDownloadProgress;
             ModelDownloadProgressBar.Visibility =
@@ -284,12 +293,13 @@ public sealed partial class SettingsPanel : UserControl
                      "Imported", StringComparison.Ordinal) ||
                  ViewModel.ModelDownloadStatus.StartsWith(
                      "Downloaded", StringComparison.Ordinal));
-            var requiresImport = profile.RequiresLocalImport;
-            var supportsLocalImport = requiresImport ||
-                profile.ManifestUri is not null;
-            var supportsDownload = profile.ManifestUri is not null ||
+            var hasHostedDownload = profile.ManifestUri is not null;
+            var supportsLocalImport = hasHostedDownload || profile.RequiresLocalImport;
+            var supportsDownload = hasHostedDownload ||
                 profile.ModelAsset.DownloadUri is not null &&
                 profile.LabelsAsset.DownloadUri is not null;
+            DownloadModelAssetsButton.Content = ResourceStrings.Get(
+                hasHostedDownload ? "GetLatestModel" : "DownloadLegacyModel");
             DownloadModelAssetsButton.Visibility = supportsDownload
                 ? Visibility.Visible
                 : Visibility.Collapsed;
@@ -307,8 +317,6 @@ public sealed partial class SettingsPanel : UserControl
                 supportsLocalImport
                     ? Visibility.Visible
                     : Visibility.Collapsed;
-            ImportModelAssetsButton.Content =
-                $"Import {profile.DisplayName} assets";
             ImportModelAssetsButton.IsEnabled =
                 supportsLocalImport &&
                 !ViewModel.IsModelImportRunning &&
@@ -321,22 +329,17 @@ public sealed partial class SettingsPanel : UserControl
                 ViewModel.IsModelImportRunning
                     ? Visibility.Visible
                     : Visibility.Collapsed;
-            ModelImportInfoBar.Visibility =
-                supportsLocalImport
-                    ? Visibility.Visible
-                    : Visibility.Collapsed;
-            ModelImportInfoBar.IsOpen = supportsLocalImport;
-            ModelImportInfoBar.Title = supportsDownload
-                ? $"Download or import — {profile.DisplayName}"
-                : $"Local assets — {profile.DisplayName}";
-            ModelImportInfoBar.Message =
-                ViewModel.ModelImportMessage;
-            ModelImportInfoBar.Severity =
-                ViewModel.ModelImportHasError
-                    ? InfoBarSeverity.Error
-                    : InfoBarSeverity.Informational;
-            ModelSetupLink.NavigateUri =
-                AutoTagModelCatalog.ModelSetupInstructionsUri;
+            if (supportsLocalImport)
+            {
+                FeedbackService.Instance.Show(
+                    ModelImportInfoBar,
+                    ViewModel.ModelImportHasError ? FeedbackSeverity.Error : FeedbackSeverity.Informational,
+                    ViewModel.ModelImportMessage);
+            }
+            else
+            {
+                FeedbackService.Instance.Dismiss(ModelImportInfoBar);
+            }
             ModelSourceLink.NavigateUri =
                 AutoTagModelCatalog.SourceUriFor(profile.Id);
             DeleteSelectedModelButton.IsEnabled =

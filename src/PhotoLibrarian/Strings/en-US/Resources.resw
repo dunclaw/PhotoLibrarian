@@ -117,6 +117,25 @@
   <data name="MapLatitudeLink.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Open latitude and longitude on a map</value></data>
   <data name="MapLongitudeLink.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Open latitude and longitude on a map</value></data>
   <data name="MapProviderSaveFailed" xml:space="preserve"><value>Could not save map provider: {0}</value></data>
+  <data name="GetLatestModel" xml:space="preserve"><value>Get latest Model</value></data>
+  <data name="DownloadLegacyModel" xml:space="preserve"><value>Download legacy model</value></data>
+  <data name="DownloadModelAssetsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Download the compatible model for the selected profile. This does not turn on automatic tagging.</value></data>
+  <data name="CancelModelDownloadButton.Content" xml:space="preserve"><value>Cancel download</value></data>
+  <data name="ModelDownloadProgressBar.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Model download progress</value></data>
+  <data name="ModelDownloadSize" xml:space="preserve"><value>Model size: {0}</value></data>
+  <data name="ModelDownloadPreparing" xml:space="preserve"><value>Preparing model download...</value></data>
+  <data name="ModelDownloadBytes" xml:space="preserve"><value>Downloading model: {0} of {1}</value></data>
+  <data name="ModelDownloadReady" xml:space="preserve"><value>Model verified and ready. Automatic tagging settings were not changed.</value></data>
+  <data name="ModelDownloadCanceled" xml:space="preserve"><value>Download canceled. Select the download button again to resume.</value></data>
+  <data name="ModelDownloadTimedOut" xml:space="preserve"><value>Model download timed out. Select the download button again to retry.</value></data>
+  <data name="ModelDownloadFailed" xml:space="preserve"><value>Could not download the model: {0} Select the download button again to retry.</value></data>
+  <data name="AdvancedModelSettings.Header" xml:space="preserve"><value>Advanced model settings</value></data>
+  <data name="ChooseModelDirectoryButton.Content" xml:space="preserve"><value>Choose model folder</value></data>
+  <data name="ResetModelDirectoryButton.Content" xml:space="preserve"><value>Use default folder</value></data>
+  <data name="ModelDirectoryChangeHelp.Text" xml:space="preserve"><value>PhotoLibrarian uses the default folder unless you choose another. Changing folders leaves existing model files where they are.</value></data>
+  <data name="ModelSourceLink.Content" xml:space="preserve"><value>Model source and license</value></data>
+  <data name="ModelImportInfoBar.Title" xml:space="preserve"><value>Offline model setup</value></data>
+  <data name="ImportModelAssetsButton.Content" xml:space="preserve"><value>Import model assets</value></data>
   <data name="MapLaunchFailed" xml:space="preserve"><value>Could not open the map in a browser.</value></data>
   <data name="MapLaunchError" xml:space="preserve"><value>Could not open the map: {0}</value></data>
   <data name="HierarchyCleanupDescription.Text" xml:space="preserve"><value>Clean up legacy hierarchy tags in watched photos, including older automatic tags stored only in the cache. Keep the longest tag in each slash-delimited branch and save it portably with the photo.</value></data>

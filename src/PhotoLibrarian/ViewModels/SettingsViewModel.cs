@@ -129,6 +129,9 @@ public partial class SettingsViewModel : ObservableObject
     public partial string ModelDownloadMessage { get; set; } = "";
 
     [ObservableProperty]
+    public partial bool ModelDownloadHasError { get; set; }
+
+    [ObservableProperty]
     public partial bool IsAutoTagCleanupRunning { get; set; }
 
     [ObservableProperty]
@@ -580,6 +583,7 @@ public partial class SettingsViewModel : ObservableObject
             _isInitializing = true;
             ModelDirectory = preparedDirectory;
             _isInitializing = false;
+            ClearModelDownloadFeedback();
             ModelDownloadStatus =
                 "Location changed. Existing files were left in their previous location.";
             SaveAutoTaggingSettings();
@@ -599,6 +603,7 @@ public partial class SettingsViewModel : ObservableObject
         _isInitializing = true;
         ModelDirectory = _autoTagModelManager.DefaultDirectory;
         _isInitializing = false;
+        ClearModelDownloadFeedback();
         SaveAutoTaggingSettings();
         RefreshSelectedProfileDetails();
     }
@@ -615,6 +620,7 @@ public partial class SettingsViewModel : ObservableObject
         }
 
         IsModelImportRunning = true;
+        ClearModelDownloadFeedback();
         ModelImportHasError = false;
         ModelImportMessage =
             $"Importing and verifying {SelectedProfile.DisplayName}…";
@@ -658,7 +664,8 @@ public partial class SettingsViewModel : ObservableObject
     {
         if (IsModelDownloadRunning ||
             IsModelImportRunning ||
-            IsBenchmarkRunning)
+            IsBenchmarkRunning ||
+            IsAutoTaggingRunning)
         {
             return false;
         }
@@ -666,15 +673,17 @@ public partial class SettingsViewModel : ObservableObject
         using var cancellation = new CancellationTokenSource();
         _modelDownloadCancellation = cancellation;
         IsModelDownloadRunning = true;
-        ModelImportHasError = false;
-        ModelDownloadProgress = 0;
-        ModelDownloadMessage =
-            $"Preparing {SelectedProfile.DisplayName} download…";
-
-        var progress = new Progress<AutoTagModelDownloadProgress>(
-            UpdateModelDownloadProgress);
+        ClearModelDownloadFeedback();
         try
         {
+            ModelDownloadMessage = ResourceStrings.Get("ModelDownloadPreparing");
+            var progress = new Progress<AutoTagModelDownloadProgress>(update =>
+            {
+                if (ReferenceEquals(_modelDownloadCancellation, cancellation))
+                {
+                    UpdateModelDownloadProgress(update);
+                }
+            });
             await _autoTagModelManager.DownloadProfileAssetsAsync(
                 SelectedProfileId,
                 GetCustomModelDirectory(),
@@ -682,25 +691,21 @@ public partial class SettingsViewModel : ObservableObject
                 cancellation.Token);
             ModelDownloadProgress = 100;
             RefreshSelectedProfileDetails();
-            ModelDownloadMessage =
-                $"{SelectedProfile.DisplayName} assets were downloaded and SHA-256 verified.";
+            ModelDownloadMessage = ResourceStrings.Get("ModelDownloadReady");
             return true;
         }
         catch (OperationCanceledException)
             when (cancellation.IsCancellationRequested)
         {
             RefreshSelectedProfileDetails();
-            ModelDownloadMessage =
-                "Download canceled. The partial file was kept so you can resume later.";
+            ModelDownloadMessage = ResourceStrings.Get("ModelDownloadCanceled");
             return false;
         }
         catch (OperationCanceledException)
         {
             RefreshSelectedProfileDetails();
-            ModelImportHasError = true;
-            ModelDownloadMessage =
-                "Model download timed out after two hours. The partial file was kept so you can retry.";
-            ModelImportMessage = ModelDownloadMessage;
+            ModelDownloadHasError = true;
+            ModelDownloadMessage = ResourceStrings.Get("ModelDownloadTimedOut");
             return false;
         }
         catch (Exception exception)
@@ -712,10 +717,8 @@ public partial class SettingsViewModel : ObservableObject
                 ArgumentException)
         {
             RefreshSelectedProfileDetails();
-            ModelImportHasError = true;
-            ModelDownloadMessage =
-                $"Model download failed: {exception.Message} You can retry or import compatible files instead.";
-            ModelImportMessage = ModelDownloadMessage;
+            ModelDownloadHasError = true;
+            ModelDownloadMessage = ResourceStrings.Format("ModelDownloadFailed", exception.Message);
             return false;
         }
         finally
@@ -735,6 +738,7 @@ public partial class SettingsViewModel : ObservableObject
             await _autoTagModelManager.DeleteProfileAssetsAsync(
                 SelectedProfileId,
                 GetCustomModelDirectory());
+            ClearModelDownloadFeedback();
             RefreshSelectedProfileDetails();
         }
         catch (Exception exception)
@@ -751,6 +755,7 @@ public partial class SettingsViewModel : ObservableObject
         {
             await _autoTagModelManager.DeleteAllProfileAssetsAsync(
                 GetCustomModelDirectory());
+            ClearModelDownloadFeedback();
             RefreshSelectedProfileDetails();
         }
         catch (Exception exception)
@@ -959,13 +964,12 @@ public partial class SettingsViewModel : ObservableObject
     private void SetModelImportGuidance()
     {
         ModelImportHasError = false;
-        ModelDownloadMessage = string.Empty;
-        ModelDownloadProgress = 0;
+        ClearModelDownloadFeedback();
         var profile = SelectedProfile;
         if (profile.ManifestUri is not null)
         {
             ModelImportMessage =
-                $"Download the verified {profile.DisplayName} bundle or select a folder containing " +
+                "For offline setup, select a folder containing " +
                 $"'{profile.ModelAsset.FileName}' and '{profile.LabelsAsset.FileName}'. " +
                 "Imported source files are verified, copied, and never modified.";
         }
@@ -982,6 +986,13 @@ public partial class SettingsViewModel : ObservableObject
         }
     }
 
+    private void ClearModelDownloadFeedback()
+    {
+        ModelDownloadHasError = false;
+        ModelDownloadMessage = string.Empty;
+        ModelDownloadProgress = 0;
+    }
+
     private void UpdateModelDownloadProgress(
         AutoTagModelDownloadProgress progress)
     {
@@ -993,10 +1004,10 @@ public partial class SettingsViewModel : ObservableObject
                 100);
         }
 
-        ModelDownloadMessage =
-            $"Downloading {progress.FileName}: " +
-            $"{FormatByteSize(progress.BytesDownloaded)} of " +
-            $"{FormatByteSize(progress.TotalBytes)}";
+        ModelDownloadMessage = ResourceStrings.Format(
+            "ModelDownloadBytes",
+            FormatByteSize(progress.BytesDownloaded),
+            FormatByteSize(progress.TotalBytes));
     }
 
     private AutoTaggingSettings CreateSettings() => new(
