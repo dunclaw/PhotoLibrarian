@@ -8,8 +8,6 @@ public static class AutoTagModelCatalog
 {
     public const float TinyClipOpenThreshold = 0.27f;
     public const float TinyClipConservativeThreshold = 0.34f;
-    public static Uri ModelSetupInstructionsUri { get; } = new(
-        "https://github.com/dunclaw/PhotoLibrarian/blob/main/MODEL-ASSETS.md");
     public static Uri RamPlusSourceUri { get; } = new(
         "https://huggingface.co/xinyu1205/recognize-anything-plus-model");
     public static Uri TinyClipSourceUri { get; } = new(

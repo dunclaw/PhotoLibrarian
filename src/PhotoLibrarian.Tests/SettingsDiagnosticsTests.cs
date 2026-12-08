@@ -30,6 +30,37 @@ public sealed class SettingsDiagnosticsTests
     }
 
     [Fact]
+    public void ModelDownloadIsAvailableWithoutOpeningAdvancedSettings()
+    {
+        var assets = Path.Combine(AppContext.BaseDirectory, "TestAssets");
+        var settings = XDocument.Load(Path.Combine(assets, "SettingsPanel.xaml"));
+        var download = Assert.Single(settings.Descendants(), element =>
+            (string?)element.Attribute("AutomationProperties.AutomationId") == "DownloadModelAssetsButton");
+        var advanced = Assert.Single(settings.Descendants(), element =>
+            element.Name.LocalName == "Expander" &&
+            (string?)element.Attribute("AutomationProperties.AutomationId") == "AdvancedModelSettings");
+
+        Assert.DoesNotContain(advanced, download.Ancestors());
+        Assert.NotEqual("True", (string?)advanced.Attribute("IsExpanded"));
+        Assert.Equal("OnDownloadModelAssets", (string?)download.Attribute("Click"));
+        Assert.DoesNotContain(download.Parent!.Parent!.Descendants(),
+            element => element.Name.LocalName == "HyperlinkButton");
+        Assert.Contains(advanced.Descendants(), element =>
+            (string?)element.Attribute("Click") == "OnChooseModelDirectory");
+        Assert.Contains(advanced.Descendants(), element =>
+            (string?)element.Attribute("Click") == "OnResetModelDirectory");
+
+        var source = File.ReadAllText(Path.Combine(assets, "SettingsPanel.xaml.cs"));
+        var downloadStart = source.IndexOf("private async void OnDownloadModelAssets(", StringComparison.Ordinal);
+        Assert.True(downloadStart >= 0);
+        var downloadEnd = source.IndexOf("private void OnCancelModelDownload(", downloadStart, StringComparison.Ordinal);
+        Assert.True(downloadEnd > downloadStart);
+        var handler = source[downloadStart..downloadEnd];
+        Assert.Contains("await ViewModel.DownloadSelectedModelAssetsAsync();", handler);
+        Assert.DoesNotContain("Picker", handler);
+    }
+
+    [Fact]
     public void ManageFoldersRoutesToExistingIndexMaintenanceAfterDialogCloses()
     {
         XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";

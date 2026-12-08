@@ -1,11 +1,13 @@
 # Automatic tagging model assets
 
-PhotoLibrarian runs automatic-tagging models locally. Model files are not
-bundled with the application. In **Settings**, choose a model download where
-one is available, or choose **Import model assets** and select a folder
-containing the exact compatible files below. Downloads and imports verify the
-profile's expected byte count and SHA-256 before activating files in managed
-local storage. Photos and generated tags remain on-device.
+PhotoLibrarian runs automatic-tagging models locally. In **Settings → Automatic
+content tags**, select **Get latest Model** to download the hosted model compatible
+with your version of the app. The default folder is
+`%LOCALAPPDATA%\PhotoLibrarian\Models\AutoTagging`. Use **Advanced model settings**
+to choose a different folder or **Import model assets** for offline setup.
+Downloads and imports verify the profile's expected byte count and SHA-256
+before activating files in local storage. Photos and generated tags remain
+on-device.
 
 ## Azure distribution status
 
