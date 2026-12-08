@@ -157,6 +157,28 @@ public sealed class WatchedFolderRemovalTests
         Assert.Single(await library.Tags.GetTagsAsync(image.Id));
     }
 
+    [Fact]
+    public async Task RemovalFailure_AnnouncesFooterErrorButOrdinaryBrowseUpdatesStaySilent()
+    {
+        await using var library = await Library.CreateAsync();
+        var folder = await library.WatchAsync(library.Photos);
+        await library.AddVideoAsync(library.Photos);
+        var announcements = new List<string>();
+        library.Main.StatusAnnouncementRequested += (_, _) => announcements.Add(library.Main.StatusText);
+
+        await library.Main.ImageGrid.FilterByFolderAsync(library.Photos);
+        Assert.Single(library.Main.ImageGrid.Images);
+        Assert.Empty(announcements);
+
+        await library.RejectWatchedFolderRemovalsAsync();
+        await library.Main.FolderNav.RemoveWatchedFolderAsync(folder);
+
+        var announcement = Assert.Single(announcements);
+        Assert.Equal(library.Main.StatusText, announcement);
+        Assert.Contains("test removal failure", announcement);
+        Assert.Same(folder, Assert.Single(library.Main.FolderNav.RootFolders));
+    }
+
     [Theory]
     [InlineData(true, true)]
     [InlineData(true, false)]
@@ -332,6 +354,20 @@ public sealed class WatchedFolderRemovalTests
             await command.ExecuteNonQueryAsync();
             await Main.FolderNav.LoadWatchedFoldersAsync();
             return Main.FolderNav.RootFolders.Single(folder => folder.Path == path);
+        }
+
+        public async Task RejectWatchedFolderRemovalsAsync()
+        {
+            using var connection = _database.CreateConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TRIGGER reject_watched_folder_removal
+                BEFORE DELETE ON watched_folders
+                BEGIN
+                    SELECT RAISE(ABORT, 'test removal failure');
+                END;
+                """;
+            await command.ExecuteNonQueryAsync();
         }
 
         public async Task<ImageEntry> AddVideoAsync(string directory, string name = "holiday.mp4")

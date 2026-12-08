@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Media;
 using PhotoLibrarian.ViewModels;
 using PhotoLibrarian.Diagnostics;
 using PhotoLibrarian.Core.Services;
+using PhotoLibrarian.Services;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -177,8 +178,7 @@ public sealed partial class FolderNavigationPanel : UserControl
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             DebugLog.WriteLine($"Could not save navigation preferences: {exception.Message}");
-            if (App.ViewModel is not null)
-                App.ViewModel.StatusText = "Could not save Browse preferences.";
+            App.ViewModel?.ReportStatusOutcome(ResourceStrings.Get("ShellBrowsePreferencesSaveFailed"));
         }
     }
 
@@ -257,7 +257,7 @@ public sealed partial class FolderNavigationPanel : UserControl
         catch (Exception exception)
         {
             DebugLog.WriteLine($"Could not restore Browse preferences: {exception}");
-            App.ViewModel!.StatusText = "Could not restore Browse preferences.";
+            App.ViewModel!.ReportStatusOutcome(ResourceStrings.Get("ShellBrowsePreferencesRestoreFailed"));
         }
         finally
         {

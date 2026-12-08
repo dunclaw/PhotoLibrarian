@@ -490,6 +490,7 @@ public sealed partial class MainWindow : Window
 
         // Bind status bar to ViewModel
         ViewModel.PropertyChanged += OnMainViewModelPropertyChanged;
+        ViewModel.StatusAnnouncementRequested += OnStatusAnnouncementRequested;
         ViewModel.PeopleReview.PropertyChanged += OnPeopleReviewPropertyChanged;
         ViewModel.DuplicateReview.PropertyChanged += OnDuplicateReviewPropertyChanged;
         ViewModel.ImageViewer.PropertyChanged += OnImageViewerPropertyChanged;
@@ -735,6 +736,12 @@ public sealed partial class MainWindow : Window
             UpdateViewerVisibility();
         if (e.PropertyName is nameof(ViewModel.Settings))
             RefreshSettingsSurface();
+    }
+
+    private void OnStatusAnnouncementRequested(object? sender, EventArgs e)
+    {
+        if (!_isClosing && StatusBar.Visibility == Visibility.Visible)
+            FeedbackService.Instance.AnnounceLiveRegion(StatusBarText);
     }
 
     private void OnPeopleReviewPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -1159,6 +1166,7 @@ public sealed partial class MainWindow : Window
         _printSession?.Dispose();
         _printSession = null;
         ViewModel.PropertyChanged -= OnMainViewModelPropertyChanged;
+        ViewModel.StatusAnnouncementRequested -= OnStatusAnnouncementRequested;
         ViewModel.PeopleReview.PropertyChanged -= OnPeopleReviewPropertyChanged;
         ViewModel.DuplicateReview.PropertyChanged -= OnDuplicateReviewPropertyChanged;
         ViewModel.DuplicateReview.Close();

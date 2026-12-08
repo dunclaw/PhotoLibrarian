@@ -1,5 +1,7 @@
 // Copyright (c) Duncan Lawler. All Rights Reserved.
 
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 
 namespace PhotoLibrarian.Services;
@@ -12,7 +14,7 @@ public enum FeedbackSeverity
 }
 
 /// <summary>
-/// Presents non-blocking messages on a caller-owned InfoBar. Call on the UI thread;
+/// Presents non-blocking feedback on caller-owned surfaces. Call on the UI thread;
 /// separate bars keep unrelated messages and actions from replacing one another.
 /// </summary>
 public sealed class FeedbackService
@@ -33,4 +35,14 @@ public sealed class FeedbackService
     }
 
     public void Dismiss(InfoBar host) => host.IsOpen = false;
+
+    internal void AnnounceLiveRegion(FrameworkElement host)
+    {
+        if (!host.IsLoaded || !AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+            return;
+
+        var peer = FrameworkElementAutomationPeer.FromElement(host) ??
+            FrameworkElementAutomationPeer.CreatePeerForElement(host);
+        peer?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+    }
 }

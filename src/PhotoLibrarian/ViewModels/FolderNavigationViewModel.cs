@@ -187,9 +187,9 @@ public partial class FolderNavigationViewModel : ObservableObject
         catch (Exception ex)
         {
             DebugLog.WriteLine($"RemoveWatchedFolderAsync failed: {ex}");
-            _main.StatusText = string.Format(
+            _main.ReportStatusOutcome(string.Format(
                 System.Globalization.CultureInfo.CurrentCulture,
-                Resources.GetString("WatchedFolderUpdateFailed"), ex.Message);
+                Resources.GetString("WatchedFolderUpdateFailed"), ex.Message));
         }
         finally
         {

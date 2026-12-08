@@ -77,6 +77,14 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     public partial string StatusText { get; set; }
 
+    internal event EventHandler? StatusAnnouncementRequested;
+
+    internal void ReportStatusOutcome(string message)
+    {
+        StatusText = message;
+        StatusAnnouncementRequested?.Invoke(this, EventArgs.Empty);
+    }
+
     [ObservableProperty]
     public partial bool IsIndexing { get; set; }
 
@@ -599,7 +607,7 @@ public partial class MainViewModel : ObservableObject
             {
                 if (_isShuttingDown) return;
 
-                StatusText = $"Background recognition failed: {exception.Message}";
+                ReportStatusOutcome(ResourceStrings.Format("ShellRecognitionFailed", exception.Message));
                 Settings.SetAutoTaggingProgress(
                     $"Failed: {exception.Message}",
                     false);
@@ -1056,8 +1064,8 @@ public partial class MainViewModel : ObservableObject
 
             if (e.IsCanceled)
             {
-                var pausedStatus = $"Recognition paused after {e.Processed:N0} photos";
-                StatusText = pausedStatus;
+                var pausedStatus = ResourceStrings.Format("ShellRecognitionPaused", e.Processed);
+                ReportStatusOutcome(pausedStatus);
                 Settings.SetAutoTaggingProgress(
                     pausedStatus,
                     false,
@@ -1069,11 +1077,18 @@ public partial class MainViewModel : ObservableObject
             if (e.IsComplete)
             {
                 var completeStatus = e.Total == 0
-                    ? "Faces and tags are up to date"
-                    : $"Recognition complete: {e.FacesFound:N0} faces and {e.TagsAdded:N0} tags across {e.Processed:N0} photos";
-                StatusText = e.Failed == 0
-                    ? completeStatus
-                    : $"{completeStatus} ({e.Failed:N0} photos failed)";
+                    ? ResourceStrings.Get("ShellRecognitionUpToDate")
+                    : ResourceStrings.Format(
+                        "ShellRecognitionCompleted", e.FacesFound, e.TagsAdded, e.Processed);
+                // Automatic rescans with no work should not interrupt browsing.
+                if (e.Total == 0)
+                    StatusText = completeStatus;
+                else
+                    ReportStatusOutcome(e.Failed == 0
+                        ? completeStatus
+                        : ResourceStrings.Format(
+                            "ShellRecognitionCompletedWithFailures",
+                            e.FacesFound, e.TagsAdded, e.Processed, e.Failed));
                 Settings.SetAutoTaggingProgress(
                     _autoTaggingEnabled ? completeStatus : "Automatic tagging is off",
                     false,
