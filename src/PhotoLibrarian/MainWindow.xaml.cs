@@ -850,6 +850,8 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private async void OnAppRootPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (ActiveSurface == OverlaySurface.Settings) return;
+
         // Let the slider handle its keys and Escape dismiss the flyout, not the edits.
         if (TopRibbon.IsVideoOptionsFlyoutOpen) return;
         if (_videoEditSourcePath is not null && e.Key == Windows.System.VirtualKey.Escape)
@@ -921,7 +923,7 @@ public sealed partial class MainWindow : Window
 
         switch (ActiveSurface)
         {
-            case OverlaySurface.Settings:
+            case OverlaySurface.Settings when IsWithin(GetFocusedElement(), SettingsPanel):
                 ViewModel.Settings.CloseCommand.Execute(null);
                 e.Handled = true;
                 break;
@@ -1221,12 +1223,13 @@ public sealed partial class MainWindow : Window
             _surfaceReturnFocus = GetFocusedElement() as Control;
 
         ActiveSurface = nextSurface;
+        var settingsActive = ActiveSurface == OverlaySurface.Settings;
 
         ViewerOverlay.Visibility = ViewModel.ImageViewer.IsOpen
             ? Visibility.Visible : Visibility.Collapsed;
-        EditorOverlay.Visibility = ViewModel.ImageEditor.IsOpen
+        EditorOverlay.Visibility = ViewModel.ImageEditor.IsOpen && !settingsActive
             ? Visibility.Visible : Visibility.Collapsed;
-        SettingsOverlay.Visibility = ViewModel.Settings.IsOpen
+        SettingsOverlay.Visibility = settingsActive
             ? Visibility.Visible : Visibility.Collapsed;
         PeopleReviewOverlay.Visibility = ViewModel.PeopleReview.IsOpen
             ? Visibility.Visible : Visibility.Collapsed;
@@ -1236,12 +1239,16 @@ public sealed partial class MainWindow : Window
             ? Visibility.Visible : Visibility.Collapsed;
 
         var comparisonActive = ActiveSurface == OverlaySurface.Comparison;
-        MainLayout.Visibility = comparisonActive ? Visibility.Collapsed : Visibility.Visible;
-        FooterNotifications.Visibility = comparisonActive ? Visibility.Collapsed : Visibility.Visible;
+        MainLayout.Visibility = comparisonActive || settingsActive ? Visibility.Collapsed : Visibility.Visible;
+        FooterNotifications.Visibility = MainLayout.Visibility;
         StatusBar.Visibility = comparisonActive ? Visibility.Collapsed : Visibility.Visible;
-        if (comparisonActive)
+        SettingsButton.Visibility = settingsActive ? Visibility.Collapsed : Visibility.Visible;
+        FaceDetectionButton.Visibility = SettingsButton.Visibility;
+        StatusBarText.TextWrapping = settingsActive ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        StatusBarText.MaxLines = settingsActive ? 2 : 0;
+        if (comparisonActive || settingsActive)
             TopRibbon.Visibility = Visibility.Collapsed;
-        else if (previousSurface == OverlaySurface.Comparison)
+        else if (previousSurface is OverlaySurface.Comparison or OverlaySurface.Settings)
             UpdateRibbonVisibility();
 
         if (previousSurface != ActiveSurface)
@@ -1266,6 +1273,7 @@ public sealed partial class MainWindow : Window
                 EditorOverlay.FocusEditor();
                 break;
             case OverlaySurface.Settings:
+                ViewerOverlay.StopFocusGuard();
                 SettingsPanel.FocusInitialControl();
                 break;
             case OverlaySurface.PeopleReview:
@@ -1283,7 +1291,8 @@ public sealed partial class MainWindow : Window
     private void UpdateRibbonVisibility()
     {
         TopRibbon.SetPhotoContext(ViewModel.ImageViewer.IsOpen, ViewModel.ImageEditor.IsOpen);
-        if (IsComparisonOpen) TopRibbon.Visibility = Visibility.Collapsed;
+        if (IsComparisonOpen || ActiveSurface == OverlaySurface.Settings)
+            TopRibbon.Visibility = Visibility.Collapsed;
         TopRibbon.SetContextLabel(ViewModel.ImageEditor.IsOpen ? ViewModel.ImageEditor.Title
             : ViewModel.ImageViewer.IsOpen ? ViewModel.ImageViewer.Title : "");
         if (!ViewModel.ImageViewer.IsOpen && ViewerOverlay.IsCropping)
@@ -1677,6 +1686,9 @@ public sealed partial class MainWindow : Window
     {
         ViewModel.Settings.OpenCommand.Execute(null);
     }
+
+    private async void OnSettingsManageFoldersRequested(object? sender, EventArgs e) =>
+        await FolderNavPanel.ShowManageFoldersAsync(SettingsPanel.XamlRoot);
 
     private void OnIndexMaintenanceRequested(object? sender, EventArgs e)
     {

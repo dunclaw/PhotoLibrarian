@@ -113,7 +113,7 @@
   <data name="GeotagSaveError" xml:space="preserve"><value>Could not finish the geotag update: {0}</value></data>
   <data name="MapProviderCombo.Header" xml:space="preserve"><value>Map provider</value></data>
   <data name="MapProviderCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Map provider</value></data>
-  <data name="MapProviderPrivacy.Text" xml:space="preserve"><value>Opening coordinates sends them to the selected map provider in your browser.</value></data>
+  <data name="MapProviderPrivacy.Text" xml:space="preserve"><value>Coordinates are sent to the map provider only when you open a map link in your browser.</value></data>
   <data name="MapLatitudeLink.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Open latitude and longitude on a map</value></data>
   <data name="MapLongitudeLink.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Open latitude and longitude on a map</value></data>
   <data name="MapProviderSaveFailed" xml:space="preserve"><value>Could not save map provider: {0}</value></data>
@@ -129,7 +129,7 @@
   <data name="HierarchyCleanupCompleted" xml:space="preserve"><value>Removed {0:N0} redundant tag assignments; rewrote metadata for {1:N0} photos and reconciled {4:N0} cached photos; scanned {2:N0} photos. Backups for changed photos and cached tags: {3}</value></data>
   <data name="HierarchyCleanupFailed" xml:space="preserve"><value>Hierarchy cleanup could not finish: {0}</value></data>
   <data name="HierarchyCleanupBusy" xml:space="preserve"><value>Wait for the current indexing or cleanup operation to finish, then try again.</value></data>
-  <data name="HierarchyCleanupCancelButton.Content" xml:space="preserve"><value>Cancel</value></data>
+  <data name="HierarchyCleanupCancelButton.Content" xml:space="preserve"><value>Cancel tag cleanup</value></data>
   <data name="HierarchyCleanupCancelButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Cancel hierarchy tag cleanup</value></data>
   <data name="HierarchyCleanupProgressBar.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Hierarchy tag cleanup progress</value></data>
   <data name="HierarchyCleanupProgress" xml:space="preserve"><value>Checked {0:N0} of {1:N0} photos; rewrote {2:N0}, reconciled {3:N0}, {4:N0} issues. Current: {5}</value></data>
@@ -490,12 +490,12 @@ Backup: {3}
   <data name="PanoramaSaveFailedTitle" xml:space="preserve"><value>Could not save panorama</value></data>
   <data name="PanoramaSaveFailed" xml:space="preserve"><value>Could not save panorama: {0}</value></data>
   <data name="PanoramaCreatedStatus" xml:space="preserve"><value>Created panorama {0}</value></data>
-  <data name="DiagnosticsTitle.Text" xml:space="preserve"><value>Diagnostics</value></data>
+  <data name="DiagnosticsTitle.Header" xml:space="preserve"><value>Diagnostics</value></data>
   <data name="DiagnosticsBenchmarkDescription.Text" xml:space="preserve"><value>Runs the existing WIC image benchmark. Timing details are written to the debug output.</value></data>
   <data name="DiagnosticsBenchmarkButton.Content" xml:space="preserve"><value>Run benchmark</value></data>
   <data name="DiagnosticsBenchmarkButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Run image benchmark</value></data>
   <data name="DiagnosticsBenchmarkButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Run the WIC image benchmark and write timing details to the debug output.</value></data>
-  <data name="IndexMaintenanceTitle.Text" xml:space="preserve"><value>Library index maintenance</value></data>
+  <data name="IndexMaintenanceTitle.Header" xml:space="preserve"><value>Index maintenance</value></data>
   <data name="IndexMaintenanceDescription.Text" xml:space="preserve"><value>Check watched folders for differences without making changes, or repair the existing index without changing photos or sidecars.</value></data>
   <data name="IndexMaintenanceCheckButton.Content" xml:space="preserve"><value>Check library index</value></data>
   <data name="IndexMaintenanceCheckButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Look for missing indexed files, unindexed files, and watched locations that could not be verified. This does not run repair.</value></data>
@@ -537,7 +537,7 @@ Backup: {3}
   <data name="IndexBackupCheckUnrecognizedSchema" xml:space="preserve"><value>The file does not have a recognizable PhotoLibrarian index structure.</value></data>
   <data name="IndexBackupCheckFailed" xml:space="preserve"><value>Could not check the index backup: {0}</value></data>
   <data name="ManageFoldersIndexMaintenanceButton.Content" xml:space="preserve"><value>Library index maintenance in Settings</value></data>
-  <data name="IndexMaintenanceCancelButton.Content" xml:space="preserve"><value>Cancel</value></data>
+  <data name="IndexMaintenanceCancelButton.Content" xml:space="preserve"><value>Cancel index operation</value></data>
   <data name="IndexMaintenanceDatabaseSize" xml:space="preserve"><value>Library database size: {0:N0} MB</value></data>
   <data name="IndexMaintenanceConfirmTitle" xml:space="preserve"><value>Repair the library index?</value></data>
   <data name="IndexMaintenanceConfirmMessage" xml:space="preserve"><value>This indexes available files, repairs moves with a unique SHA-256 match, and removes metadata-free entries verified missing by repeated folder scans. Offline or unreadable locations and missing photos with cached metadata are retained. No photos or sidecars are modified or deleted.</value></data>
@@ -998,4 +998,75 @@ Backup: {3}
   <data name="EditorVignetteHighlightPriority.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Vignette highlight priority</value></data>
   <data name="EditorVignetteHighlightPriority.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Protect bright areas when darkening the edges.</value></data>
   <data name="EditorRawRasterDetailNote.Text" xml:space="preserve"><value>Only these RAW controls apply. Raster adjustments, including Dehaze and Texture, are retained in the recipe but are not applied to RAW preview or export.</value></data>
+  <data name="SettingsSurface.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Settings</value></data>
+  <data name="SettingsTitle.Text" xml:space="preserve"><value>Settings</value></data>
+  <data name="SettingsCloseButton.Content" xml:space="preserve"><value>Close Settings</value></data>
+  <data name="SettingsLibraryHeading.Text" xml:space="preserve"><value>Library</value></data>
+  <data name="SettingsManageFoldersButton.Content" xml:space="preserve"><value>Manage library folders</value></data>
+  <data name="SettingsMetadataDisclosure.Header" xml:space="preserve"><value>Metadata maintenance</value></data>
+  <data name="SettingsRecognitionHeading.Text" xml:space="preserve"><value>Recognition</value></data>
+  <data name="SettingsAutoTaggingToggle.Header" xml:space="preserve"><value>Tag photos automatically</value></data>
+  <data name="SettingsAutoTaggingToggle.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Tag photos automatically</value></data>
+  <data name="SettingsAutoTaggingDescription.Text" xml:space="preserve"><value>Tags are generated on this device while the app is idle. To turn on automatic tagging, set up and trust a model first.</value></data>
+  <data name="SettingsAutoTaggingProgress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Automatic tagging progress</value></data>
+  <data name="SettingsModelSetupDisclosure.Header" xml:space="preserve"><value>Set up automatic tags</value></data>
+  <data name="SettingsModelProfileCombo.Header" xml:space="preserve"><value>Tagging model</value></data>
+  <data name="SettingsModelProfileCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Tagging model</value></data>
+  <data name="SettingsDownloadModelButton.Content" xml:space="preserve"><value>Download and verify model</value></data>
+  <data name="SettingsApproveProfileButton.Content" xml:space="preserve"><value>Trust model and turn on automatic tagging</value></data>
+  <data name="SettingsModelSetupLink.Content" xml:space="preserve"><value>Model setup instructions</value></data>
+  <data name="SettingsModelImportProgress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Importing model files</value></data>
+  <data name="SettingsCancelDownloadButton.Content" xml:space="preserve"><value>Cancel model download</value></data>
+  <data name="SettingsModelDownloadProgress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Model download progress</value></data>
+  <data name="SettingsTaggingOptionsDisclosure.Header" xml:space="preserve"><value>Tagging options</value></data>
+  <data name="SettingsMaximumTags.Header" xml:space="preserve"><value>Maximum tags per photo</value></data>
+  <data name="SettingsMaximumTags.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Maximum automatic tags per photo</value></data>
+  <data name="SettingsSuggestionLevel.Text" xml:space="preserve"><value>Suggestion level</value></data>
+  <data name="SettingsSuggestionScale.Text" xml:space="preserve"><value>0: Conservative · 100: Open</value></data>
+  <data name="SettingsSuggestionSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Suggestion level, from conservative to open</value></data>
+  <data name="SettingsCalibratedThresholds.Text" xml:space="preserve"><value>Move toward Open for more suggestions, or Conservative for fewer, stronger matches. The default balances coverage with previously reviewed predictions.</value></data>
+  <data name="SettingsBinaryDetection.Text" xml:space="preserve"><value>This model reports whether it detected a tag, not how confident it is. Its detection thresholds cannot be adjusted.</value></data>
+  <data name="SettingsTinyClipLimitations.Text" xml:space="preserve"><value>TinyCLIP runs on the CPU and uses a fixed set of general photo tags. Results vary by library; review generated tags after turning it on.</value></data>
+  <data name="SettingsRemoveAutoTagsButton.Content" xml:space="preserve"><value>Remove all automatic tags</value></data>
+  <data name="SettingsModelFilesDisclosure.Header" xml:space="preserve"><value>Manage model files</value></data>
+  <data name="SettingsChooseModelFolderButton.Content" xml:space="preserve"><value>Choose model folder</value></data>
+  <data name="SettingsResetModelFolderButton.Content" xml:space="preserve"><value>Use default model folder</value></data>
+  <data name="SettingsModelFolderHelp.Text" xml:space="preserve"><value>Changing the folder leaves the model files in the previous location untouched.</value></data>
+  <data name="SettingsDeleteModelButton.Content" xml:space="preserve"><value>Delete selected model files</value></data>
+  <data name="SettingsDeleteAllModelsButton.Content" xml:space="preserve"><value>Delete all model files</value></data>
+  <data name="SettingsModelSourceLink.Content" xml:space="preserve"><value>Model source and license</value></data>
+  <data name="SettingsModelBenchmarkDisclosure.Header" xml:space="preserve"><value>Test tagging quality</value></data>
+  <data name="SettingsModelBenchmarkDescription.Text" xml:space="preserve"><value>Choose a representative folder to test up to 50 images without saving tags to your library.</value></data>
+  <data name="SettingsBenchmarkScoreHelp.Text" xml:space="preserve"><value>Scores measure similarity, not the probability that a tag is right. Review the suggested tags before trusting the model.</value></data>
+  <data name="SettingsBinaryScoreHelp.Text" xml:space="preserve"><value>“Detected” means a tag passed the model’s built-in cutoff. It does not give a confidence percentage. Review the tags before trusting the model.</value></data>
+  <data name="SettingsRunModelBenchmarkButton.Content" xml:space="preserve"><value>Choose folder and test tags</value></data>
+  <data name="SettingsModelBenchmarkProgress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Testing tagging quality</value></data>
+  <data name="SettingsMapsPrivacyHeading.Text" xml:space="preserve"><value>Maps &amp; Privacy</value></data>
+  <data name="SettingsGoogleMaps.Content" xml:space="preserve"><value>Google Maps</value></data>
+  <data name="SettingsBingMaps.Content" xml:space="preserve"><value>Bing Maps</value></data>
+  <data name="SettingsAboutHelpHeading.Text" xml:space="preserve"><value>About &amp; Help</value></data>
+  <data name="SettingsAppVersion" xml:space="preserve"><value>PhotoLibrarian version {0}</value></data>
+  <data name="SettingsVersionUnavailable" xml:space="preserve"><value>unknown</value></data>
+  <data name="SettingsHelpButton.Content" xml:space="preserve"><value>Using Settings</value></data>
+  <data name="SettingsHelpText.Text" xml:space="preserve"><value>Use Library to choose which folders appear in your photo library. Use Recognition to choose whether photos are tagged automatically on this device. Open a maintenance section only when you need its tools.</value></data>
+  <data name="SettingsModelSize" xml:space="preserve"><value>Download size: {0}</value></data>
+  <data name="SettingsMinSimilarity" xml:space="preserve"><value>Minimum cosine similarity (%)</value></data>
+  <data name="SettingsMinSimilarityName" xml:space="preserve"><value>Minimum TinyCLIP cosine similarity percentage</value></data>
+  <data name="SettingsMinConfidence" xml:space="preserve"><value>Minimum confidence (%)</value></data>
+  <data name="SettingsMinConfidenceName" xml:space="preserve"><value>Minimum confidence percentage</value></data>
+  <data name="SettingsFixedTaggingHelp" xml:space="preserve"><value>Changing the tag limit turns off automatic tagging until you review and trust the model again.</value></data>
+  <data name="SettingsTaggingHelp" xml:space="preserve"><value>Changing the tag limit or suggestion level turns off automatic tagging until you review and trust the model again.</value></data>
+  <data name="SettingsImportModelFiles" xml:space="preserve"><value>Import {0} model files</value></data>
+  <data name="SettingsDownloadOrImportTitle" xml:space="preserve"><value>Download or import files for {0}</value></data>
+  <data name="SettingsLocalModelFilesTitle" xml:space="preserve"><value>Local files for {0}</value></data>
+  <data name="SettingsDeleteModelTitle" xml:space="preserve"><value>Delete selected model?</value></data>
+  <data name="SettingsDeleteModelMessage" xml:space="preserve"><value>The selected model and its vocabulary files will be deleted. The original files you imported will not change.</value></data>
+  <data name="SettingsDeleteModelPrimary" xml:space="preserve"><value>Delete</value></data>
+  <data name="SettingsDeleteAllModelsTitle" xml:space="preserve"><value>Delete all automatic-tagging model files?</value></data>
+  <data name="SettingsDeleteAllModelsMessage" xml:space="preserve"><value>All automatic-tagging model files in the current model folder will be deleted. Original files you imported, other files, and previous model folders will not change.</value></data>
+  <data name="SettingsDeleteAllModelsPrimary" xml:space="preserve"><value>Delete all</value></data>
+  <data name="SettingsRemoveAutoTagsTitle" xml:space="preserve"><value>Remove all automatic tags?</value></data>
+  <data name="SettingsRemoveAutoTagsMessage" xml:space="preserve"><value>Automatic tagging will turn off and all generated Auto tags will be removed from the library. Tags you added, imported, or read from photo metadata will not change.</value></data>
+  <data name="SettingsRemoveAutoTagsPrimary" xml:space="preserve"><value>Remove automatic tags</value></data>
+  <data name="SettingsCancelConfirmation" xml:space="preserve"><value>Cancel</value></data>
 </root>

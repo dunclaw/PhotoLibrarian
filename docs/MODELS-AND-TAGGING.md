@@ -53,8 +53,9 @@ Prepare the exact tested assets outside the repository:
   --models tinyclip --precision int8
 ```
 
-See the preparation environment instructions below if needed. In Settings,
-select TinyCLIP, then **Import model assets** and choose the folder containing
+See the preparation environment instructions below if needed. In **Settings >
+Recognition > Set up automatic tags**, select TinyCLIP, then **Import TinyCLIP
+model files** and choose the folder containing
 `tinyclip-vision-int8.onnx` and `tinyclip.json`. The broader profile requires the
 General V2 embedding bundle; the earlier General V1 and Review V3 JSON files will not match.
 Both files must match pinned checksums. Imports copy, never modify, the source;
@@ -62,8 +63,8 @@ the same managed storage-location and cleanup controls apply as for RAM++.
 Weights are not distributed with the app. The upstream TinyCLIP model uses
 the MIT license; preparation records the original model and ONNX conversion sources.
 
-Review the profile information before choosing **Trust and enable selected
-profile**. TinyCLIP always uses **CPU execution**, matching
+Review the profile information before choosing **Trust model and turn on
+automatic tagging**. TinyCLIP always uses **CPU execution**, matching
 the calibration rather than the numerically different DirectML path. The app
 and comparison utility share bicubic center-crop preprocessing and independent
 cosine scoring. Cosine scores are not confidence percentages, so the global
@@ -102,7 +103,8 @@ the hierarchy, and imported model/embedding files are unchanged; no asset
 reimport is needed.
 
 The benchmark is a developer diagnostic rather than part of ordinary setup.
-With Settings open, press **Ctrl+Shift+B** to reveal or hide it.
+Open **Settings > Recognition > Test tagging quality**, or press
+**Ctrl+Shift+B** in Settings to expand or collapse it.
 
 ### Hierarchical automatic tags
 

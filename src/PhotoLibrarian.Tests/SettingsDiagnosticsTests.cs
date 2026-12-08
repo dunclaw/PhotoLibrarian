@@ -7,6 +7,37 @@ namespace PhotoLibrarian.Tests;
 
 public sealed class SettingsDiagnosticsTests
 {
+    [Fact]
+    public void CommonTasksHaveLocalizedHeadingsAndTechnicalToolsHaveDisclosures()
+    {
+        XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var assets = Path.Combine(AppContext.BaseDirectory, "TestAssets");
+        var settings = XDocument.Load(Path.Combine(assets, "SettingsPanel.xaml"));
+        var resources = XDocument.Load(Path.Combine(assets, "Resources.resw"));
+        var library = FindNamedElement(settings, xaml, "LibrarySection");
+        var recognition = FindNamedElement(settings, xaml, "RecognitionSection");
+        var maps = FindNamedElement(settings, xaml, "MapsPrivacySection");
+        var about = FindNamedElement(settings, xaml, "AboutHelpSection");
+
+        var sections = new[] { library, recognition, maps, about };
+        Assert.Equal(sections, library.Parent!.Elements());
+        foreach (var section in sections)
+        {
+            var headingKey = (string?)section.Elements().First().Attribute(xaml + "Uid");
+            Assert.Contains(resources.Descendants("data"), element =>
+                (string?)element.Attribute("name") == $"{headingKey}.Text" &&
+                !string.IsNullOrWhiteSpace(element.Element("value")?.Value));
+        }
+
+        Assert.Same(recognition, FindNamedElement(settings, xaml, "AutoTaggingToggle").Parent);
+        Assert.Same(maps, FindNamedElement(settings, xaml, "MapProviderCombo").Parent);
+        Assert.Same(about, FindNamedElement(settings, xaml, "AppVersionText").Parent);
+        Assert.Same(about, FindNamedElement(settings, xaml, "DiagnosticsSection").Parent);
+        var migration = Assert.Single(library.Descendants(), element =>
+            (string?)element.Attribute("Click") == "OnPreviewSidecarMigration");
+        Assert.Contains(migration.Ancestors(), element => element.Name.LocalName == "Expander");
+    }
+
     [Theory]
     [InlineData("CheckIndexBackupButton", "OnCheckIndexBackup")]
     [InlineData("CheckLibraryIndexButton", "OnCheckLibraryIndex")]
@@ -21,12 +52,29 @@ public sealed class SettingsDiagnosticsTests
             element.Name.LocalName == "Button" &&
             (string?)element.Attribute("AutomationProperties.AutomationId") == automationId);
         Assert.Equal(handler, (string?)button.Attribute("Click"));
-        Assert.Contains(button.Parent!.Parent!.Elements(), element =>
-            (string?)element.Attribute(xaml + "Name") == "IndexMaintenanceStatusText" &&
-            (string?)element.Attribute("AutomationProperties.LiveSetting") == "Polite");
+        var disclosure = FindNamedElement(settings, xaml, "IndexMaintenanceSection");
+        Assert.Equal("Expander", disclosure.Name.LocalName);
+        Assert.Contains(disclosure, button.Ancestors());
+        AssertFeedbackOutsideDisclosure(settings, xaml, disclosure,
+            "IndexMaintenanceStatusText", "CancelIndexMaintenanceButton");
         Assert.Contains(resources.Descendants("data"), element =>
             (string?)element.Attribute("name") == $"{(string?)button.Attribute(xaml + "Uid")}.Content" &&
             !string.IsNullOrWhiteSpace(element.Element("value")?.Value));
+    }
+
+    [Fact]
+    public void ClosingRecognitionDisclosuresLeavesProgressAndCancellationReachable()
+    {
+        XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var assets = Path.Combine(AppContext.BaseDirectory, "TestAssets");
+        var settings = XDocument.Load(Path.Combine(assets, "SettingsPanel.xaml"));
+        var modelSetup = FindNamedElement(settings, xaml, "ModelSetupSection");
+        Assert.Contains(modelSetup, FindNamedElement(settings, xaml, "ApproveProfileButton").Ancestors());
+        AssertFeedbackOutsideDisclosure(settings, xaml, modelSetup,
+            "ModelDownloadMessageText", "CancelModelDownloadButton");
+        AssertFeedbackOutsideDisclosure(settings, xaml, modelSetup, "AutoTaggingStatusText");
+        var benchmark = FindNamedElement(settings, xaml, "BenchmarkSection");
+        AssertFeedbackOutsideDisclosure(settings, xaml, benchmark, "BenchmarkSummaryText");
     }
 
     [Fact]
@@ -59,13 +107,17 @@ public sealed class SettingsDiagnosticsTests
         var window = XDocument.Load(Path.Combine(assets, "MainWindow.xaml"));
         Assert.Contains(window.Descendants(), element =>
             (string?)element.Attribute("IndexMaintenanceRequested") == "OnIndexMaintenanceRequested");
+        Assert.Contains(window.Descendants(), element =>
+            (string?)element.Attribute("ManageFoldersRequested") == "OnSettingsManageFoldersRequested");
         var windowCode = File.ReadAllText(Path.Combine(assets, "MainWindow.xaml.cs"));
+        Assert.Contains("await FolderNavPanel.ShowManageFoldersAsync(SettingsPanel.XamlRoot)", windowCode);
         var handler = windowCode[windowCode.IndexOf("private void OnIndexMaintenanceRequested", StringComparison.Ordinal)..];
         Assert.Contains("ViewModel.Settings.OpenCommand.Execute(null);", handler);
         Assert.Contains("SettingsPanel.FocusIndexMaintenance();", handler);
         var settingsCode = File.ReadAllText(Path.Combine(assets, "SettingsPanel.xaml.cs"));
-        Assert.Contains("CheckLibraryIndexButton.StartBringIntoView();", settingsCode);
-        Assert.Contains("CheckLibraryIndexButton.Focus(FocusState.Programmatic);", settingsCode);
+        var expand = settingsCode.IndexOf("IndexMaintenanceSection.IsExpanded = true;", StringComparison.Ordinal);
+        var focus = settingsCode.IndexOf("CheckLibraryIndexButton.Focus(FocusState.Keyboard)", StringComparison.Ordinal);
+        Assert.True(expand >= 0 && focus > expand);
         Assert.Contains("await viewModel.RepairLibraryIndexCommand.ExecuteAsync(null);", settingsCode);
     }
 
@@ -78,7 +130,7 @@ public sealed class SettingsDiagnosticsTests
         Assert.True(start >= 0);
         var helper = source[start..];
         Assert.Contains("DialogService.Instance.ConfirmDestructiveAsync(", helper);
-        Assert.Contains("this, title, message, primaryButtonText, \"Cancel\"", helper);
+        Assert.Contains("this, title, message, primaryButtonText, ResourceStrings.Get(\"SettingsCancelConfirmation\")", helper);
         Assert.Contains("return result == ContentDialogResult.Primary;", helper);
         Assert.DoesNotContain("new ContentDialog", helper);
     }
@@ -133,7 +185,7 @@ public sealed class SettingsDiagnosticsTests
         var localizedResources = resources.Descendants("data")
             .Select(element => (string?)element.Attribute("name"))
             .ToHashSet(StringComparer.Ordinal);
-        Assert.Contains("DiagnosticsTitle.Text", localizedResources);
+        Assert.Contains("DiagnosticsTitle.Header", localizedResources);
         Assert.Contains("DiagnosticsBenchmarkDescription.Text",
             localizedResources);
         Assert.Contains("DiagnosticsBenchmarkButton.Content",
@@ -160,5 +212,18 @@ public sealed class SettingsDiagnosticsTests
         Assert.Contains(
             "App.ViewModel.RunBenchmarkCommand.ExecuteAsync(null)",
             handler);
+    }
+
+    private static XElement FindNamedElement(XDocument document, XNamespace xaml, string name) =>
+        Assert.Single(document.Descendants(), element => (string?)element.Attribute(xaml + "Name") == name);
+
+    private static void AssertFeedbackOutsideDisclosure(
+        XDocument document, XNamespace xaml, XElement disclosure, string statusName, string? cancelName = null)
+    {
+        var status = FindNamedElement(document, xaml, statusName);
+        Assert.Same(disclosure.Parent, status.Parent);
+        Assert.Equal("Polite", (string?)status.Attribute("AutomationProperties.LiveSetting"));
+        if (cancelName is not null)
+            Assert.Same(status.Parent, FindNamedElement(document, xaml, cancelName).Parent);
     }
 }

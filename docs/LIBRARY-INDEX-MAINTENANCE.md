@@ -1,6 +1,6 @@
 # Library index maintenance
 
-**Manage Library Folders** links to **Settings > Library index maintenance**.
+**Manage Library Folders** links to **Settings > Library > Index maintenance**.
 Start with **Check library index** to see what can be verified before deciding
 whether to repair.
 
@@ -96,7 +96,7 @@ of scope.
 
 ## Save an index backup
 
-Use **Settings > Library index maintenance > Save index backup** and choose a
+Use **Settings > Library > Index maintenance > Save index backup** and choose a
 folder on a local drive. PhotoLibrarian saves a uniquely named `.db` file and
 shows its path once the copy is validated. It does not overwrite an existing
 file. The snapshot includes committed changes in SQLite's write-ahead log
@@ -117,7 +117,7 @@ backup after resolving the reported issue.
 
 ## Check an index backup
 
-Use **Settings > Library index maintenance > Check index backup** and choose a
+Use **Settings > Library > Index maintenance > Check index backup** and choose a
 completed local `.db` file from **Save index backup**. The check runs SQLite's
 integrity check and verifies that the core PhotoLibrarian index tables and
 identifying columns are present. It rejects `.partial` files, databases open
@@ -199,8 +199,8 @@ rows to a portable `plib:TagMetadata` packet containing only the composite
 value, without rewriting the file. Without such authoritative provenance,
 ambiguous old cache rows are retained rather than guessed away.
 
-To deliberately clean old prefix keywords, use **Settings > Collapse redundant
-hierarchy tags...**. After confirmation, this scans indexed photos in all watched
+To deliberately clean old prefix keywords, use **Settings > Library > Metadata
+maintenance > Collapse redundant hierarchy tags...**. After confirmation, this scans indexed photos in all watched
 folders and keeps only the longest explicit value in each slash-delimited branch.
 For example, `Auto`, `Auto/animal`, and `Auto/animal/dog` become
 `Auto/animal/dog`. Sibling branches, unrelated tags, and the retained tags'
