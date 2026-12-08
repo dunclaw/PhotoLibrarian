@@ -45,6 +45,13 @@ public partial class App : Application
         string? failure = null;
         try
         {
+            if (Environment.GetCommandLineArgs().Contains("--localization"))
+            {
+                bool preview = Environment.GetCommandLineArgs().Contains("--preview");
+                await RunLocalizationTestsAsync(preview);
+                if (!preview) await FinishAsync(null);
+                return;
+            }
             if (Environment.GetCommandLineArgs().Contains("--feedback"))
             {
                 await RunFeedbackServiceTestsAsync();

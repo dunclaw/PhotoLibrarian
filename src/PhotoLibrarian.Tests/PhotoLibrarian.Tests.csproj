@@ -45,6 +45,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\PhotoLibrarian.AccessibilityTests\PseudoLocalization.cs" Link="PseudoLocalization.cs" />
     <None Include="..\PhotoLibrarian\App.xaml"
           Link="TestAssets\App.xaml"
           CopyToOutputDirectory="PreserveNewest" />

@@ -63,6 +63,50 @@ references. Acquisition failures and checksum mismatches also stop the build.
 `.\tools\Test-RawDecoderBuildContract.ps1` checks corrupt-source rejection with
 both PowerShell hosts and the build-only native reference contract in CI.
 
+## Localization fixture
+
+From a Visual Studio Developer PowerShell, build and run the focused checks without opening a window:
+
+```powershell
+msbuild src\PhotoLibrarian.Tests\PhotoLibrarian.Tests.csproj /restore /m /p:Platform=x64 /p:Configuration=Release
+& .\src\PhotoLibrarian.Tests\bin\x64\Release\net8.0-windows10.0.22621.0\PhotoLibrarian.Tests.exe -class PhotoLibrarian.Tests.ResourceStringsTests
+```
+
+The checks compare English `x:Uid` resource groups in Settings, the photo grid, Manage Library
+Folders, and folder navigation with the compiled app PRI. They catch an orphaned UID, blank
+entries and PRI lookup failures, not every omitted property or untranslated literal. They also
+exercise English fallback using a private resource context and verify that the test-only pseudo
+expansion preserves format arguments, markup and access-key markers.
+
+Only on an approved isolated interactive desktop, build and run the existing WinUI test host:
+
+```powershell
+msbuild src\PhotoLibrarian.AccessibilityTests\PhotoLibrarian.AccessibilityTests.csproj /restore /m /p:Platform=x64 /p:Configuration=Release
+.\tools\Test-PhotoGridAccessibility.ps1 -Localization -SkipBuild -Configuration Release
+.\tools\Test-PhotoGridAccessibility.ps1 -Localization -SkipBuild -Configuration Release -Preview
+```
+
+The automated run mounts the real Settings and empty-library controls without the app shell,
+library, or model services. It compares one XAML header with the English PRI, expands locally
+declared text with no shipping language, and checks selected element bounds in English LTR,
+expanded LTR, and expanded RTL at **640 and 1000 DIPs**. Results go to
+`AppX\accessibility-results.json` under the host output. The preview lets you switch surfaces
+and direction in the same window and scroll Settings; production actions are disabled. Use a
+desktop that can fit the test window at its current scale. Inspect both widths for clipped or
+overlapping labels, especially the model setup links and empty-library guidance. Neither mode
+changes app or Windows language. RTL mirrors the test surface; pseudo text is not an Arabic or
+Hebrew translation. These checks don't cover popup contents, dynamic model states, or Narrator.
+
+After [#345](https://github.com/dunclaw/PhotoLibrarian/issues/345),
+[#342](https://github.com/dunclaw/PhotoLibrarian/issues/342), and
+[#346](https://github.com/dunclaw/PhotoLibrarian/issues/346) land, rerun the resource checks
+and the layout and preview runs on the integrated revision. Point the fixture at any replaced
+controls and add synthetic no-folder, model setup/progress/error, and Settings section samples.
+Check one DIP below and above each
+introduced breakpoint, and manually verify wrap, action visibility, Tab/Shift+Tab focus and
+Narrator read order with synthetic data. The main shell status remains in
+[#344](https://github.com/dunclaw/PhotoLibrarian/issues/344).
+
 ## Contributing
 
 This is a personal project but PRs are welcome. Please keep changes scoped, run the existing solution build (`msbuild PhotoLibrarian.slnx /restore /m /p:Configuration=Release /p:Platform=x64`), and follow the existing style — small files, clear separation between `Core` services and UI viewmodels.
