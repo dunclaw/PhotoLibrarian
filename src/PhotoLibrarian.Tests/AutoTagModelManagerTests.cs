@@ -1,3 +1,5 @@
+// Copyright (c) Duncan Lawler. All Rights Reserved.
+
 using PhotoLibrarian.ML.Services;
 using Xunit;
 
@@ -5,6 +7,44 @@ namespace PhotoLibrarian.Tests;
 
 public sealed class AutoTagModelManagerTests
 {
+    [Fact]
+    public async Task OfflineVerificationChecksBothPinnedFilesAndCanRetryAfterCancellation()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"tag-verification-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var modelBytes = "stub model"u8.ToArray();
+            var labelsBytes = "dog"u8.ToArray();
+            var model = Pin("model.onnx", modelBytes);
+            var labels = Pin("labels.txt", labelsBytes);
+            var token = TestContext.Current.CancellationToken;
+            await File.WriteAllBytesAsync(Path.Combine(root, model.FileName), modelBytes, token);
+            var labelsPath = Path.Combine(root, labels.FileName);
+
+            Assert.Equal(AutoTagAssetAvailability.Missing,
+                await AutoTagModelManager.VerifyAssetsAsync(root, model, labels, token));
+            await File.WriteAllBytesAsync(labelsPath, "cat"u8.ToArray(), token);
+            Assert.Equal(AutoTagAssetAvailability.Invalid,
+                await AutoTagModelManager.VerifyAssetsAsync(root, model, labels, token));
+            await File.WriteAllBytesAsync(labelsPath, labelsBytes, token);
+
+            using var canceled = new CancellationTokenSource();
+            canceled.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                AutoTagModelManager.VerifyAssetsAsync(root, model, labels, canceled.Token));
+            Assert.Equal(AutoTagAssetAvailability.Ready,
+                await AutoTagModelManager.VerifyAssetsAsync(root, model, labels, token));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+
+        static AutoTagAssetDefinition Pin(string name, byte[] bytes) => new(name, null,
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)), bytes.Length);
+    }
+
     [Fact]
     public async Task CopyVerifiedAssetAsync_CopiesWithoutChangingSource()
     {
@@ -193,10 +233,8 @@ public sealed class AutoTagModelManagerTests
                 profile.Id,
                 assets,
                 cancellationToken: TestContext.Current.CancellationToken);
-            await manager.EnsureModelAsync(
-                profile.Id,
-                null,
-                TestContext.Current.CancellationToken);
+            Assert.Equal(AutoTagAssetAvailability.Ready, await manager.VerifyProfileAssetsAsync(
+                profile.Id, null, TestContext.Current.CancellationToken));
             tagger.LoadModel(profile.Id, null);
 
             var predictions = await tagger.PredictTagsAsync(

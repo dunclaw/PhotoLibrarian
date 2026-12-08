@@ -16,6 +16,7 @@ public sealed class AutoTagReviewViewModelTests
     {
         using var fixture = new ReviewFixture();
         var image = await fixture.CreatePhotoAsync();
+        var unselected = await fixture.CreatePhotoAsync("other.raw");
         await fixture.Tags.AddTagAsync(new ImageTag
         {
             ImageId = image.Id,
@@ -26,7 +27,11 @@ public sealed class AutoTagReviewViewModelTests
             new TagPrediction("dog", 0.9f),
             new TagPrediction("park", 0.7f));
 
-        await review.OpenForImagesAsync([image]);
+        var trialSettings = new AutoTaggingSettings(ProfileId: AutoTagModelCatalog.MobileNetV2ProfileId,
+            MaximumTags: AutoTagModelCatalog.MobileNetV2.DefaultMaximumTags,
+            ConfidenceThreshold: AutoTagModelCatalog.MobileNetV2.DefaultConfidenceThreshold);
+        Assert.Null(await review.OpenForImagesAsync([image], trialSettings, isTrial: true));
+        Assert.False(new RecognitionRequest(false, trialSettings).HasWork);
 
         Assert.DoesNotContain(
             await fixture.Tags.GetTagsAsync(image.Id),
@@ -34,6 +39,7 @@ public sealed class AutoTagReviewViewModelTests
         Assert.False(File.Exists(Path.ChangeExtension(image.FilePath, ".xmp")));
 
         var photo = Assert.Single(review.Photos);
+        Assert.Equal(image.Id, photo.Image.Id);
         Assert.Equal(2, photo.Suggestions.Count);
         await review.ApplyAsync();
 
@@ -75,6 +81,8 @@ public sealed class AutoTagReviewViewModelTests
                 tag.Source == nameof(TagSource.AutoML) &&
                 tag.Confidence == 0.7f);
         Assert.False(review.IsOpen);
+        Assert.Empty(await fixture.Tags.GetTagsAsync(unselected.Id));
+        Assert.False(File.Exists(Path.ChangeExtension(unselected.FilePath, ".xmp")));
     }
 
     [Fact]
@@ -148,9 +156,9 @@ public sealed class AutoTagReviewViewModelTests
             _images = new ImageRepository(_database);
         }
 
-        public async Task<ImageEntry> CreatePhotoAsync()
+        public async Task<ImageEntry> CreatePhotoAsync(string fileName = "photo.raw")
         {
-            var path = Path.Combine(_directory, "photo.raw");
+            var path = Path.Combine(_directory, fileName);
             await File.WriteAllTextAsync(path, "synthetic photo");
             var image = new ImageEntry
             {
@@ -196,11 +204,11 @@ public sealed class AutoTagReviewViewModelTests
 
     private sealed class FakeModelProvider : IAutoTagModelProvider
     {
-        public Task EnsureModelAsync(
+        public Task<AutoTagAssetAvailability> VerifyProfileAssetsAsync(
             string profileId,
             string? modelDirectory,
             CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
+            Task.FromResult(AutoTagAssetAvailability.Ready);
 
         public string GetAssetPath(
             string profileId,

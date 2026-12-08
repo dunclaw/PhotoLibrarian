@@ -29,7 +29,10 @@ public sealed record RecognitionResult(
     int Processed,
     int Failed,
     int FacesFound,
-    int TagsAdded);
+    int TagsAdded)
+{
+    public AutoTagAssetAvailability TagAssets { get; init; } = AutoTagAssetAvailability.Ready;
+}
 
 /// <summary>
 /// Runs people recognition and descriptive tagging as one background job over
@@ -105,13 +108,17 @@ public sealed class RecognitionPipeline
             _embedder.LoadModel();
         }
 
+        var tagAssets = AutoTagAssetAvailability.Ready;
         if (workItems.Any(item => item.NeedsTags))
         {
-            await _tagModelProvider.EnsureModelAsync(
+            tagAssets = await _tagModelProvider.VerifyProfileAssetsAsync(
                 settings!.ProfileId,
                 settings.ModelDirectory,
                 cancellationToken);
-            _tagger.LoadModel(settings.ProfileId, settings.ModelDirectory);
+            if (tagAssets == AutoTagAssetAvailability.Ready)
+                _tagger.LoadModel(settings.ProfileId, settings.ModelDirectory);
+            else
+                workItems.RemoveAll(item => !item.NeedsFaces);
         }
 
         var processed = 0;
@@ -128,7 +135,8 @@ public sealed class RecognitionPipeline
                 workItems.Count,
                 0,
                 0,
-                0));
+                0,
+                profileId: settings?.ProfileId) { TagAssets = tagAssets });
 
         try
         {
@@ -191,7 +199,8 @@ public sealed class RecognitionPipeline
                     }
                 }
 
-                if (decoded is not null && item.NeedsTags)
+                if (decoded is not null && item.NeedsTags &&
+                    tagAssets == AutoTagAssetAvailability.Ready)
                 {
                     stage = RecognitionStage.AutoTagging;
                     try
@@ -234,7 +243,7 @@ public sealed class RecognitionPipeline
                         failed,
                         item.Image.FileName,
                         error: error,
-                        profileId: settings?.ProfileId));
+                        profileId: settings?.ProfileId) { TagAssets = tagAssets });
             }
         }
         catch (OperationCanceledException)
@@ -264,8 +273,8 @@ public sealed class RecognitionPipeline
                 tagsAdded,
                 failed,
                 isComplete: true,
-                profileId: settings?.ProfileId));
-        return new RecognitionResult(processed, failed, facesFound, tagsAdded);
+                profileId: settings?.ProfileId) { TagAssets = tagAssets });
+        return new RecognitionResult(processed, failed, facesFound, tagsAdded) { TagAssets = tagAssets };
     }
 
     /// <summary>
@@ -356,6 +365,7 @@ public sealed class RecognitionProgressEventArgs(
     public bool IsCanceled { get; } = isCanceled;
     public string? Error { get; } = error;
     public string? ProfileId { get; } = profileId;
+    public AutoTagAssetAvailability TagAssets { get; init; } = AutoTagAssetAvailability.Ready;
 
     public bool IsRunning => !IsComplete && !IsCanceled;
 

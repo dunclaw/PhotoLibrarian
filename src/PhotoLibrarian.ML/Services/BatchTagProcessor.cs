@@ -50,10 +50,13 @@ public sealed class BatchTagProcessor
             cancellationToken);
         if (pending.Count > 0)
         {
-            await _modelProvider.EnsureModelAsync(
+            var availability = await _modelProvider.VerifyProfileAssetsAsync(
                 settings.ProfileId,
                 settings.ModelDirectory,
                 cancellationToken);
+            if (availability != AutoTagAssetAvailability.Ready)
+                return new BatchTagResult(0, 0, 0) { Assets = availability };
+
             _autoTagger.LoadModel(settings.ProfileId, settings.ModelDirectory);
         }
         var processed = 0;
@@ -142,7 +145,10 @@ public sealed class BatchTagProcessor
 public sealed record BatchTagResult(
     int Processed,
     int Failed,
-    int TagsAdded);
+    int TagsAdded)
+{
+    public AutoTagAssetAvailability Assets { get; init; } = AutoTagAssetAvailability.Ready;
+}
 
 public sealed class BatchTagProgressEventArgs(
     int processed,

@@ -54,7 +54,7 @@ Prepare the exact tested assets outside the repository:
 ```
 
 See the preparation environment instructions below if needed. In Settings,
-select TinyCLIP, then **Import model assets** and choose the folder containing
+select TinyCLIP, then **Import model files** and choose the folder containing
 `tinyclip-vision-int8.onnx` and `tinyclip.json`. The broader profile requires the
 General V2 embedding bundle; the earlier General V1 and Review V3 JSON files will not match.
 Both files must match pinned checksums. Imports copy, never modify, the source;
@@ -62,8 +62,9 @@ the same managed storage-location and cleanup controls apply as for RAM++.
 Weights are not distributed with the app. The upstream TinyCLIP model uses
 the MIT license; preparation records the original model and ONNX conversion sources.
 
-Review the profile information before choosing **Trust and enable selected
-profile**. TinyCLIP always uses **CPU execution**, matching
+Review the profile information before choosing **Trust this profile**. Trust
+does not turn on **Enable background tagging for the library**, and it is not
+required to try the verified model on selected photos. TinyCLIP always uses **CPU execution**, matching
 the calibration rather than the numerically different DirectML path. The app
 and comparison utility share bicubic center-crop preprocessing and independent
 cosine scoring. Cosine scores are not confidence percentages, so the global

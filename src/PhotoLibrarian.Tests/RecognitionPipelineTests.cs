@@ -17,6 +17,42 @@ public sealed class RecognitionPipelineTests : IDisposable
 
     public RecognitionPipelineTests() => Directory.CreateDirectory(_directory);
 
+    [Fact]
+    public async Task MissingTagAssetsPauseOnlyTaggingAndLeavePhotosPendingForRetry()
+    {
+        var sharedImage = CreateImage(1);
+        var tagsOnlyImage = CreateImage(2);
+        var faces = new FakeFaceStore([sharedImage]);
+        var tags = new FakeTagStore([sharedImage, tagsOnlyImage]);
+        var detector = new FakeDetector([]);
+        var tagger = new FakeTagger([]);
+        var decoder = new CountingDecoder();
+        var provider = new FakeAutoTagModelProvider { Availability = AutoTagAssetAvailability.Missing };
+        var pipeline = CreatePipeline(faces, tags, detector, new FakeEmbedder([]),
+            tagger, decoder, new CountingActivityGate(), provider);
+        var request = CreateRequest();
+        var token = TestContext.Current.CancellationToken;
+        var completions = new List<RecognitionProgressEventArgs>();
+        pipeline.Progress += (_, update) =>
+        {
+            if (update.IsComplete)
+                completions.Add(update);
+        };
+
+        var paused = await pipeline.ProcessLibraryAsync(request, token);
+        Assert.Equal(AutoTagAssetAvailability.Missing, paused.TagAssets);
+        Assert.Equal(paused.TagAssets, Assert.Single(completions).TagAssets);
+        Assert.Equal([sharedImage.FilePath], detector.CalledPaths);
+        Assert.Empty(tagger.CalledPaths);
+        Assert.Empty(tags.Saved);
+        Assert.Equal(1, decoder.DecodeCount);
+
+        provider.Availability = AutoTagAssetAvailability.Ready;
+        var retried = await pipeline.ProcessLibraryAsync(request with { IsFaceDetectionEnabled = false }, token);
+        Assert.Equal(AutoTagAssetAvailability.Ready, retried.TagAssets);
+        Assert.Equal([sharedImage.FilePath, tagsOnlyImage.FilePath], tagger.CalledPaths);
+    }
+
     [Theory]
     [InlineData(".raw")]
     [InlineData(".png")]
@@ -633,14 +669,15 @@ public sealed class RecognitionPipelineTests : IDisposable
         IFaceEmbedder embedder,
         IAutoTagger tagger,
         IImageDecoder decoder,
-        IBackgroundActivityGate gate) =>
+        IBackgroundActivityGate gate,
+        IAutoTagModelProvider? provider = null) =>
         new(
             faceStore,
             tagStore,
             new FakeFaceModelProvider(),
             detector,
             embedder,
-            new FakeAutoTagModelProvider(),
+            provider ?? new FakeAutoTagModelProvider(),
             tagger,
             gate,
             decoder);
@@ -792,11 +829,13 @@ public sealed class RecognitionPipelineTests : IDisposable
 
     private sealed class FakeAutoTagModelProvider : IAutoTagModelProvider
     {
-        public Task EnsureModelAsync(
+        public AutoTagAssetAvailability Availability { get; set; } = AutoTagAssetAvailability.Ready;
+
+        public Task<AutoTagAssetAvailability> VerifyProfileAssetsAsync(
             string profileId,
             string? modelDirectory,
             CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
+            Task.FromResult(Availability);
 
         public string GetAssetPath(
             string profileId,

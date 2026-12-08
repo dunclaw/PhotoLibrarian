@@ -1,10 +1,75 @@
+// Copyright (c) Duncan Lawler. All Rights Reserved.
+
+using PhotoLibrarian.Core.Data;
+using PhotoLibrarian.Core.Services;
 using PhotoLibrarian.ML.Services;
+using PhotoLibrarian.Services;
+using PhotoLibrarian.ViewModels;
 using Xunit;
 
 namespace PhotoLibrarian.Tests;
 
 public sealed class AutoTaggingSettingsStoreTests
 {
+    [Fact]
+    public async Task ReadyAndTrustedStayOffUntilExplicitlyEnabledAndOptOutSurvivesRestart()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"tag-preferences-{Guid.NewGuid():N}");
+        try
+        {
+            using var db = new CacheDatabase(Path.Combine(root, "cache.db"));
+            using var sessions = new OnnxSessionManager(Path.Combine(root, "models"));
+            var models = new AutoTagModelManager(sessions);
+            var store = new AutoTaggingSettingsStore(Path.Combine(root, "tagging.json"));
+            var mapStore = new MapSettingsStore(Path.Combine(root, "map.json"));
+            var benchmark = new AutoTagBenchmarkProcessor(models, new AutoTaggingService(sessions, models));
+            using var scanner = new FolderScannerService();
+            var images = new ImageRepository(db);
+            var indexer = new LibraryIndexingService(db, images, new TagRepository(db), new FaceRepository(db),
+                scanner, new MetadataReaderService(), new FaceMetadataStore());
+            var maintenance = new LibraryIndexMaintenanceService(db, images, indexer);
+            SettingsViewModel OpenSettings() => new(db, store, models, benchmark, maintenance, mapStore);
+
+            var settings = OpenSettings();
+            var profile = settings.SelectedProfile;
+            var modelPath = models.GetAssetPath(profile.Id, profile.ModelAsset, null);
+            var labelsPath = models.GetAssetPath(profile.Id, profile.LabelsAsset, null);
+            Assert.False(await settings.VerifySelectedModelAssetsAsync());
+            Assert.Equal(AutoTagAssetAvailability.Missing, settings.VerifiedModelAssets);
+            Assert.False(settings.CanEnableBackgroundTagging);
+
+            Directory.CreateDirectory(Path.GetDirectoryName(modelPath)!);
+            File.WriteAllText(modelPath, "stub model");
+            File.WriteAllText(labelsPath, "stub labels");
+            settings.RefreshModelAssetsForSelectedReview();
+            settings.VerifiedModelAssets = AutoTagAssetAvailability.Ready; // Stand in for a verified pinned bundle.
+            Assert.False(settings.CurrentAutoTaggingSettings.IsEnabled);
+
+            var published = new List<bool>();
+            settings.AutoTaggingSettingsChanged += (_, args) => published.Add(args.Settings.CanRun);
+            await settings.ApproveSelectedProfileAsync();
+            Assert.True(store.Load().IsProfileApproved);
+            Assert.False(store.Load().IsEnabled);
+            Assert.True(settings.CanEnableBackgroundTagging);
+            Assert.Equal([false], published);
+
+            settings.IsAutoTaggingEnabled = true;
+            File.Delete(modelPath);
+            var restarted = OpenSettings();
+            Assert.True(restarted.IsAutoTaggingEnabled);
+            restarted.IsAutoTaggingEnabled = false;
+            var disabled = OpenSettings();
+            Assert.False(disabled.IsAutoTaggingEnabled);
+            Assert.True(disabled.CurrentAutoTaggingSettings.IsProfileApproved);
+            Assert.Equal([false, true], published);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public void SaveAndLoad_RoundTripsProfileSettings()
     {

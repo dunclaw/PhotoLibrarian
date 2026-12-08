@@ -171,6 +171,46 @@
                                 Padding="8,4"
                                 VerticalAlignment="Center" />
                     </Grid>
+                    <StackPanel x:Name="SuggestTagsSetup"
+                                Spacing="4"
+                                Visibility="Collapsed">
+                        <TextBlock x:Name="SuggestTagsSetupText"
+                                   TextWrapping="Wrap" />
+                        <TextBlock x:Name="SuggestTagsSetupStatus"
+                                   AutomationProperties.LiveSetting="Polite"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   TextWrapping="Wrap" />
+                        <ProgressBar x:Name="SuggestTagsSetupProgress"
+                                     x:Uid="SuggestTagsSetupProgress"
+                                     Maximum="100" />
+                        <Button x:Name="VerifyTagFilesButton"
+                                x:Uid="VerifyTagFilesButton"
+                                AutomationProperties.AutomationId="VerifyTagFilesButton"
+                                Click="OnVerifyTagFiles" />
+                        <Button x:Name="DownloadTagFilesButton"
+                                AutomationProperties.AutomationId="DownloadTagFilesButton"
+                                Click="OnDownloadTagFiles" />
+                        <Button x:Name="ImportTagFilesButton"
+                                x:Uid="ImportTagFilesButton"
+                                AutomationProperties.AutomationId="ImportTagFilesButton"
+                                Click="OnImportTagFiles" />
+                        <Button x:Name="TryTagsButton"
+                                x:Uid="TryTagsButton"
+                                AutomationProperties.AutomationId="TryTagsButton"
+                                Click="OnTryTags" />
+                        <Button x:Name="CancelTagSetupButton"
+                                x:Uid="CancelTagSetupButton"
+                                AutomationProperties.AutomationId="CancelTagSetupButton"
+                                Click="OnCancelTagSetup" />
+                        <HyperlinkButton x:Name="TagManuallyButton"
+                                         x:Uid="TagManuallyButton"
+                                         AutomationProperties.AutomationId="TagManuallyButton"
+                                         Click="OnTagManually" />
+                        <Button x:Name="DismissTagSetupButton"
+                                x:Uid="DismissTagSetupButton"
+                                AutomationProperties.AutomationId="DismissTagSetupButton"
+                                Click="OnDismissTagSetup" />
+                    </StackPanel>
                     <ItemsRepeater x:Name="TagsList" Margin="0,4,0,0">
                         <ItemsRepeater.Layout>
                             <StackLayout Orientation="Vertical" Spacing="2" />
@@ -200,7 +240,7 @@
                             </DataTemplate>
                         </ItemsRepeater.ItemTemplate>
                     </ItemsRepeater>
-                    <views:AutoTagReviewView />
+                    <views:AutoTagReviewView x:Name="SelectedTagReview" />
                     <Grid Margin="0,4,0,0" ColumnSpacing="4">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />

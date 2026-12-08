@@ -152,7 +152,7 @@ public sealed class SettingsDiagnosticsTests
             StringComparison.Ordinal);
         Assert.True(handlerStart >= 0);
         var handlerEnd = settingsCode.IndexOf(
-            "private void OnApproveProfile",
+            "\n    }",
             handlerStart,
             StringComparison.Ordinal);
         Assert.True(handlerEnd > handlerStart);
