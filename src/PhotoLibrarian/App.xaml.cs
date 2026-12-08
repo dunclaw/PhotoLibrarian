@@ -102,10 +102,11 @@ public partial class App : Application
             new SelectedPhotoAutoTagReviewProcessor(
                 autoTagModelManager,
                 autoTaggingService);
+        var localFaceModels = new LocalFaceModelProvider(sessionManager);
         var recognitionPipeline = new RecognitionPipeline(
             faceRepo,
             tagRepo,
-            new FaceModelProvider(sessionManager),
+            localFaceModels,
             faceDetectionService,
             faceEmbeddingService,
             autoTagModelManager,
@@ -135,8 +136,8 @@ public partial class App : Application
             autoTagBenchmarkProcessor,
             selectedPhotoAutoTagReviewProcessor,
             activityGate,
-            photoFuseFaces: new FaceLibraryProcessor(faceRepo,
-                new LocalFaceModelProvider(sessionManager), faceDetectionService, faceEmbeddingService));
+            photoFuseFaces: new FaceLibraryProcessor(faceRepo, localFaceModels, faceDetectionService, faceEmbeddingService),
+            faceModelSetup: new FaceModelProvider(localFaceModels));
 
         _window = new MainWindow();
         LibraryInitialization = ViewModel.InitializeAsync();
