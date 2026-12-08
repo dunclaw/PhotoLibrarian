@@ -1,7 +1,7 @@
 :root {
   color-scheme: light;
   --ink: #1f302b;
-  --muted: #65746e;
+  --muted: #5e6c66;
   --green: #2f6552;
   --green-dark: #214b3d;
   --paper: #f5f4ed;
@@ -27,8 +27,10 @@ a { color: inherit; }
 .site-header,
 .site-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 12px 22px;
   max-width: 1180px;
   margin: 0 auto;
   padding: 26px 40px;
@@ -59,7 +61,7 @@ a { color: inherit; }
 .header-link,
 .footer-link {
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   text-decoration: none;
 }
@@ -67,12 +69,32 @@ a { color: inherit; }
 .header-nav,
 .footer-nav {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 22px;
+  gap: 8px 22px;
 }
 
 .header-link:hover,
 .footer-link:hover { color: var(--green); }
+
+.header-link[aria-current="page"] {
+  color: var(--green-dark);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.skip-link {
+  position: absolute;
+  z-index: 1;
+  top: 0.5rem;
+  left: 1rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--white);
+  color: var(--green-dark);
+  transform: translateY(calc(-100% - 1rem));
+}
+
+.skip-link:focus { transform: none; }
 
 .hero {
   display: grid;
@@ -424,7 +446,8 @@ h3 { margin-bottom: 8px; font-size: 14px; font-weight: 700; letter-spacing: -0.0
 .footer-brand .brand-mark { width: 27px; height: 27px; font-size: 14px; }
 .site-footer > p { margin: 0; color: var(--muted); font-size: 10px; }
 
-.policy-main {
+.policy-main,
+.help-main {
   max-width: 900px;
   margin: 0 auto;
   padding: 62px 24px 96px;
@@ -435,7 +458,8 @@ h3 { margin-bottom: 8px; font-size: 14px; font-weight: 700; letter-spacing: -0.0
 .policy-heading h1 { margin-bottom: 12px; font-size: clamp(42px, 5vw, 58px); }
 .policy-heading > p:last-child { margin-bottom: 0; color: var(--muted); font-size: 12px; }
 
-.policy-content {
+.policy-content,
+.help-content {
   padding: clamp(24px, 5vw, 48px);
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -460,12 +484,44 @@ h3 { margin-bottom: 8px; font-size: 14px; font-weight: 700; letter-spacing: -0.0
 .policy-content li + li { margin-top: 9px; }
 .policy-content a { color: var(--green); text-underline-offset: 3px; }
 
-:focus-visible { outline: 3px solid #db875e; outline-offset: 3px; }
+.help-main { overflow-wrap: anywhere; }
+.help-heading { margin-bottom: 1.5rem; }
+.help-heading h1 {
+  font-size: clamp(2rem, 1.5rem + 2vw, 3.25rem);
+  letter-spacing: -0.035em;
+}
+.help-heading p { color: var(--muted); line-height: 1.6; }
+.help-content { padding: clamp(1rem, 5vw, 3rem); line-height: 1.65; }
+.help-content h2 { font-size: 1.35rem; line-height: 1.3; }
+.help-content section + section { margin-top: 2rem; }
+.help-content ul,
+.help-content ol { padding-inline-start: 1.5rem; }
+.help-content li + li { margin-top: 0.5rem; }
+.help-content a { color: var(--green-dark); text-underline-offset: 3px; }
+.help-content p:last-child { margin-bottom: 0; }
+.help-outline { margin-bottom: 1.75rem; }
+.help-outline p { margin-bottom: 0.25rem; }
+.help-outline ul { margin-block: 0; }
+.help-related { margin-top: 2rem; }
+
+.help-content .help-topics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem 2rem;
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}
+
+.help-topics li + li { margin-top: 0; }
+.help-topics li p { color: var(--muted); }
+
+:focus-visible { outline: 3px solid var(--green-dark); outline-offset: 3px; }
 
 @media (max-width: 760px) {
   .site-header,
   .site-footer { padding-right: 22px; padding-left: 22px; }
-  .header-nav { gap: 14px; }
+  .header-nav,
+  .footer-nav { column-gap: 14px; }
   .hero { grid-template-columns: 1fr; gap: 35px; padding: 47px 24px 54px; }
   .hero-copy { max-width: 600px; }
   .photo-art { min-height: 315px; }
@@ -478,14 +534,9 @@ h3 { margin-bottom: 8px; font-size: 14px; font-weight: 700; letter-spacing: -0.0
   .feature-card-wide { grid-column: 1 / -1; }
   .get-section { grid-template-columns: 1fr; gap: 28px; padding: 55px 24px; }
   .steps-list { grid-template-columns: 1fr; gap: 22px; }
-  .site-footer { flex-wrap: wrap; gap: 12px; }
-  .footer-nav { gap: 14px; }
 }
 
 @media (max-width: 460px) {
-  .site-header { flex-wrap: wrap; }
-  .header-nav { margin-left: auto; }
-  .header-link { font-size: 11px; }
   h1 { font-size: 44px; }
   .photo-art { min-height: 275px; }
   .art-photo { width: 145px; height: 185px; border-bottom-width: 18px; }
