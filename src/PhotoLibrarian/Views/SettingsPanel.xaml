@@ -75,7 +75,7 @@
                             Style="{StaticResource SettingsActionStyle}"
                             Click="OnManageFolders" />
                     <Expander x:Name="IndexMaintenanceSection"
-                              x:Uid="IndexMaintenanceTitle"
+                              x:Uid="SettingsIndexMaintenanceDisclosure"
                               AutomationProperties.AutomationId="IndexMaintenanceSection"
                               Style="{StaticResource SettingsDisclosureStyle}">
                         <StackPanel Spacing="8">
@@ -177,12 +177,53 @@
                 <StackPanel x:Name="RecognitionSection" Spacing="8">
                     <TextBlock x:Uid="SettingsRecognitionHeading"
                                Style="{StaticResource SettingsSectionHeadingStyle}" />
+                    <ComboBox x:Name="ModelProfileCombo"
+                              x:Uid="SettingsModelProfileCombo"
+                              AutomationProperties.AutomationId="ModelProfileCombo"
+                              HeaderTemplate="{StaticResource SettingsWrappingTextTemplate}"
+                              HorizontalAlignment="Stretch"
+                              SelectionChanged="OnModelProfileChanged">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="recognition:AutoTagModelDefinition">
+                                <TextBlock Text="{x:Bind DisplayName, Mode=OneTime}" TextWrapping="Wrap" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <TextBlock x:Name="TagDownloadDisclosureText"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap"
+                               Visibility="Collapsed" />
+                    <Button x:Name="DownloadModelAssetsButton"
+                            x:Uid="GetLatestTagModelButton"
+                            AutomationProperties.AutomationId="DownloadModelAssetsButton"
+                            HorizontalAlignment="Left"
+                            ContentTemplate="{StaticResource SettingsWrappingTextTemplate}"
+                            Style="{StaticResource AccentButtonStyle}"
+                            Click="OnDownloadModelAssets"
+                            Visibility="Collapsed" />
+                    <Button x:Name="CancelModelDownloadButton"
+                            x:Uid="CancelTagSetupButton"
+                            AutomationProperties.AutomationId="CancelModelDownloadButton"
+                            Style="{StaticResource SettingsActionStyle}"
+                            Click="OnCancelModelDownload"
+                            Visibility="Collapsed" />
+                    <ProgressBar x:Name="ModelDownloadProgressBar"
+                                 x:Uid="SuggestTagsSetupProgress"
+                                 AutomationProperties.AutomationId="ModelDownloadProgressBar"
+                                 Maximum="100"
+                                 Visibility="Collapsed" />
+                    <TextBlock x:Name="ModelDownloadMessageText"
+                               AutomationProperties.AutomationId="ModelDownloadMessageText"
+                               AutomationProperties.LiveSetting="Polite"
+                               TextWrapping="Wrap"
+                               Visibility="Collapsed" />
+
                     <ToggleSwitch x:Name="AutoTaggingToggle"
-                                  x:Uid="SettingsAutoTaggingToggle"
+                                  x:Uid="TagBackgroundToggle"
                                   AutomationProperties.AutomationId="AutoTaggingToggle"
                                   HeaderTemplate="{StaticResource SettingsWrappingTextTemplate}"
                                   Toggled="OnAutoTaggingToggled" />
-                    <TextBlock x:Uid="SettingsAutoTaggingDescription"
+                    <TextBlock x:Uid="TagBackgroundDescription"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                TextWrapping="Wrap" />
                     <ProgressBar x:Name="AutoTaggingProgress"
@@ -199,79 +240,25 @@
                     <Expander x:Name="ModelSetupSection"
                               x:Uid="SettingsModelSetupDisclosure"
                               AutomationProperties.AutomationId="ModelSetupSection"
-                              Style="{StaticResource SettingsDisclosureStyle}"
-                              Collapsed="OnModelSetupToggled"
-                              Expanding="OnModelSetupToggled">
+                              Style="{StaticResource SettingsDisclosureStyle}">
                         <StackPanel Spacing="8">
-                            <ComboBox x:Name="ModelProfileCombo"
-                                      x:Uid="SettingsModelProfileCombo"
-                                      AutomationProperties.AutomationId="ModelProfileCombo"
-                                      HeaderTemplate="{StaticResource SettingsWrappingTextTemplate}"
-                                      HorizontalAlignment="Stretch"
-                                      SelectionChanged="OnModelProfileChanged">
-                                <ComboBox.ItemTemplate>
-                                    <DataTemplate x:DataType="recognition:AutoTagModelDefinition">
-                                        <TextBlock Text="{x:Bind DisplayName, Mode=OneTime}" TextWrapping="Wrap" />
-                                    </DataTemplate>
-                                </ComboBox.ItemTemplate>
-                            </ComboBox>
                             <TextBlock x:Name="ModelPurposeText"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                        TextWrapping="Wrap" />
-                            <TextBlock x:Name="ModelSizeText" TextWrapping="Wrap" />
                             <TextBlock x:Name="ModelDownloadStatusText" TextWrapping="Wrap" />
                             <TextBlock x:Name="QualityStatusText" TextWrapping="Wrap" />
-                            <Button x:Name="DownloadModelAssetsButton"
-                                    x:Uid="SettingsDownloadModelButton"
-                                    AutomationProperties.AutomationId="DownloadModelAssetsButton"
+                            <Button x:Name="VerifyModelAssetsButton"
+                                    x:Uid="VerifyTagFilesButton"
+                                    AutomationProperties.AutomationId="VerifyModelAssetsButton"
                                     Style="{StaticResource SettingsActionStyle}"
-                                    Click="OnDownloadModelAssets"
-                                    Visibility="Collapsed" />
-                            <Button x:Name="ImportModelAssetsButton"
-                                    AutomationProperties.AutomationId="ImportModelAssetsButton"
-                                    Style="{StaticResource SettingsActionStyle}"
-                                    Click="OnImportModelAssets"
-                                    Visibility="Collapsed" />
+                                    Click="OnVerifyModelAssets" />
                             <Button x:Name="ApproveProfileButton"
-                                    x:Uid="SettingsApproveProfileButton"
+                                    x:Uid="TagTrustProfileButton"
                                     AutomationProperties.AutomationId="ApproveProfileButton"
                                     Style="{StaticResource SettingsActionStyle}"
                                     Click="OnApproveProfile" />
-                            <HyperlinkButton x:Name="ModelSetupLink"
-                                             x:Uid="SettingsModelSetupLink"
-                                             AutomationProperties.AutomationId="ModelSetupLink"
-                                             Style="{StaticResource SettingsLinkStyle}" />
                         </StackPanel>
                     </Expander>
-                    <InfoBar x:Name="ModelImportInfoBar"
-                             AutomationProperties.AutomationId="ModelImportInfoBar"
-                             IsClosable="False"
-                             IsOpen="False"
-                             Visibility="Collapsed" />
-                    <ProgressRing x:Name="ModelImportProgressRing"
-                                  x:Uid="SettingsModelImportProgress"
-                                  AutomationProperties.AutomationId="ModelImportProgressRing"
-                                  HorizontalAlignment="Left"
-                                  Width="20"
-                                  Height="20"
-                                  IsActive="False"
-                                  Visibility="Collapsed" />
-                    <Button x:Name="CancelModelDownloadButton"
-                            x:Uid="SettingsCancelDownloadButton"
-                            AutomationProperties.AutomationId="CancelModelDownloadButton"
-                            Style="{StaticResource SettingsActionStyle}"
-                            Click="OnCancelModelDownload"
-                            Visibility="Collapsed" />
-                    <ProgressBar x:Name="ModelDownloadProgressBar"
-                                 x:Uid="SettingsModelDownloadProgress"
-                                 AutomationProperties.AutomationId="ModelDownloadProgressBar"
-                                 Maximum="100"
-                                 Visibility="Collapsed" />
-                    <TextBlock x:Name="ModelDownloadMessageText"
-                               AutomationProperties.AutomationId="ModelDownloadMessageText"
-                               AutomationProperties.LiveSetting="Polite"
-                               TextWrapping="Wrap"
-                               Visibility="Collapsed" />
 
                     <Expander x:Uid="SettingsTaggingOptionsDisclosure"
                               AutomationProperties.AutomationId="TaggingOptions"
@@ -337,26 +324,47 @@
                         </StackPanel>
                     </Expander>
 
-                    <Expander x:Uid="SettingsModelFilesDisclosure"
-                              AutomationProperties.AutomationId="ModelFiles"
+                    <Expander x:Name="AdvancedModelSettings"
+                              x:Uid="AdvancedModelSettings"
+                              AutomationProperties.AutomationId="AdvancedModelSettings"
                               Style="{StaticResource SettingsDisclosureStyle}">
                         <StackPanel Spacing="8">
                             <TextBlock x:Name="ModelDirectoryText"
                                        IsTextSelectionEnabled="True"
                                        TextWrapping="Wrap" />
                             <Button x:Name="ChooseModelDirectoryButton"
-                                    x:Uid="SettingsChooseModelFolderButton"
+                                    x:Uid="ChooseModelDirectoryButton"
                                     AutomationProperties.AutomationId="ChooseModelDirectoryButton"
                                     Style="{StaticResource SettingsActionStyle}"
                                     Click="OnChooseModelDirectory" />
                             <Button x:Name="ResetModelDirectoryButton"
-                                    x:Uid="SettingsResetModelFolderButton"
+                                    x:Uid="ResetModelDirectoryButton"
                                     AutomationProperties.AutomationId="ResetModelDirectoryButton"
                                     Style="{StaticResource SettingsActionStyle}"
                                     Click="OnResetModelDirectory" />
-                            <TextBlock x:Uid="SettingsModelFolderHelp"
+                            <TextBlock x:Uid="ModelDirectoryChangeHelp"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                        TextWrapping="Wrap" />
+                            <TextBlock x:Name="LegacyModelDownloadDisclosureText"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap"
+                                       Visibility="Collapsed" />
+                            <Button x:Name="DownloadLegacyModelButton"
+                                    x:Uid="DownloadLegacyTagModelButton"
+                                    AutomationProperties.AutomationId="DownloadLegacyModelButton"
+                                    Style="{StaticResource SettingsActionStyle}"
+                                    Click="OnDownloadLegacyModel"
+                                    Visibility="Collapsed" />
+                            <TextBlock x:Name="ModelImportGuidanceText"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap"
+                                       Visibility="Collapsed" />
+                            <Button x:Name="ImportModelAssetsButton"
+                                    x:Uid="ImportTagFilesButton"
+                                    AutomationProperties.AutomationId="ImportModelAssetsButton"
+                                    Style="{StaticResource SettingsActionStyle}"
+                                    Click="OnImportModelAssets"
+                                    Visibility="Collapsed" />
                             <Button x:Name="DeleteSelectedModelButton"
                                     x:Uid="SettingsDeleteModelButton"
                                     AutomationProperties.AutomationId="DeleteSelectedModelButton"
@@ -368,7 +376,7 @@
                                     Style="{StaticResource SettingsActionStyle}"
                                     Click="OnDeleteAllModels" />
                             <HyperlinkButton x:Name="ModelSourceLink"
-                                             x:Uid="SettingsModelSourceLink"
+                                             x:Uid="ModelSourceLink"
                                              AutomationProperties.AutomationId="ModelSourceLink"
                                              Style="{StaticResource SettingsLinkStyle}" />
                         </StackPanel>
@@ -462,7 +470,7 @@
                         </Button.Flyout>
                     </Button>
                     <Expander x:Name="DiagnosticsSection"
-                              x:Uid="DiagnosticsTitle"
+                              x:Uid="SettingsDiagnosticsDisclosure"
                               AutomationProperties.AutomationId="DiagnosticsSection"
                               Style="{StaticResource SettingsDisclosureStyle}">
                         <StackPanel Spacing="8">

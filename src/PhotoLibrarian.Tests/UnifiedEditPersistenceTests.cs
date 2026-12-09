@@ -2,6 +2,8 @@
 using PhotoLibrarian.Core.Models;
 using PhotoLibrarian.Core.Services;
 using PhotoLibrarian.Services;
+using PhotoLibrarian.ViewModels;
+using PhotoLibrarian.Views;
 using Windows.Graphics.Imaging;
 using Xunit;
 
@@ -165,15 +167,25 @@ public sealed class UnifiedEditPersistenceTests
         var main = library.Main;
         await main.ImageEditor.OpenForEditAsync(photo);
         var curves = new ToneCurves { Blue = [new(0, 0), new(.5, .25), new(1, 1)] };
+        static Task<(uint, uint)> NoBake(string _, EditParameters __) =>
+            throw new InvalidOperationException("Curve save must not bake pixels.");
         main.ImageEditor.SetToneCurves(curves);
-        Assert.True(await main.ImageEditor.SaveAsync((_, _) =>
-            throw new InvalidOperationException("Curve save must not bake pixels.")), main.StatusText);
+        Assert.Equal(EditorSaveOutcome.KeepRecipe, main.ImageEditor.SaveOutcome);
+        Assert.Contains("photo's metadata", ImageEditorView.GetSaveText(main.ImageEditor).Description);
+        Assert.True(await main.ImageEditor.SaveAsync(NoBake), main.StatusText);
         Assert.Equal(originalPixels, await RenderQualityFixtures.ReadPngPixelsAsync(photo.FilePath));
         Assert.True(curves.ContentEquals(ImageEditService.ReadEditParameters(photo.FilePath).ToneCurves));
         Assert.Equal(EditHistoryStatus.Applied, (await main.EditHistory.UndoAsync()).Status);
         Assert.True(ImageEditService.ReadEditParameters(photo.FilePath).ToneCurves.IsIdentity);
         Assert.Equal(EditHistoryStatus.Applied, (await main.EditHistory.RedoAsync()).Status);
         Assert.True(curves.ContentEquals(ImageEditService.ReadEditParameters(photo.FilePath).ToneCurves));
+        main.ImageEditor.ResetAllCommand.Execute(null);
+        Assert.Equal(EditorSaveOutcome.ClearRecipe, main.ImageEditor.SaveOutcome);
+        Assert.Equal("Clear recipe", ImageEditorView.GetSaveText(main.ImageEditor).Action);
+        Assert.True(curves.ContentEquals(ImageEditService.ReadEditParameters(photo.FilePath).ToneCurves));
+        Assert.True(await main.ImageEditor.SaveAsync(NoBake), main.StatusText);
+        Assert.False(ImageEditService.ReadEditParameters(photo.FilePath).HasAdjustments);
+        Assert.Equal(originalPixels, await RenderQualityFixtures.ReadPngPixelsAsync(photo.FilePath));
     }
 
     [Fact]

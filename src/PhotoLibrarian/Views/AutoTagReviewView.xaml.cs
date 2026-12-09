@@ -11,6 +11,12 @@ public sealed partial class AutoTagReviewView : UserControl
 
     public AutoTagReviewView() => InitializeComponent();
 
+    internal void FocusInitialAction()
+    {
+        if (!CancelGenerationButton.Focus(FocusState.Programmatic))
+            CloseReviewButton.Focus(FocusState.Programmatic);
+    }
+
     public static Visibility BoolToVisibility(bool value) =>
         value ? Visibility.Visible : Visibility.Collapsed;
 

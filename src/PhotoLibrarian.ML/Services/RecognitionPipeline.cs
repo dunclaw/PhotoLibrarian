@@ -1,5 +1,6 @@
 // Copyright (c) Duncan Lawler. All Rights Reserved.
 
+using Microsoft.ML.OnnxRuntime;
 using PhotoLibrarian.Core.Data;
 using PhotoLibrarian.Core.Models;
 using PhotoLibrarian.Core.Services;
@@ -29,7 +30,19 @@ public sealed record RecognitionResult(
     int Processed,
     int Failed,
     int FacesFound,
-    int TagsAdded);
+    int TagsAdded)
+{
+    public AutoTagAssetAvailability TagAssets { get; init; } = AutoTagAssetAvailability.Ready;
+    public FaceScanOutcome FaceOutcome { get; init; }
+}
+
+public enum FaceScanOutcome
+{
+    NotRequested,
+    Complete,
+    ModelsUnavailable,
+    Failed
+}
 
 /// <summary>
 /// Runs people recognition and descriptive tagging as one background job over
@@ -98,20 +111,48 @@ public sealed class RecognitionPipeline
             definition,
             cancellationToken);
 
+        var faceOutcome = request.IsFaceDetectionEnabled
+            ? FaceScanOutcome.Complete
+            : FaceScanOutcome.NotRequested;
         if (workItems.Any(item => item.NeedsFaces))
         {
-            await _faceModelProvider.EnsureModelsAsync(cancellationToken);
-            _detector.LoadModel();
-            _embedder.LoadModel();
+            try
+            {
+                if (await _faceModelProvider.AreModelsReadyAsync(cancellationToken))
+                {
+                    _detector.LoadModel();
+                    _embedder.LoadModel();
+                }
+                else
+                {
+                    faceOutcome = FaceScanOutcome.ModelsUnavailable;
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or OnnxRuntimeException)
+            {
+                Core.Diagnostics.DebugLog.WriteLine($"Face model preparation failed: {exception}");
+                faceOutcome = FaceScanOutcome.Failed;
+            }
+
+            if (faceOutcome != FaceScanOutcome.Complete)
+            {
+                workItems.RemoveAll(item => !item.NeedsTags);
+                for (var index = 0; index < workItems.Count; index++)
+                    workItems[index] = workItems[index] with { NeedsFaces = false };
+            }
         }
 
+        var tagAssets = AutoTagAssetAvailability.Ready;
         if (workItems.Any(item => item.NeedsTags))
         {
-            await _tagModelProvider.EnsureModelAsync(
+            tagAssets = await _tagModelProvider.VerifyProfileAssetsAsync(
                 settings!.ProfileId,
                 settings.ModelDirectory,
                 cancellationToken);
-            _tagger.LoadModel(settings.ProfileId, settings.ModelDirectory);
+            if (tagAssets == AutoTagAssetAvailability.Ready)
+                _tagger.LoadModel(settings.ProfileId, settings.ModelDirectory);
+            else
+                workItems.RemoveAll(item => !item.NeedsFaces);
         }
 
         var processed = 0;
@@ -128,7 +169,8 @@ public sealed class RecognitionPipeline
                 workItems.Count,
                 0,
                 0,
-                0));
+                0,
+                profileId: settings?.ProfileId) { TagAssets = tagAssets });
 
         try
         {
@@ -162,6 +204,8 @@ public sealed class RecognitionPipeline
                 }
                 catch (Exception exception)
                 {
+                    if (item.NeedsFaces)
+                        faceOutcome = FaceScanOutcome.Failed;
                     itemFailed = true;
                     error = exception.Message;
                 }
@@ -186,12 +230,14 @@ public sealed class RecognitionPipeline
                     }
                     catch (Exception exception)
                     {
+                        faceOutcome = FaceScanOutcome.Failed;
                         itemFailed = true;
                         error = exception.Message;
                     }
                 }
 
-                if (decoded is not null && item.NeedsTags)
+                if (decoded is not null && item.NeedsTags &&
+                    tagAssets == AutoTagAssetAvailability.Ready)
                 {
                     stage = RecognitionStage.AutoTagging;
                     try
@@ -234,7 +280,11 @@ public sealed class RecognitionPipeline
                         failed,
                         item.Image.FileName,
                         error: error,
-                        profileId: settings?.ProfileId));
+                        profileId: settings?.ProfileId)
+                    {
+                        TagAssets = tagAssets,
+                        IncludesFaceWork = item.NeedsFaces
+                    });
             }
         }
         catch (OperationCanceledException)
@@ -264,8 +314,16 @@ public sealed class RecognitionPipeline
                 tagsAdded,
                 failed,
                 isComplete: true,
-                profileId: settings?.ProfileId));
-        return new RecognitionResult(processed, failed, facesFound, tagsAdded);
+                profileId: settings?.ProfileId)
+            {
+                FaceOutcome = faceOutcome,
+                TagAssets = tagAssets
+            });
+        return new RecognitionResult(processed, failed, facesFound, tagsAdded)
+        {
+            FaceOutcome = faceOutcome,
+            TagAssets = tagAssets
+        };
     }
 
     /// <summary>
@@ -356,6 +414,9 @@ public sealed class RecognitionProgressEventArgs(
     public bool IsCanceled { get; } = isCanceled;
     public string? Error { get; } = error;
     public string? ProfileId { get; } = profileId;
+    public AutoTagAssetAvailability TagAssets { get; init; } = AutoTagAssetAvailability.Ready;
+    public FaceScanOutcome FaceOutcome { get; init; }
+    public bool IncludesFaceWork { get; init; }
 
     public bool IsRunning => !IsComplete && !IsCanceled;
 

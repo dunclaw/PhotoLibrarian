@@ -116,7 +116,7 @@ public partial class PeopleReviewViewModel : ObservableObject
                 IsApplyingSuggestionRefresh = false;
             }
             StatusMessage = Groups.Count == 0
-                ? "No face suggestions need review."
+                ? ""
                 : $"{Groups.Sum(group => group.Suggestions.Count)} suggestions in {Groups.Count} groups";
         }
         finally
@@ -794,7 +794,7 @@ public partial class PeopleReviewViewModel : ObservableObject
     private void UpdateStatusMessage()
     {
         StatusMessage = Groups.Count == 0
-            ? "No face suggestions need review."
+            ? ""
             : $"{Groups.Sum(group => group.Suggestions.Count)} suggestions in {Groups.Count} groups";
     }
 

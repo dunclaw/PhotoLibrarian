@@ -286,6 +286,14 @@
                     <ComboBoxItem x:Uid="ViewerPlaybackSpeedOneAndHalf" />
                     <ComboBoxItem x:Uid="ViewerPlaybackSpeedDouble" />
                 </ComboBox>
+                <Button x:Name="SaveVideoFrameButton"
+                        x:Uid="ViewerSaveVideoFrame"
+                        AutomationProperties.AutomationId="ViewerSaveVideoFrame"
+                        Visibility="Collapsed" IsEnabled="False"
+                        Click="OnSaveVideoFrame"
+                        Style="{StaticResource ToolbarIconButtonStyle}">
+                    <FontIcon Glyph="&#xE722;" Style="{StaticResource ToolbarIconStyle}" />
+                </Button>
                 <Button x:Name="ZoomOutButton"
                         AutomationProperties.AutomationId="ViewerZoomOut"
                         AutomationProperties.Name="Zoom out"

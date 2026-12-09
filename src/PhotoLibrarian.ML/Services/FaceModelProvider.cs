@@ -4,64 +4,110 @@ namespace PhotoLibrarian.ML.Services;
 public interface IFaceModelProvider
 {
     Task EnsureModelsAsync(CancellationToken cancellationToken = default);
+    Task<bool> AreModelsReadyAsync(CancellationToken cancellationToken = default);
 }
 
-public sealed class FaceModelProvider : IFaceModelProvider
+public sealed class FaceModelProvider
 {
-    private static readonly HttpClient HttpClient = new();
-    private readonly OnnxSessionManager _sessionManager;
+    private static readonly HttpClient SharedClient = new();
+    private readonly LocalFaceModelProvider _local;
+    private readonly HttpClient _client;
 
-    public FaceModelProvider(OnnxSessionManager sessionManager)
+    public FaceModelProvider(LocalFaceModelProvider local)
+        : this(local, SharedClient)
     {
-        _sessionManager = sessionManager;
     }
 
-    public async Task EnsureModelsAsync(CancellationToken cancellationToken = default)
+    internal FaceModelProvider(LocalFaceModelProvider local, HttpClient client)
     {
-        foreach (var model in FaceModelCatalog.All)
+        _local = local;
+        _client = client;
+    }
+
+    public Task<IReadOnlyList<FaceModelDefinition>> GetMissingModelsAsync(CancellationToken token = default) =>
+        _local.GetMissingModelsAsync(token);
+
+    // Only the models included in the consent prompt may be downloaded. If another
+    // model goes missing in the meantime, the caller must get fresh consent.
+    public async Task<bool> DownloadAsync(
+        IReadOnlyList<FaceModelDefinition> approvedModels,
+        IProgress<int>? progress,
+        CancellationToken token)
+    {
+        var completed = 0;
+        foreach (var model in approvedModels)
         {
-            await EnsureModelAsync(model, cancellationToken);
+            token.ThrowIfCancellationRequested();
+            if (!await _local.IsVerifiedAsync(model, token))
+            {
+                using var response = await _client.GetAsync(
+                    model.DownloadUri, HttpCompletionOption.ResponseHeadersRead, token);
+                response.EnsureSuccessStatusCode();
+                await using var source = await response.Content.ReadAsStreamAsync(token);
+                if (!await InstallAsync(model, source, token))
+                    return false;
+            }
+
+            progress?.Report(++completed);
         }
+
+        return true;
     }
 
-    private async Task EnsureModelAsync(
+    public async Task<bool> ImportAsync(
+        string sourceDirectory, IProgress<int>? progress, CancellationToken token)
+    {
+        var missing = await _local.GetMissingModelsAsync(token);
+        foreach (var model in missing)
+        {
+            if (!await LocalFaceModelProvider.HasExpectedHashAsync(
+                Path.Combine(sourceDirectory, model.FileName), model, token))
+                return false;
+        }
+
+        var completed = 0;
+        foreach (var model in missing)
+        {
+            token.ThrowIfCancellationRequested();
+            await using var source = File.OpenRead(Path.Combine(sourceDirectory, model.FileName));
+            if (!await InstallAsync(model, source, token))
+                return false;
+            progress?.Report(++completed);
+        }
+
+        return true;
+    }
+
+    private async Task<bool> InstallAsync(
         FaceModelDefinition model,
-        CancellationToken cancellationToken)
+        Stream source,
+        CancellationToken token)
     {
-        var destinationPath = Path.Combine(_sessionManager.ModelDirectory, model.FileName);
-        if (await HasExpectedHashAsync(destinationPath, model, cancellationToken))
-        {
-            return;
-        }
-
-        var temporaryPath = destinationPath + ".download";
+        var destinationPath = Path.Combine(_local.ModelDirectory, model.FileName);
+        Directory.CreateDirectory(_local.ModelDirectory);
+        var temporaryPath = $"{destinationPath}.{Guid.NewGuid():N}.download";
         try
         {
-            using var response = await HttpClient.GetAsync(
-                model.DownloadUri,
-                HttpCompletionOption.ResponseHeadersRead,
-                cancellationToken);
-            response.EnsureSuccessStatusCode();
-
-            await using (var source = await response.Content.ReadAsStreamAsync(cancellationToken))
             await using (var destination = new FileStream(
                 temporaryPath,
-                FileMode.Create,
+                FileMode.CreateNew,
                 FileAccess.Write,
                 FileShare.None,
                 81920,
                 FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
-                await source.CopyToAsync(destination, cancellationToken);
+                await source.CopyToAsync(destination, token);
             }
 
-            if (!await HasExpectedHashAsync(temporaryPath, model, cancellationToken))
+            if (!await LocalFaceModelProvider.HasExpectedHashAsync(temporaryPath, model, token))
+                return false;
+
+            if (!await _local.IsVerifiedAsync(model, token))
             {
-                throw new InvalidDataException(
-                    $"Downloaded face model '{model.FileName}' failed checksum validation.");
+                token.ThrowIfCancellationRequested();
+                File.Move(temporaryPath, destinationPath, true);
             }
-
-            File.Move(temporaryPath, destinationPath, true);
+            return true;
         }
         finally
         {
@@ -70,26 +116,5 @@ public sealed class FaceModelProvider : IFaceModelProvider
                 File.Delete(temporaryPath);
             }
         }
-    }
-
-    internal static async Task<bool> HasExpectedHashAsync(
-        string path,
-        FaceModelDefinition model,
-        CancellationToken cancellationToken)
-    {
-        if (!File.Exists(path))
-        {
-            return false;
-        }
-
-        await using var stream = new FileStream(
-            path,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.Read,
-            81920,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
-        var hash = await System.Security.Cryptography.SHA256.HashDataAsync(stream, cancellationToken);
-        return Convert.ToHexString(hash).Equals(model.Sha256, StringComparison.OrdinalIgnoreCase);
     }
 }

@@ -157,7 +157,8 @@ public sealed class TinyClipIntegrationTests
             var tagger = new AutoTaggingService(sessions, manager);
             await manager.ImportProfileAssetsAsync(definition.Id, assets,
                 cancellationToken: TestContext.Current.CancellationToken);
-            await manager.EnsureModelAsync(definition.Id, null, TestContext.Current.CancellationToken);
+            Assert.Equal(AutoTagAssetAvailability.Ready,
+                await manager.VerifyProfileAssetsAsync(definition.Id, null, TestContext.Current.CancellationToken));
             Assert.Equal(AutoTagDownloadState.Downloaded, manager.GetDownloadStatus(definition.Id, null).State);
             tagger.LoadModel(definition.Id, null);
             var modelPath = manager.GetAssetPath(definition.Id, definition.ModelAsset, null);
@@ -252,7 +253,8 @@ public sealed class TinyClipIntegrationTests
     {
         public string GetAssetPath(string profileId, AutoTagAssetDefinition asset, string? modelDirectory) =>
             Path.Combine(directory, asset.FileName);
-        public Task EnsureModelAsync(string profileId, string? modelDirectory, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
+        public Task<AutoTagAssetAvailability> VerifyProfileAssetsAsync(
+            string profileId, string? modelDirectory, CancellationToken cancellationToken = default) =>
+            Task.FromResult(AutoTagAssetAvailability.Ready);
     }
 }

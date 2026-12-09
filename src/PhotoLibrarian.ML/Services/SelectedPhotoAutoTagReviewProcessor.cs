@@ -21,20 +21,34 @@ public sealed class SelectedPhotoAutoTagReviewProcessor
         _autoTagger = autoTagger;
     }
 
-    public async Task<SelectedPhotoAutoTagReviewResult> GenerateAsync(
+    public Task<SelectedPhotoAutoTagReviewResult> GenerateAsync(
         IReadOnlyList<ImageEntry> selectedImages,
         AutoTaggingSettings settings,
         IProgress<SelectedPhotoAutoTagReviewProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        GenerateCoreAsync(selectedImages, settings, false, progress, cancellationToken);
+
+    public Task<SelectedPhotoAutoTagReviewResult> GenerateTrialAsync(
+        IReadOnlyList<ImageEntry> selectedImages,
+        AutoTaggingSettings settings,
+        IProgress<SelectedPhotoAutoTagReviewProgress>? progress = null,
+        CancellationToken cancellationToken = default) =>
+        GenerateCoreAsync(selectedImages, settings, true, progress, cancellationToken);
+
+    private async Task<SelectedPhotoAutoTagReviewResult> GenerateCoreAsync(
+        IReadOnlyList<ImageEntry> selectedImages,
+        AutoTaggingSettings settings,
+        bool isTrial,
+        IProgress<SelectedPhotoAutoTagReviewProgress>? progress,
+        CancellationToken cancellationToken)
     {
-        if (!settings.IsProfileApproved)
+        if (!isTrial && !settings.IsProfileApproved)
         {
             throw new InvalidOperationException(
                 "Choose and approve an automatic-tag profile in Settings before reviewing tags.");
         }
 
-        var definition = AutoTagModelCatalog.ForId(settings.ProfileId);
-        if (!definition.CanBeApproved)
+        if (!settings.CanTryOnSelection)
         {
             throw new InvalidOperationException(
                 "The selected automatic-tag profile is not available for review.");
@@ -50,10 +64,13 @@ public sealed class SelectedPhotoAutoTagReviewProcessor
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        await _modelProvider.EnsureModelAsync(
+        var availability = await _modelProvider.VerifyProfileAssetsAsync(
             settings.ProfileId,
             settings.ModelDirectory,
             cancellationToken);
+        if (availability != AutoTagAssetAvailability.Ready)
+            return new SelectedPhotoAutoTagReviewResult([], false) { Assets = availability };
+
         cancellationToken.ThrowIfCancellationRequested();
         _autoTagger.LoadModel(settings.ProfileId, settings.ModelDirectory);
 
@@ -160,4 +177,7 @@ public sealed record SelectedPhotoAutoTagReviewProgress(
 
 public sealed record SelectedPhotoAutoTagReviewResult(
     IReadOnlyList<SelectedPhotoAutoTagReviewItem> Items,
-    bool IsCanceled);
+    bool IsCanceled)
+{
+    public AutoTagAssetAvailability Assets { get; init; } = AutoTagAssetAvailability.Ready;
+}

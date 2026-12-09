@@ -21,7 +21,7 @@ public sealed class StabilizedVideoLibraryTests
         var source = Path.Combine(library.Photos, "original.png");
         var pixels = RenderQualityFixtures.CreatePixels(RenderQualityFixtureKind.Gradient, 256, 256);
         await RenderQualityFixtures.WriteImageAsync(source, 256, 256, pixels);
-        await main.IndexRawDerivativeAsync(source);
+        await main.IndexDerivativeAsync(source);
         await main.ImageGrid.FilterByFolderAsync(library.Photos);
         if (outsideFolder) await main.ImageGrid.ApplySearchAsync("no match");
         var outputFolder = outsideFolder ? library.Root : library.Photos;
