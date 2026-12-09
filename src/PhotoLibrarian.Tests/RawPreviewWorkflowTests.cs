@@ -40,7 +40,7 @@ public sealed class RawPreviewWorkflowTests : IDisposable
         await vm.OpenForEditAsync(Entry(path));
         Assert.True(vm.IsRawPreview);
         Assert.False(vm.CanSavePixels);
-        Assert.Contains("derivative", vm.SaveDisabledReason);
+        Assert.Contains("Export developed copy", vm.SaveDisabledReason);
         Assert.Equal(0, vm.RawExposureEv);
         Assert.Equal(4, vm.RawWhitePoint);
         vm.BeginEdit("RAW preview");

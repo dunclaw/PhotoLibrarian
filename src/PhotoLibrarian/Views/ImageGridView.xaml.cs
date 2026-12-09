@@ -24,6 +24,7 @@ public sealed partial class ImageGridView : UserControl
     public event RoutedEventHandler? PeopleReviewRequested;
     public event RoutedEventHandler? DuplicateReviewRequested;
     public event RoutedEventHandler? ImportRequested;
+    public event RoutedEventHandler? PrintRequested;
     private bool _isInitialized;
     private bool _isExporting;
     private bool _isSharing;
@@ -45,6 +46,9 @@ public sealed partial class ImageGridView : UserControl
 
     private void OnImportClick(object sender, RoutedEventArgs e) =>
         ImportRequested?.Invoke(sender, e);
+
+    private void OnPrintClick(object sender, RoutedEventArgs e) =>
+        PrintRequested?.Invoke(sender, e);
 
     /// <summary>Highlights the given face's rectangle over its image's grid thumbnail, if
     /// currently rendered. Pass null to clear. Forwarded from the Browse panel on hover.</summary>
@@ -886,7 +890,8 @@ public sealed partial class ImageGridView : UserControl
 
         var resize = new MenuFlyoutItem
         {
-            Text = isMulti ? $"Resize and export ({selected.Count})..." : "Resize and export...",
+            Text = isMulti ? ResourceStrings.Format("ResizeExportCopiesMenuCount", selected.Count)
+                : ResourceStrings.Get("ResizeExportCopiesMenu"),
             IsEnabled = !_isExporting && selected.All(vm => vm.Entry.MediaType == MediaType.Image)
         };
         AddAction(resize, () => ShowResizeExportAsync(selected), "ResizeExportSelection");

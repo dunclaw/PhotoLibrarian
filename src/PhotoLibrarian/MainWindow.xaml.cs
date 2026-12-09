@@ -173,6 +173,11 @@ public sealed partial class MainWindow : Window
     private readonly Queue<string> _detectedDeviceRoots = new();
     private string? _pendingDetectedDeviceRoot;
 
+    private async void OnPrintPhotosClicked(object sender, RoutedEventArgs e)
+    {
+        if (CanPrintPhotos()) await PrintSelectedPhotosAsync();
+    }
+
     private async void OnPrintPhotosInvoked(
         KeyboardAccelerator sender,
         KeyboardAcceleratorInvokedEventArgs args)
@@ -1332,14 +1337,14 @@ public sealed partial class MainWindow : Window
         if (entry is null || entry.MediaType != Core.Models.MediaType.Image) return;
 
         TopRibbon.IsEnabled = false;
-        ViewModel.StatusText = "Creating a copy…";
+        ViewModel.StatusText = ResourceStrings.Get("ViewerCopyCreating");
         try
         {
             await ViewModel.MakeCopyForEditingAsync(entry);
         }
         catch (Exception ex)
         {
-            ViewModel.StatusText = $"Make a copy failed: {ex.Message}";
+            ViewModel.StatusText = ResourceStrings.Format("ViewerCopyFailed", ex.Message);
         }
         finally
         {
@@ -1397,7 +1402,7 @@ public sealed partial class MainWindow : Window
         ViewModel.StatusText = $"{label}...";
         var applied = await ViewModel.RunPhotoEditAsync(label, [entry.FilePath],
             copies => ViewerQuickEditService.PrepareAsync(copies[System.IO.Path.GetFullPath(entry.FilePath)], action));
-        if (applied) ViewModel.StatusText = $"{label} - {entry.FileName}";
+        if (applied) ViewModel.StatusText = ResourceStrings.Format("ViewerQuickRecipeSaved", label, entry.FileName);
     }
 
     private async void OnRibbonUndoClicked(object? sender, EventArgs e) =>
@@ -1440,7 +1445,7 @@ public sealed partial class MainWindow : Window
     private void UpdateHistoryControls()
     {
         var editor = ViewModel.ImageEditor;
-        var preview = editor.IsOpen && (editor.UndoHistory.Count > 0 || editor.RedoHistory.Count > 0);
+        var preview = editor.HasPreviewHistory;
         var available = CanUseEditHistory();
         TopRibbon.SetQuickEditAvailability(available && !editor.IsOpen &&
             ViewModel.ImageViewer.CurrentEntry is { MediaType: Core.Models.MediaType.Image } entry &&
@@ -1468,7 +1473,7 @@ public sealed partial class MainWindow : Window
             if (editor.IsOpen)
             {
                 editor.EndEdit();
-                if (editor.UndoHistory.Count > 0 || editor.RedoHistory.Count > 0)
+                if (editor.HasPreviewHistory)
                 {
                     if (undo && editor.CanUndo) editor.UndoSteps(1);
                     else if (!undo && editor.CanRedo) editor.RedoSteps(1);

@@ -61,6 +61,10 @@
                 Style="{StaticResource ToolbarIconButtonStyle}">
                     <FontIcon Glyph="&#xE72D;" Style="{StaticResource ToolbarIconStyle}" />
                 </Button>
+                <Button x:Uid="GridPrintButton" AutomationProperties.AutomationId="GridPrintButton"
+                        Click="OnPrintClick" Style="{StaticResource ToolbarIconButtonStyle}">
+                    <SymbolIcon Symbol="Print" />
+                </Button>
                 <TextBlock Text="Group:" VerticalAlignment="Center" Margin="4,0" />
                 <ComboBox x:Name="GroupByCombo" 
                           SelectedIndex="0" 

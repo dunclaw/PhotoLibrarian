@@ -78,10 +78,27 @@
   <data name="ViewerQuickAutoColor.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Auto color</value></data>
   <data name="ViewerQuickAutoBrightness.Content" xml:space="preserve"><value>Auto brightness</value></data>
   <data name="ViewerQuickAutoColor.Content" xml:space="preserve"><value>Auto color</value></data>
-  <data name="ViewerQuickRotateLeft.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Rotate this photo 90 degrees left. Undo is available.</value></data>
-  <data name="ViewerQuickRotateRight.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Rotate this photo 90 degrees right. Undo is available.</value></data>
-  <data name="ViewerQuickAutoBrightness.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Replace tone settings with conservative automatic exposure and contrast. Undo is available.</value></data>
-  <data name="ViewerQuickAutoColor.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Replace color settings with conservative automatic white balance and saturation. Undo is available.</value></data>
+  <data name="ViewerQuickRotateLeft.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save a 90-degree left rotation in the recipe without rewriting pixels.</value></data>
+  <data name="ViewerQuickRotateRight.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save a 90-degree right rotation in the recipe without rewriting pixels.</value></data>
+  <data name="ViewerQuickAutoBrightness.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save automatic exposure and contrast in the recipe without rewriting pixels.</value></data>
+  <data name="ViewerQuickAutoColor.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save automatic white balance and saturation in the recipe without rewriting pixels.</value></data>
+  <data name="ViewerQuickRecipeSaved" xml:space="preserve"><value>{0}: recipe saved for {1}. Pixels unchanged.</value></data>
+  <data name="ViewerMakeCopyCaption.Text" xml:space="preserve"><value>Make a copy</value></data>
+  <data name="ViewerMakeCopy.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Make a copy</value></data>
+  <data name="ViewerMakeCopy.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Create and open a separate file in the same folder, including its XMP sidecar if present. The source stays unchanged.</value></data>
+  <data name="ViewerCopyCreating" xml:space="preserve"><value>Creating a separate copy...</value></data>
+  <data name="ViewerCopyCreated" xml:space="preserve"><value>Opened copy {0}. The source is unchanged.</value></data>
+  <data name="ViewerCopyFailed" xml:space="preserve"><value>Could not finish making a copy: {0}</value></data>
+  <data name="ViewerSaveCropCaption.Text" xml:space="preserve"><value>Save crop</value></data>
+  <data name="ViewerSaveCrop.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save crop</value></data>
+  <data name="ViewerSaveCrop.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save crop (Enter). Drag on the photo or use the handles; hold Ctrl to keep proportions.</value></data>
+  <data name="ViewerCropOutcome" xml:space="preserve"><value>Updates the photo with a backup, or creates a copy if read-only.</value></data>
+  <data name="ViewerCroppedCopyCreated" xml:space="preserve"><value>Created a cropped copy. Undo does not delete the copy.</value></data>
+  <data name="ViewerSaveStraightenCaption.Text" xml:space="preserve"><value>Save to photo</value></data>
+  <data name="ViewerSaveStraighten.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save straightened pixels to the photo</value></data>
+  <data name="ViewerSaveStraighten.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save to photo (Enter). Drag along the horizon, fine-tune the angle, or use Auto.</value></data>
+  <data name="ViewerStraightenOutcome" xml:space="preserve"><value>Saving rewrites the photo's pixels after backing up the original.</value></data>
+  <data name="ViewerRedEyeOutcome" xml:space="preserve"><value>Drag around both eyes to update the photo with a backup. Esc cancels.</value></data>
   <data name="GeotagMapLink.Content" xml:space="preserve"><value>Open map</value></data>
   <data name="GeotagMapLink.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Open geotag coordinates on a map</value></data>
   <data name="GeotagActions.Content" xml:space="preserve"><value>Geotag actions</value></data>
@@ -161,7 +178,36 @@
   <data name="RibbonRedoButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Redo</value></data>
   <data name="RibbonUndoButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Undo edit (Ctrl+Z)</value></data>
   <data name="RibbonRedoButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Redo edit (Ctrl+Y or Ctrl+Shift+Z)</value></data>
-  <data name="RibbonUndoButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Photo and metadata edits in this session. Excludes file moves/deletes, exported copies, people review and automatic changes. Save or discard pending adjustments to leave their preview history.</value></data>
+  <data name="RibbonUndoButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Undo saved edits from this session. Excludes file moves/deletes and exported copies. Original backups are separate.</value></data>
+  <data name="EditorPreviewHistoryHelp" xml:space="preserve"><value>Steps through pending preview edits. Saving combines them into one session history step.</value></data>
+  <data name="EditorSessionHistoryHelp" xml:space="preserve"><value>Steps through saved edits in this session only. Original backups are separate.</value></data>
+  <data name="EditorRewritePhoto" xml:space="preserve"><value>Rewrite photo</value></data>
+  <data name="EditorRewritePhotoNote" xml:space="preserve"><value>Rewrite this photo's pixels after backing up the original.</value></data>
+  <data name="EditorKeepRecipe" xml:space="preserve"><value>Keep recipe</value></data>
+  <data name="EditorEmbeddedRecipeNote" xml:space="preserve"><value>Save the recipe in the photo's metadata without rewriting pixels.</value></data>
+  <data name="EditorSidecarRecipeNote" xml:space="preserve"><value>Save the recipe in this photo's XMP sidecar without rewriting pixels.</value></data>
+  <data name="EditorRawRecipeNote.Text" xml:space="preserve"><value>Keep the preview settings in this photo's XMP sidecar. The RAW file stays unchanged.</value></data>
+  <data name="EditorRawOverwriteUnavailable" xml:space="preserve"><value>RAW files cannot be overwritten. Use Export developed copy to create a JPEG or PNG.</value></data>
+  <data name="EditorRawRecipeKept" xml:space="preserve"><value>Kept the preview recipe in XMP. The RAW file is unchanged.</value></data>
+  <data name="EditorKeepRecipeFailed" xml:space="preserve"><value>Could not keep the RAW recipe: {0}</value></data>
+  <data name="EditorKeepRawRecipe.Content" xml:space="preserve"><value>Keep recipe</value></data>
+  <data name="EditorKeepRawRecipe.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save the RAW preview settings in XMP without changing the original.</value></data>
+  <data name="EditorExportRawCopy.Content" xml:space="preserve"><value>Export developed copy...</value></data>
+  <data name="EditorExportRawCopy.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Create a separate JPEG or PNG and keep the source's preview recipe.</value></data>
+  <data name="EditorClearRecipe" xml:space="preserve"><value>Clear recipe</value></data>
+  <data name="EditorClearRecipeNote" xml:space="preserve"><value>Clear the saved adjustment recipe. Pixels and unrelated metadata stay unchanged.</value></data>
+  <data name="EditorSaveChanges" xml:space="preserve"><value>Save changes</value></data>
+  <data name="EditorNoFileChanges" xml:space="preserve"><value>No adjustments to save.</value></data>
+  <data name="EditorSavingChanges" xml:space="preserve"><value>Saving adjustments...</value></data>
+  <data name="EditorSaveFailed" xml:space="preserve"><value>Could not save adjustments: {0}</value></data>
+  <data name="EditorPendingChanges" xml:space="preserve"><value>Keep changes before leaving?</value></data>
+  <data name="EditorDiscardChanges" xml:space="preserve"><value>Discard</value></data>
+  <data name="EditorCancelChanges" xml:space="preserve"><value>Cancel</value></data>
+  <data name="EditorResetPreview.Content" xml:space="preserve"><value>Reset preview</value></data>
+  <data name="EditorResetPreview.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Reset the preview controls without changing any files.</value></data>
+  <data name="EditorRestoreOriginal.Content" xml:space="preserve"><value>Restore original</value></data>
+  <data name="EditorRestoreOriginal.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Replace this photo with its original backup and discard pending adjustments.</value></data>
+  <data name="EditorRestoreOriginalFailed" xml:space="preserve"><value>Could not restore the original: {0}</value></data>
   <data name="RibbonRedoButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Photo and metadata edits in this session. Excludes file moves/deletes, exported copies, people review and automatic changes. Save or discard pending adjustments to leave their preview history.</value></data>
   <data name="RibbonEffectsCaption.Text" xml:space="preserve"><value>Effects</value></data>
   <data name="RibbonEffectsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Choose a photo effect</value></data>
@@ -180,7 +226,7 @@
   <data name="EditorEffectCoolTint" xml:space="preserve"><value>Cool tint</value></data>
   <data name="EditorEffectHistory" xml:space="preserve"><value>Effect: {0}</value></data>
   <data name="EditorEffectsLoading" xml:space="preserve"><value>Updating previews from this photo...</value></data>
-  <data name="EditorEffectsReady" xml:space="preserve"><value>Previews include current adjustments. None keeps your other adjustments.</value></data>
+  <data name="EditorEffectsReady" xml:space="preserve"><value>Choosing an effect saves it in the recipe without rewriting pixels. None removes only the recipe's effect.</value></data>
   <data name="EditorEffectsFailed" xml:space="preserve"><value>Effect previews could not be loaded: {0}</value></data>
   <data name="EditorEffectsRawUnavailable" xml:space="preserve"><value>Effects require a supported raster photo. For RAW, export an SDR derivative and edit that copy.</value></data>
   <data name="EditorEffectsApplyFailed" xml:space="preserve"><value>The photo effect could not be applied: {0}</value></data>
@@ -342,6 +388,8 @@ Backup: {3}
   <data name="DuplicateContentChanged" xml:space="preserve"><value>The photo contents changed after the scan. Run the duplicate scan again.</value></data>
   <data name="DuplicateChangedDuringVerification" xml:space="preserve"><value>The photo changed during verification. Run the duplicate scan again.</value></data>
   <data name="PrintTitle" xml:space="preserve"><value>Print photos</value></data>
+  <data name="GridPrintButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Print photos</value></data>
+  <data name="GridPrintButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Choose a layout for the selected photos, then open Windows print preview (Ctrl+P).</value></data>
   <data name="PrintTaskTitle" xml:space="preserve"><value>PhotoLibrarian photos</value></data>
   <data name="PrintSamplePhotoSingle" xml:space="preserve"><value>Previewing {0} · 1 photo selected</value></data>
   <data name="PrintSamplePhotoMultiple" xml:space="preserve"><value>Previewing {0} · {1} photos selected</value></data>
@@ -356,13 +404,13 @@ Backup: {3}
   <data name="PrintPlacementFit" xml:space="preserve"><value>Fit — show entire photo</value></data>
   <data name="PrintPlacementFill" xml:space="preserve"><value>Fill frame — crop edges</value></data>
   <data name="PrintPlacementPolicy" xml:space="preserve"><value>Fit shows the whole photo and may leave blank space. Fill crops the edges. Photos are never stretched.</value></data>
-  <data name="PrintPreviewNote" xml:space="preserve"><value>Continue to see the actual printer preview and page margins. Printing never changes the photo files.</value></data>
+  <data name="PrintPreviewNote" xml:space="preserve"><value>Print uses the photo's saved pixels, not edit recipes. Continue to preview printer margins. Your files stay unchanged.</value></data>
   <data name="PrintContinue" xml:space="preserve"><value>Continue to print preview</value></data>
   <data name="PrintCancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="PrintClose" xml:space="preserve"><value>Close</value></data>
   <data name="PrintAlreadyOpen" xml:space="preserve"><value>A print preview is already open.</value></data>
   <data name="PrintSelectionRequired" xml:space="preserve"><value>Select one or more photos to print.</value></data>
-  <data name="PrintRawUnsupported" xml:space="preserve"><value>RAW photos cannot be printed yet because the print path does not apply the RAW development recipe.</value></data>
+  <data name="PrintRawUnsupported" xml:space="preserve"><value>RAW photos cannot be printed directly. Export a developed JPEG or PNG copy, then select it to print.</value></data>
   <data name="PrintUnsupportedFormats" xml:space="preserve"><value>These selected items are not supported for printing. Supported formats are JPEG, PNG, TIFF, and BMP.</value></data>
   <data name="PrintNotSupported" xml:space="preserve"><value>Windows printing is not available on this device.</value></data>
   <data name="PrintUiUnavailable" xml:space="preserve"><value>Windows could not open print preview. Check that a printer is installed and available.</value></data>
@@ -459,12 +507,32 @@ Backup: {3}
     <value>Added {0:N0} tag(s) across {1:N0} photo(s); {2:N0} photo(s) need attention.</value>
   </data>
   <data name="GridShareButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Share selected photos</value></data>
-  <data name="GridShareButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Share or email resized copies of selected photos</value></data>
+  <data name="ResizeExportCopiesMenu" xml:space="preserve"><value>Export resized copy...</value></data>
+  <data name="ResizeExportCopiesMenuCount" xml:space="preserve"><value>Export resized copies ({0:N0})...</value></data>
+  <data name="ResizeExportCopiesDialog.Title" xml:space="preserve"><value>Export resized copies</value></data>
+  <data name="ResizeExportCopiesDialog.PrimaryButtonText" xml:space="preserve"><value>Export JPEG copies</value></data>
+  <data name="ResizeExportCopiesDialog.CloseButtonText" xml:space="preserve"><value>Cancel</value></data>
+  <data name="ResizeExportSelectionSummary" xml:space="preserve"><value>Selected photos: {0:N0}</value></data>
+  <data name="ResizeExportStripMetadata.Content" xml:space="preserve"><value>Remove descriptive metadata</value></data>
+  <data name="ResizeExportOutcome.Text" xml:space="preserve"><value>Creates new JPEG files without overwriting anything. Photos aren't enlarged. Only the first frame is used; transparency becomes white.</value></data>
+  <data name="ResizeExportPrivacy.Text" xml:space="preserve"><value>GPS, face regions and sidecars are never copied. Unless removed, copies can retain embedded captions, tags, ratings, capture date, author, copyright and camera name.</value></data>
+  <data name="RawExportCopyDialog.Title" xml:space="preserve"><value>Export developed copy</value></data>
+  <data name="RawExportCopyDialog.PrimaryButtonText" xml:space="preserve"><value>Export copy</value></data>
+  <data name="RawExportCopyDialog.CloseButtonText" xml:space="preserve"><value>Cancel</value></data>
+  <data name="RawExportCopyOutcome.Text" xml:space="preserve"><value>Create a full-resolution SDR JPEG or PNG and keep the recipe in the source's XMP sidecar. The RAW file stays unchanged.</value></data>
+  <data name="RawExportCopyPrivacy.Text" xml:space="preserve"><value>Copies use unique names and keep descriptive metadata, but omit GPS, face regions and thumbnails.</value></data>
+  <data name="RawExportCopyCancelling" xml:space="preserve"><value>Cancelling export...</value></data>
+  <data name="RawExportCopyProgress" xml:space="preserve"><value>Exporting the developed copy and keeping the RAW recipe...</value></data>
+  <data name="RawExportCopyDone" xml:space="preserve"><value>Exported {0} ({1} x {2}). Recipe kept in XMP; RAW file unchanged.</value></data>
+  <data name="RawExportCopyIndexFailed" xml:space="preserve"><value>Copy saved at {0}, but library refresh failed: {1}. Refresh the destination folder.</value></data>
+  <data name="RawExportCopyCancelled" xml:space="preserve"><value>Export cancelled. No copy was created; RAW file unchanged.</value></data>
+  <data name="RawExportCopyFailed" xml:space="preserve"><value>Export failed: {0}. The RAW file is unchanged. Check the destination and source XMP before retrying.</value></data>
+  <data name="GridShareButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Share smaller JPEG copies without location data. Originals stay unchanged.</value></data>
   <data name="ShareAction" xml:space="preserve"><value>Share or email...</value></data>
   <data name="ShareTitle" xml:space="preserve"><value>Share photos</value></data>
   <data name="ShareNoPhotos" xml:space="preserve"><value>No prepared photos are available.</value></data>
   <data name="ShareSelectionLimit" xml:space="preserve"><value>Select 1 to 20 still photos to share. Videos are not supported. Originals will not be changed.</value></data>
-  <data name="SharePolicy" xml:space="preserve"><value>Prepare {0} photo(s) as JPEG copies: at most 1600 pixels on the longest side, never enlarged, at 85% quality. Batches are limited to 20 photos and 20 MiB; your mail provider may have a lower limit. Only the first frame is used. Common embedded descriptive metadata is retained; GPS, face regions and sidecars are not copied. Originals and selection remain unchanged.&#x0a;&#x0a;Windows Share passes the copies to an app you choose. Email opens your default mail app and the copies folder: you must attach the JPEG files yourself, because mailto links cannot reliably attach files.&#x0a;&#x0a;Temporary copies are kept locally for 7 days, then removed on the next app launch or share. Save a separate copy for long-lived drafts.</value></data>
+  <data name="SharePolicy" xml:space="preserve"><value>Share {0:N0} selected photo(s) as smaller JPEG copies. Originals stay unchanged. Captions, tags and other embedded descriptive details may be copied; GPS, face regions and sidecars are omitted.&#x0a;&#x0a;Choose an app in Windows Share, or open an email draft and attach the copies yourself. PhotoLibrarian doesn't send anything.&#x0a;&#x0a;Copies use the first frame, up to 1600 pixels on the longest side at 85% quality, without enlarging. Batches are limited to 20 photos and 20 MiB; your mail app may have a lower limit. Copies are kept locally for 7 days and then removed on the next app launch or share. Save them elsewhere for longer-lived drafts.</value></data>
   <data name="ShareWindowsButton" xml:space="preserve"><value>Windows Share</value></data>
   <data name="ShareEmailButton" xml:space="preserve"><value>Email (attach manually)</value></data>
   <data name="ShareCancel" xml:space="preserve"><value>Cancel</value></data>
