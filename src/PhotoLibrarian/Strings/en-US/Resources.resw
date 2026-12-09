@@ -1030,4 +1030,41 @@ Backup: {3}
   <data name="EditorVignetteHighlightPriority.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Vignette highlight priority</value></data>
   <data name="EditorVignetteHighlightPriority.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Protect bright areas when darkening the edges.</value></data>
   <data name="EditorRawRasterDetailNote.Text" xml:space="preserve"><value>Only these RAW controls apply. Raster adjustments, including Dehaze and Texture, are retained in the recipe but are not applied to RAW preview or export.</value></data>
+  <data name="PeopleSuggestionsShortcut.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>People suggestions</value></data>
+  <data name="PeopleSuggestionsShortcut.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>People suggestions</value></data>
+  <data name="PeopleSuggestionsNotice.Title" xml:space="preserve"><value>Automatic people suggestions</value></data>
+  <data name="PeopleReviewEmptyText.Text" xml:space="preserve"><value>No face suggestions need review.</value></data>
+  <data name="PeopleModelImport.Content" xml:space="preserve"><value>Use local files</value></data>
+  <data name="PeopleTurnOffSuggestions" xml:space="preserve"><value>Turn off suggestions</value></data>
+  <data name="PeopleModelsChecking" xml:space="preserve"><value>Checking for the files needed to find faces on this PC.</value></data>
+  <data name="PeopleModelsMissing" xml:space="preserve"><value>Setup is needed to find faces automatically. You can still review saved faces and add people tags yourself.</value></data>
+  <data name="PeopleModelsReady" xml:space="preserve"><value>Automatic suggestions are off. The files are ready if you want to scan your watched photos on this PC.</value></data>
+  <data name="PeopleModelsDownloading" xml:space="preserve"><value>Downloading and checking files on this PC. Files verified: {0}.</value></data>
+  <data name="PeopleModelsImporting" xml:space="preserve"><value>Checking and copying local files. Files verified: {0}.</value></data>
+  <data name="PeopleModelsCanceled" xml:space="preserve"><value>Setup canceled. Verified files were kept. Retry, use local files, or keep tagging people manually.</value></data>
+  <data name="PeopleModelsCannotConnect" xml:space="preserve"><value>Couldn't connect to the download host. Check your internet connection and retry, or use local files.</value></data>
+  <data name="PeopleModelsDownloadFailed" xml:space="preserve"><value>The download host couldn't provide the files. Try again later, or use local files.</value></data>
+  <data name="PeopleModelsInvalidDownload" xml:space="preserve"><value>A downloaded file failed verification and was not installed. Retry or use local files.</value></data>
+  <data name="PeopleModelsInvalidImport" xml:space="preserve"><value>Some files were missing or failed verification. Choose the folder containing the original model files: {0}.</value></data>
+  <data name="PeopleModelsFileError" xml:space="preserve"><value>Couldn't read or save the model files. Check disk space and access to app data, then check the files again.</value></data>
+  <data name="PeopleScanWaiting" xml:space="preserve"><value>Suggestions are on. Scanning waits for watched photos and for the app to be idle.</value></data>
+  <data name="PeopleScanScanning" xml:space="preserve"><value>Finding faces on this PC. Scanning pauses while you use the app.</value></data>
+  <data name="PeopleScanComplete" xml:space="preserve"><value>Automatic suggestions are on. Your watched photos are up to date.</value></data>
+  <data name="PeopleScanFailed" xml:space="preserve"><value>Some photos couldn't be checked for faces. Make sure your watched folders are available, then retry.</value></data>
+  <data name="PeopleScanModelsUnavailable" xml:space="preserve"><value>Model files are ready. Resume to continue finding faces in watched photos.</value></data>
+  <data name="PeopleBackgroundModelsUnavailable" xml:space="preserve"><value>Automatic people suggestions are waiting for model files. Open People to check setup.</value></data>
+  <data name="PeopleBackgroundScanFailed" xml:space="preserve"><value>The face scan did not finish. Open People to review or retry.</value></data>
+  <data name="PeoplePreferenceError" xml:space="preserve"><value>{0} The app couldn't read or save your choice. Check access to app data and try again.</value></data>
+  <data name="PeopleTurnOnSuggestions" xml:space="preserve"><value>Turn on suggestions</value></data>
+  <data name="PeopleResumeScan" xml:space="preserve"><value>Resume suggestions</value></data>
+  <data name="PeopleRetryScan" xml:space="preserve"><value>Retry scan</value></data>
+  <data name="PeopleCancelSetup" xml:space="preserve"><value>Cancel setup</value></data>
+  <data name="PeopleCheckModels" xml:space="preserve"><value>Check files</value></data>
+  <data name="PeopleDownloadModels" xml:space="preserve"><value>Set up suggestions</value></data>
+  <data name="PeopleRetryDownload" xml:space="preserve"><value>Retry download</value></data>
+  <data name="PeopleDownloadTitle" xml:space="preserve"><value>Download files for people suggestions?</value></data>
+  <data name="PeopleDownloadConsent" xml:space="preserve"><value>These files help PhotoLibrarian find faces so you can review and name people. The download is about {0:N2} MB. Allow that much free space on this PC, plus room for temporary files. Only the model files are downloaded from GitHub; your photos and tags are never sent there. Downloading does not turn on automatic scanning. To tag someone yourself, open a photo and select Add people tags.</value></data>
+  <data name="PeopleDownloadButton" xml:space="preserve"><value>Download files</value></data>
+  <data name="PeopleNotNow" xml:space="preserve"><value>Not now</value></data>
+  <data name="PeopleSetupError" xml:space="preserve"><value>People setup couldn't be opened</value></data>
 </root>

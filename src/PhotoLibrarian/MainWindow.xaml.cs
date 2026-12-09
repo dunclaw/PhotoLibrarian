@@ -497,7 +497,6 @@ public sealed partial class MainWindow : Window
         ViewModel.Settings.PropertyChanged += OnSettingsPropertyChanged;
         MetadataWriterService.SidecarFallback += OnMetadataSidecarFallback;
 
-        UpdateFaceDetectionButton();
 
         // Top-ribbon events
         TopRibbon.CropClicked += OnRibbonCropClicked;
@@ -725,10 +724,7 @@ public sealed partial class MainWindow : Window
         if (e.PropertyName == nameof(ViewModel.IsIndexing))
             UpdateBackgroundProgress();
         if (e.PropertyName == nameof(ViewModel.IsFaceDetectionRunning))
-        {
             UpdateBackgroundProgress();
-            UpdateFaceDetectionButton();
-        }
         if (e.PropertyName == nameof(ViewModel.IsAutoTaggingRunning))
             UpdateBackgroundProgress();
         if (e.PropertyName is nameof(ViewModel.ImageViewer))
@@ -1137,15 +1133,6 @@ public sealed partial class MainWindow : Window
         object sender,
         KeyRoutedEventArgs e) =>
         ViewModel.NotifyUserActivity();
-
-    private void UpdateFaceDetectionButton()
-    {
-        var isRunning = ViewModel.IsFaceDetectionRunning;
-        FaceDetectionIcon.Glyph = isRunning ? "\uE769" : "\uE768";
-        var label = isRunning ? "Stop face detection" : "Start face detection";
-        AutomationProperties.SetName(FaceDetectionButton, label);
-        ToolTipService.SetToolTip(FaceDetectionButton, label);
-    }
 
     private async void OnWindowClosed(object sender, WindowEventArgs args)
     {
@@ -1684,11 +1671,19 @@ public sealed partial class MainWindow : Window
         SettingsPanel.FocusIndexMaintenance();
     }
 
+    private void OnPeopleSuggestionsClick(object sender, RoutedEventArgs e)
+    {
+        PeopleReviewPanel.ShowReviewMode();
+        OnPeopleReviewClick(sender, e);
+    }
+
     private async void OnPeopleReviewClick(object sender, RoutedEventArgs e)
     {
         try
         {
-            await ViewModel.PeopleReview.OpenForImagesAsync(ViewModel.ImageGrid.DisplayedEntries);
+            await Task.WhenAll(
+                ViewModel.PeopleReview.OpenForImagesAsync(ViewModel.ImageGrid.DisplayedEntries),
+                ViewModel.PeopleSuggestions?.CheckModelsAsync() ?? Task.CompletedTask);
         }
         catch (Exception ex)
         {
