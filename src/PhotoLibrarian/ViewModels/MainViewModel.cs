@@ -1316,7 +1316,7 @@ public partial class MainViewModel : ObservableObject
         StatusText = $"Original is read-only; saved cropped copy as {Path.GetFileName(path)}";
     }
 
-    public async Task IndexRawDerivativeAsync(string path)
+    internal async Task IndexDerivativeAsync(string path)
     {
         await _indexingService.IndexFileAsync(path);
         if (await _imageRepo.GetByPathAsync(path) is null)
