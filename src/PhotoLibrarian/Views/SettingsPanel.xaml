@@ -46,6 +46,32 @@
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                TextWrapping="Wrap" />
 
+                    <TextBlock x:Name="TagDownloadDisclosureText"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap"
+                               Visibility="Collapsed" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="DownloadModelAssetsButton"
+                                x:Uid="GetLatestTagModelButton"
+                                AutomationProperties.AutomationId="DownloadModelAssetsButton"
+                                Click="OnDownloadModelAssets"
+                                Style="{StaticResource AccentButtonStyle}"
+                                Visibility="Collapsed" />
+                        <Button x:Name="CancelModelDownloadButton"
+                                x:Uid="CancelTagSetupButton"
+                                AutomationProperties.AutomationId="CancelModelDownloadButton"
+                                Click="OnCancelModelDownload"
+                                Visibility="Collapsed" />
+                    </StackPanel>
+                    <ProgressBar x:Name="ModelDownloadProgressBar"
+                                 x:Uid="SuggestTagsSetupProgress"
+                                 Maximum="100"
+                                 Visibility="Collapsed" />
+                    <TextBlock x:Name="ModelDownloadMessageText"
+                               AutomationProperties.LiveSetting="Polite"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap" />
+
                     <ToggleSwitch x:Name="AutoTaggingToggle"
                                   x:Uid="TagBackgroundToggle"
                                   AutomationProperties.AutomationId="AutoTaggingToggle"
@@ -74,9 +100,6 @@
                         <StackPanel Grid.Column="1" Spacing="4">
                             <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}"
                                        Text="Profile status" />
-                            <TextBlock x:Name="ModelSizeText"
-                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                       TextWrapping="Wrap" />
                             <TextBlock x:Name="ModelDownloadStatusText"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                        TextWrapping="Wrap" />
@@ -160,6 +183,10 @@
                             </Grid>
                         </StackPanel>
                     </Grid>
+                    <Button x:Name="VerifyModelAssetsButton"
+                            x:Uid="VerifyTagFilesButton"
+                            AutomationProperties.AutomationId="VerifyModelAssetsButton"
+                            Click="OnVerifyModelAssets" />
                     <Button x:Name="ApproveProfileButton"
                             x:Uid="TagTrustProfileButton"
                             AutomationProperties.AutomationId="ApproveProfileButton"
@@ -206,72 +233,49 @@
                 <Border Height="1"
                         Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
-                <StackPanel Spacing="8">
-                    <TextBlock Style="{StaticResource SubtitleTextBlockStyle}"
-                               Text="Model storage" />
-                    <TextBlock x:Name="ModelDirectoryText"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                               IsTextSelectionEnabled="True"
-                               TextWrapping="Wrap" />
-                    <InfoBar x:Name="ModelImportInfoBar"
-                             AutomationProperties.AutomationId="ModelImportInfoBar"
-                             IsClosable="False"
-                             IsOpen="False"
-                             Severity="Informational"
-                             Title="Local model assets"
-                             Visibility="Collapsed" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <HyperlinkButton x:Name="ModelSetupLink"
-                                         AutomationProperties.AutomationId="ModelSetupLink"
-                                         Content="Get compatible model files and setup instructions" />
-                        <HyperlinkButton x:Name="ModelSourceLink"
-                                         AutomationProperties.AutomationId="ModelSourceLink"
-                                         Content="Model source and license" />
-                    </StackPanel>
-                    <TextBlock x:Name="TagDownloadDisclosureText"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                               TextWrapping="Wrap" />
-                    <Button x:Name="VerifyModelAssetsButton"
-                            x:Uid="VerifyTagFilesButton"
-                            AutomationProperties.AutomationId="VerifyModelAssetsButton"
-                            Click="OnVerifyModelAssets" />
-                    <Button x:Name="DownloadModelAssetsButton"
-                            AutomationProperties.AutomationId="DownloadModelAssetsButton"
-                            Click="OnDownloadModelAssets"
-                            Visibility="Collapsed" />
-                    <Button x:Name="CancelModelDownloadButton"
-                            x:Uid="CancelTagSetupButton"
-                            AutomationProperties.AutomationId="CancelModelDownloadButton"
-                            Click="OnCancelModelDownload"
-                            Visibility="Collapsed" />
-                    <ProgressBar x:Name="ModelDownloadProgressBar"
-                                 x:Uid="SuggestTagsSetupProgress"
-                                 Maximum="100"
-                                 Visibility="Collapsed" />
-                    <TextBlock x:Name="ModelDownloadMessageText"
-                               AutomationProperties.LiveSetting="Polite"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                               TextWrapping="Wrap" />
-                    <Button x:Name="ImportModelAssetsButton"
-                            x:Uid="ImportTagFilesButton"
-                            AutomationProperties.AutomationId="ImportModelAssetsButton"
-                            Click="OnImportModelAssets"
-                            Visibility="Collapsed" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
+                <Expander x:Uid="AdvancedModelSettings"
+                          AutomationProperties.AutomationId="AdvancedModelSettings"
+                          HorizontalAlignment="Stretch"
+                          HorizontalContentAlignment="Stretch">
+                    <StackPanel Spacing="8">
+                        <TextBlock x:Name="ModelDirectoryText"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   IsTextSelectionEnabled="True"
+                                   TextWrapping="Wrap" />
                         <Button x:Name="ChooseModelDirectoryButton"
+                                x:Uid="ChooseModelDirectoryButton"
                                 AutomationProperties.AutomationId="ChooseModelDirectoryButton"
-                                Content="Choose folder"
                                 Click="OnChooseModelDirectory" />
                         <Button x:Name="ResetModelDirectoryButton"
+                                x:Uid="ResetModelDirectoryButton"
                                 AutomationProperties.AutomationId="ResetModelDirectoryButton"
-                                Content="Use default"
                                 Click="OnResetModelDirectory" />
-                    </StackPanel>
-                    <TextBlock Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                               Style="{StaticResource CaptionTextBlockStyle}"
-                               Text="Changing location creates and uses the new folder. Files in the previous location are never deleted automatically."
-                               TextWrapping="Wrap" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock x:Uid="ModelDirectoryChangeHelp"
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   TextWrapping="Wrap" />
+                        <HyperlinkButton x:Name="ModelSourceLink"
+                                         x:Uid="ModelSourceLink"
+                                         AutomationProperties.AutomationId="ModelSourceLink"
+                                         HorizontalAlignment="Left" />
+                        <TextBlock x:Name="LegacyModelDownloadDisclosureText"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   TextWrapping="Wrap"
+                                   Visibility="Collapsed" />
+                        <Button x:Name="DownloadLegacyModelButton"
+                                x:Uid="DownloadLegacyTagModelButton"
+                                AutomationProperties.AutomationId="DownloadLegacyModelButton"
+                                Click="OnDownloadLegacyModel"
+                                Visibility="Collapsed" />
+                        <TextBlock x:Name="ModelImportGuidanceText"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   TextWrapping="Wrap"
+                                   Visibility="Collapsed" />
+                        <Button x:Name="ImportModelAssetsButton"
+                                x:Uid="ImportTagFilesButton"
+                                AutomationProperties.AutomationId="ImportModelAssetsButton"
+                                Click="OnImportModelAssets"
+                                Visibility="Collapsed" />
                         <Button x:Name="DeleteSelectedModelButton"
                                 AutomationProperties.AutomationId="DeleteSelectedModelButton"
                                 Content="Delete selected model"
@@ -281,7 +285,7 @@
                                 Content="Delete all model assets"
                                 Click="OnDeleteAllModels" />
                     </StackPanel>
-                </StackPanel>
+                </Expander>
 
                 <Border x:Name="BenchmarkDivider"
                         Height="1"

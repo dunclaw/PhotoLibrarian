@@ -188,12 +188,9 @@
                                 AutomationProperties.AutomationId="VerifyTagFilesButton"
                                 Click="OnVerifyTagFiles" />
                         <Button x:Name="DownloadTagFilesButton"
+                                x:Uid="GetLatestTagModelButton"
                                 AutomationProperties.AutomationId="DownloadTagFilesButton"
                                 Click="OnDownloadTagFiles" />
-                        <Button x:Name="ImportTagFilesButton"
-                                x:Uid="ImportTagFilesButton"
-                                AutomationProperties.AutomationId="ImportTagFilesButton"
-                                Click="OnImportTagFiles" />
                         <Button x:Name="TryTagsButton"
                                 x:Uid="TryTagsButton"
                                 AutomationProperties.AutomationId="TryTagsButton"

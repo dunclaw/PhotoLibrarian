@@ -5,6 +5,7 @@ using PhotoLibrarian.Core.Data;
 using PhotoLibrarian.Core.Models;
 using PhotoLibrarian.Core.Services;
 using PhotoLibrarian.ML.Services;
+using PhotoLibrarian.Services;
 using PhotoLibrarian.ViewModels;
 using Xunit;
 
@@ -12,6 +13,91 @@ namespace PhotoLibrarian.Tests;
 
 public sealed class WatchedFolderRemovalTests
 {
+    [Fact]
+    public async Task FirstUse_CancelThenAddIndexFindAndWritePortableManualTag()
+    {
+        await using var library = await Library.CreateAsync();
+        var folders = library.Main.FolderNav;
+        var grid = library.Main.ImageGrid;
+        Assert.Equal(LibraryGridState.Hidden, grid.LibraryState);
+        await folders.LoadWatchedFoldersAsync();
+        Assert.Equal(LibraryGridState.FirstUse, grid.LibraryState);
+
+        await folders.AddFolderAsync(() => Task.FromResult<string?>(null));
+        Assert.Equal(LibraryGridState.FirstUse, grid.LibraryState);
+        Assert.Empty(await library.WatchedFolders.GetAllAsync());
+        Assert.False(folders.IsIndexingAddedFolder);
+
+        await library.Main.Search.SubmitAsync("missing");
+        Assert.Equal(LibraryGridState.NoMatches, grid.LibraryState);
+        await library.Main.Search.SubmitAsync("", clearRefinement: true);
+        Assert.Equal(LibraryGridState.FirstUse, grid.LibraryState);
+
+        Directory.CreateDirectory(library.Photos);
+        var path = Path.Combine(library.Photos, "holiday.jpg");
+        await WicTestImage.CreateAsync(path, 16, 12, jpeg: true);
+        var original = await File.ReadAllBytesAsync(path);
+        var sawIndexing = false;
+        folders.PropertyChanged += (_, _) => sawIndexing |= grid.LibraryState == LibraryGridState.Indexing;
+        await folders.AddFolderAsync(() => Task.FromResult<string?>(library.Photos));
+        await folders.AddedFolderIndexing.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(sawIndexing);
+        Assert.Equal(library.Photos, Assert.Single(await library.WatchedFolders.GetAllAsync()).Path);
+        Assert.Equal(1, await library.Images.GetCountAsync(watchedOnly: true));
+        Assert.Equal(LibraryGridState.SelectFolder, grid.LibraryState);
+        Assert.Equal(original, await File.ReadAllBytesAsync(path));
+        Assert.Equal(path, Assert.Single(Directory.EnumerateFiles(library.Photos)));
+
+        await grid.FilterByFolderAsync(library.Photos);
+        await library.Main.Search.SubmitAsync("holiday");
+        var photo = Assert.Single(grid.Images).Entry;
+        Assert.Equal(path, photo.FilePath);
+        Assert.Equal(LibraryGridState.Hidden, grid.LibraryState);
+
+        var tag = new ImageTag { Tag = "vacation", Source = TagSource.Manual, Confidence = 1 };
+        await TagWriterService.WriteTagsToSidecarAsync(photo.FilePath, [tag.Tag], [tag]);
+        var portableTag = Assert.Single(new MetadataReaderService().ReadPortableTagMetadata(path)!.Tags);
+        Assert.Equal(tag.Tag, portableTag.Tag);
+        Assert.Equal(nameof(TagSource.Manual), portableTag.Source);
+        Assert.Equal(path, Assert.Single(Directory.EnumerateFiles(library.Photos)));
+    }
+
+    [Fact]
+    public async Task EmptyGrid_ClearingQueryAndRefinementPreservesFolderScopeAndLayout()
+    {
+        await using var library = await Library.CreateAsync();
+        await library.WatchAsync(library.Photos);
+        var sibling = Path.Combine(library.Root, "other-folder");
+        await library.WatchAsync(sibling);
+        await library.AddVideoAsync(sibling);
+
+        var grid = library.Main.ImageGrid;
+        await grid.FilterByFolderAsync(library.Photos);
+        Assert.Equal(LibraryGridState.EmptyFolder, grid.LibraryState);
+
+        var photo = await library.AddVideoAsync(library.Photos);
+        grid.GroupBy = GroupByOption.MonthTaken;
+        grid.SortBy = SortByOption.Rating;
+        grid.SortDescending = false;
+        await grid.ApplyRefinementAsync(new ImageRefinementFilter { MediaKind = MediaKindFilter.Photos });
+        await library.Main.Search.SubmitAsync("missing");
+        Assert.Equal(LibraryGridState.NoMatches, grid.LibraryState);
+
+        await library.Main.Search.SubmitAsync("", clearRefinement: true);
+
+        Assert.Equal(photo.Id, Assert.Single(grid.Images).Entry.Id);
+        Assert.Equal(2, (await library.WatchedFolders.GetAllAsync()).Count);
+        Assert.Equal(GroupByOption.MonthTaken, grid.GroupBy);
+        Assert.Equal(SortByOption.Rating, grid.SortBy);
+        Assert.False(grid.SortDescending);
+
+        await grid.FilterByMultipleCriteriaAsync(null, false, null, null, false, null, false, null,
+            colorLabels: ["Red"]);
+        Assert.Equal(LibraryGridState.NoMatches, grid.LibraryState);
+        Assert.False(grid.HasAppliedSearch);
+        Assert.False(grid.Refinement.IsActive);
+    }
+
     [Fact]
     public async Task ColorLabelNavigation_UnionsWithFoldersAndRespectsRefinementAndChanges()
     {
@@ -286,6 +372,7 @@ public sealed class WatchedFolderRemovalTests
         private readonly CacheDatabase _database;
         public ImageRepository Images { get; }
         public TagRepository Tags { get; }
+        public WatchedFolderRepository WatchedFolders => new(_database);
         public MainViewModel Main { get; }
 
         private Library()
@@ -309,7 +396,8 @@ public sealed class WatchedFolderRemovalTests
                     new FaceRecognitionService(), metadata), sessions,
                 new AutoTaggingSettingsStore(Path.Combine(Root, "settings.json")), models,
                 new AutoTagBenchmarkProcessor(models, tagger),
-                new SelectedPhotoAutoTagReviewProcessor(models, tagger), activity);
+                new SelectedPhotoAutoTagReviewProcessor(models, tagger), activity,
+                new GridLayoutSettingsStore(Path.Combine(Root, "grid-layout.json")));
         }
 
         public static async Task<Library> CreateAsync()

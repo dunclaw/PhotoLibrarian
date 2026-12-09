@@ -39,6 +39,8 @@ public sealed partial class PeopleReviewView : UserControl
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+        if (App.ViewModel.PeopleSuggestions is { } setup)
+            setup.PropertyChanged += OnPeopleSetupChanged;
         RefreshDisplay();
         if (_focusInitialControlOnLoad)
         {
@@ -72,6 +74,8 @@ public sealed partial class PeopleReviewView : UserControl
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        if (App.ViewModel.PeopleSuggestions is { } setup)
+            setup.PropertyChanged -= OnPeopleSetupChanged;
         CancelThumbnailLoads();
     }
 
@@ -85,16 +89,18 @@ public sealed partial class PeopleReviewView : UserControl
         {
             DispatcherQueue.TryEnqueue(RefreshDisplay);
         }
-        else if (e.PropertyName == nameof(ViewModel.IsOpen) &&
-                 ViewModel.IsOpen &&
-                 !IsReviewMode)
+        else if (e.PropertyName == nameof(ViewModel.IsOpen))
         {
-            DispatcherQueue.TryEnqueue(async () => await LoadPeopleManagementAsync());
+            RefreshPeopleSetup();
+            if (ViewModel.IsOpen && !IsReviewMode)
+                DispatcherQueue.TryEnqueue(async () => await LoadPeopleManagementAsync());
         }
     }
 
     private bool IsReviewMode => ModeSelector.SelectedItem == ReviewModeItem;
     private bool IsPeopleMode => ModeSelector.SelectedItem == PeopleModeItem;
+
+    internal void ShowReviewMode() => ModeSelector.SelectedItem = ReviewModeItem;
 
     private async void OnModeSelectionChanged(
         SelectorBar sender,
@@ -109,7 +115,8 @@ public sealed partial class PeopleReviewView : UserControl
         ExcludedFooter.Visibility = ExcludedPanel.Visibility;
         ClearContextPreview();
 
-        if (!IsLoaded) return;
+        RefreshPeopleSetup();
+        if (!IsLoaded || !ViewModel.IsOpen) return;
 
         if (IsReviewMode)
         {
@@ -137,6 +144,7 @@ public sealed partial class PeopleReviewView : UserControl
 
     private void RefreshDisplay()
     {
+        RefreshPeopleSetup();
         ModeSelector.IsEnabled = !ViewModel.IsBusy;
         GroupList.SelectedItem = ViewModel.SelectedGroup;
         PeopleList.SelectedItem = ViewModel.SelectedPerson;
@@ -157,9 +165,6 @@ public sealed partial class PeopleReviewView : UserControl
             ClearContextPreview();
         }
 
-        ReviewEmptyState.Visibility = ViewModel.Groups.Count == 0 && !ViewModel.IsBusy
-            ? Visibility.Visible
-            : Visibility.Collapsed;
         PeopleEmptyState.Visibility =
             (ViewModel.People.Count == 0 ||
              ViewModel.SelectedPerson?.Faces.Count == 0) &&

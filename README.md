@@ -90,7 +90,7 @@ msbuild PhotoLibrarian.slnx /restore /m /p:Configuration=Release /p:Platform=x64
 
 Use a Visual Studio Developer PowerShell (the solution contains native VC projects, so `dotnet build` is not enough). See [docs/BUILD.md](docs/BUILD.md) for prerequisites, native dependencies and CI/Store packaging.
 
-On first run, click the gear icon → **Manage folders** and add the folders to index. Automatic tagging is off by default; see [docs/MODELS-AND-TAGGING.md](docs/MODELS-AND-TAGGING.md).
+On first run, choose **Add existing folder** in the photo grid to index photos where they are, without moving or copying them. To preview and copy selected files instead, choose **Import from camera or card**. After indexing, search or browse for a photo and add a tag in the information pane. Manual tags don't need a model; automatic tagging is off by default. See [First run and tagging](docs/MODELS-AND-TAGGING.md#first-run).
 
 ---
 

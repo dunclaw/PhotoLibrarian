@@ -5,6 +5,7 @@ using PhotoLibrarian.Core.Services;
 using PhotoLibrarian.ML.Services;
 using PhotoLibrarian.Services;
 using PhotoLibrarian.ViewModels;
+using System.Net;
 using Xunit;
 
 namespace PhotoLibrarian.Tests;
@@ -19,7 +20,9 @@ public sealed class AutoTaggingSettingsStoreTests
         {
             using var db = new CacheDatabase(Path.Combine(root, "cache.db"));
             using var sessions = new OnnxSessionManager(Path.Combine(root, "models"));
-            var models = new AutoTagModelManager(sessions);
+            var host = new UnavailableModelHost();
+            using var client = new HttpClient(host);
+            var models = new AutoTagModelManager(sessions, httpClient: client);
             var store = new AutoTaggingSettingsStore(Path.Combine(root, "tagging.json"));
             var mapStore = new MapSettingsStore(Path.Combine(root, "map.json"));
             var benchmark = new AutoTagBenchmarkProcessor(models, new AutoTaggingService(sessions, models));
@@ -37,12 +40,23 @@ public sealed class AutoTaggingSettingsStoreTests
             Assert.False(await settings.VerifySelectedModelAssetsAsync());
             Assert.Equal(AutoTagAssetAvailability.Missing, settings.VerifiedModelAssets);
             Assert.False(settings.CanEnableBackgroundTagging);
+            Assert.Empty(host.Requests);
+            Assert.True(settings.ShouldOfferHostedDownloadForSelection);
+            Assert.Contains(models.DefaultDirectory, settings.ModelDownloadDisclosure, StringComparison.Ordinal);
+            Assert.False(await settings.GetLatestModelAsync());
+            Assert.Equal(profile.ManifestUri, Assert.Single(host.Requests));
+            Assert.False(store.Load().IsEnabled);
+            Assert.False(store.Load().IsProfileApproved);
 
             Directory.CreateDirectory(Path.GetDirectoryName(modelPath)!);
             File.WriteAllText(modelPath, "stub model");
             File.WriteAllText(labelsPath, "stub labels");
             settings.RefreshModelAssetsForSelectedReview();
+            Assert.False(settings.ShouldOfferHostedDownloadForSelection);
+            Assert.False(await settings.VerifySelectedModelAssetsAsync());
+            Assert.True(settings.ShouldOfferHostedDownloadForSelection);
             settings.VerifiedModelAssets = AutoTagAssetAvailability.Ready; // Stand in for a verified pinned bundle.
+            Assert.False(settings.ShouldOfferHostedDownloadForSelection);
             Assert.False(settings.CurrentAutoTaggingSettings.IsEnabled);
 
             var published = new List<bool>();
@@ -57,11 +71,24 @@ public sealed class AutoTaggingSettingsStoreTests
             File.Delete(modelPath);
             var restarted = OpenSettings();
             Assert.True(restarted.IsAutoTaggingEnabled);
+            var overrideFolder = Path.Combine(root, "model-override");
+            restarted.SetModelDirectory(overrideFolder);
+            Assert.Contains(overrideFolder, restarted.ModelDownloadDisclosure, StringComparison.Ordinal);
+            Assert.False(await restarted.GetLatestModelAsync());
+            Assert.Equal([profile.ManifestUri, profile.ManifestUri], host.Requests);
+            Assert.Equal(overrideFolder, store.Load().ModelDirectory);
+            Assert.True(store.Load().CanRun);
             restarted.IsAutoTaggingEnabled = false;
             var disabled = OpenSettings();
             Assert.False(disabled.IsAutoTaggingEnabled);
             Assert.True(disabled.CurrentAutoTaggingSettings.IsProfileApproved);
             Assert.Equal([false, true], published);
+
+            disabled.SelectProfile(AutoTagModelCatalog.MobileNetV2ProfileId);
+            Assert.True(disabled.SupportsLegacyModelDownload);
+            Assert.False(disabled.ShouldOfferHostedDownloadForSelection);
+            Assert.False(await disabled.GetLatestModelAsync());
+            Assert.Equal(2, host.Requests.Count);
         }
         finally
         {
@@ -301,5 +328,17 @@ public sealed class AutoTaggingSettingsStoreTests
         File.Delete(settingsPath);
         File.Delete(settingsPath + ".bak");
         File.Delete(settingsPath + ".tmp");
+    }
+
+    private sealed class UnavailableModelHost : HttpMessageHandler
+    {
+        internal List<Uri?> Requests { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request.RequestUri);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        }
     }
 }

@@ -1,8 +1,9 @@
 # Release website
 
 The lightweight product/download page is `website\index.html`; the dedicated
-privacy policy is `website\privacy.html`. Both are plain static pages with no
-JavaScript, cookies, or analytics. The policy describes local photo processing,
+privacy policy is `website\privacy.html`. Both link to the Help home at
+`help/index.html`. The site uses plain HTML and CSS with no JavaScript,
+cookies, or analytics. The policy describes local photo processing,
 optional model downloads, user-initiated maps/sharing, and web hosting. Review
 its contact and service details before using its URL in the Store listing.
 
@@ -90,4 +91,21 @@ On Windows with PowerShell 7 or Windows PowerShell, run:
 .\website\Test-ReleaseSite.ps1
 ```
 
-The page is plain HTML and CSS and has no package install or build step.
+The check includes the Help routes, internal links and fragments, and the
+existing product and privacy contract. There is no package install or build step.
+
+## Help routes
+
+Paths below are relative to the release site root. Keep the paths and heading
+IDs stable for future app Help links. Verify the deployed URLs before linking
+to them from the app; the static pages do not change in-app Help or F1.
+
+| Guide | Path | Section anchors |
+| --- | --- | --- |
+| Help home | `help/index.html` | `#help-topics` |
+| Add or import | `help/add-or-import.html` | `#add-folder`, `#import-camera-card` |
+| Find and organize | `help/find-and-organize.html` | `#search`, `#organize` |
+| People and suggested tags | `help/people-and-tags.html` | `#people`, `#suggested-tags`, `#offline-setup` |
+| Edit photos | `help/edit-photos.html` | `#what-edits-save`, `#undo-revert` |
+| Export, share, or print | `help/export-share-print.html` | `#export`, `#share`, `#print` |
+| Move, back up, or recover | `help/move-back-up-recover.html` | `#move-back-up`, `#recover-missing-files`, `#index-backup` |

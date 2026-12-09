@@ -29,7 +29,7 @@ public sealed class RecognitionPipelineTests : IDisposable
         var decoder = new CountingDecoder();
         var provider = new FakeAutoTagModelProvider { Availability = AutoTagAssetAvailability.Missing };
         var pipeline = CreatePipeline(faces, tags, detector, new FakeEmbedder([]),
-            tagger, decoder, new CountingActivityGate(), provider);
+            tagger, decoder, new CountingActivityGate(), tagModels: provider);
         var request = CreateRequest();
         var token = TestContext.Current.CancellationToken;
         var completions = new List<RecognitionProgressEventArgs>();
@@ -40,6 +40,7 @@ public sealed class RecognitionPipelineTests : IDisposable
         };
 
         var paused = await pipeline.ProcessLibraryAsync(request, token);
+        Assert.Equal(FaceScanOutcome.Complete, paused.FaceOutcome);
         Assert.Equal(AutoTagAssetAvailability.Missing, paused.TagAssets);
         Assert.Equal(paused.TagAssets, Assert.Single(completions).TagAssets);
         Assert.Equal([sharedImage.FilePath], detector.CalledPaths);
@@ -416,6 +417,75 @@ public sealed class RecognitionPipelineTests : IDisposable
     }
 
     [Fact]
+    public async Task ProcessLibraryAsync_SkipsUnapprovedOrUnavailableFacesWithoutBlockingTags()
+    {
+        var image = CreateImage(1);
+        var faces = new FakeFaceStore([image]);
+        var tags = new FakeTagStore([image]);
+        var decoder = new CountingDecoder();
+        var tagModels = new FakeAutoTagModelProvider();
+        var pipeline = CreatePipeline(faces, tags, new FakeDetector([CreateFace()]),
+            new FakeEmbedder([]), new FakeTagger([new TagPrediction("beach", 0.9f)]),
+            decoder, new CountingActivityGate(),
+            new LocalFaceModelProvider(Path.Combine(_directory, "no-model-files"), FaceModelCatalog.All),
+            tagModels);
+        RecognitionProgressEventArgs? completion = null;
+        pipeline.Progress += (_, update) =>
+        {
+            if (update.IsComplete)
+                completion = update;
+        };
+        var token = TestContext.Current.CancellationToken;
+        var request = CreateRequest() with
+        {
+            WatchedFolders = [new WatchedFolder { Path = _directory, IncludeSubfolders = true }]
+        };
+
+        var optedOut = await pipeline.ProcessLibraryAsync(request with { IsFaceDetectionEnabled = false }, token);
+        Assert.Equal(FaceScanOutcome.NotRequested, optedOut.FaceOutcome);
+        Assert.Single(tags.Saved);
+
+        var unavailable = await pipeline.ProcessLibraryAsync(request, token);
+        Assert.Equal(FaceScanOutcome.ModelsUnavailable, unavailable.FaceOutcome);
+        Assert.Equal(2, tags.Saved.Count);
+        Assert.Equal([false, false], decoder.SharedPixelRequests);
+        Assert.Empty(faces.Saved);
+
+        tagModels.Availability = AutoTagAssetAvailability.Invalid;
+        var bothUnavailable = await pipeline.ProcessLibraryAsync(request, token);
+
+        Assert.Equal(0, bothUnavailable.Processed);
+        Assert.NotNull(completion);
+        Assert.Equal(FaceScanOutcome.ModelsUnavailable, bothUnavailable.FaceOutcome);
+        Assert.Equal(AutoTagAssetAvailability.Invalid, bothUnavailable.TagAssets);
+        Assert.Equal(bothUnavailable.FaceOutcome, completion.FaceOutcome);
+        Assert.Equal(bothUnavailable.TagAssets, completion.TagAssets);
+        Assert.Equal(2, decoder.DecodeCount);
+        Assert.Equal(2, tags.Saved.Count);
+        Assert.Empty(faces.Saved);
+    }
+
+    [Fact]
+    public async Task ProcessLibraryAsync_FailedFaceSetupDoesNotBlockTags()
+    {
+        var photo = CreateImage(1);
+        var faces = new FakeFaceStore([photo]);
+        var tags = new FakeTagStore([photo]);
+        var detector = new FakeDetector([]);
+        var tagger = new FakeTagger([new TagPrediction("beach", 0.9f)]);
+        var pipeline = CreatePipeline(faces, tags, detector, new FakeEmbedder([]), tagger,
+            new CountingDecoder(), new CountingActivityGate(),
+            new FakeFaceModelProvider(new IOException("Face assets cannot be read.")));
+
+        var result = await pipeline.ProcessLibraryAsync(CreateRequest(), TestContext.Current.CancellationToken);
+
+        Assert.Equal(FaceScanOutcome.Failed, result.FaceOutcome);
+        Assert.Equal(AutoTagAssetAvailability.Ready, result.TagAssets);
+        Assert.Empty(detector.CalledPaths);
+        Assert.Single(tags.Saved);
+    }
+
+    [Fact]
     public async Task ProcessLibraryAsync_DecodesEachPhotoOnceAndSharesItAcrossStages()
     {
         var image = CreateImage(1);
@@ -440,6 +510,7 @@ public sealed class RecognitionPipelineTests : IDisposable
         Assert.Equal(1, decoder.DecodeCount);
         Assert.Equal(1, result.Processed);
         Assert.Equal(0, result.Failed);
+        Assert.Equal(FaceScanOutcome.Complete, result.FaceOutcome);
         Assert.Single(faceStore.Saved);
         Assert.Single(tagStore.Saved);
         // Both stages ran against the very same decode.
@@ -622,6 +693,7 @@ public sealed class RecognitionPipelineTests : IDisposable
 
         Assert.Equal(2, result.Processed);
         Assert.Equal(1, result.Failed);
+        Assert.Equal(FaceScanOutcome.Failed, result.FaceOutcome);
         Assert.Single(errors);
         // The failed face stage did not stop tagging for the same photo,
         // and the next photo still ran both stages.
@@ -670,14 +742,15 @@ public sealed class RecognitionPipelineTests : IDisposable
         IAutoTagger tagger,
         IImageDecoder decoder,
         IBackgroundActivityGate gate,
-        IAutoTagModelProvider? provider = null) =>
+        IFaceModelProvider? faceModels = null,
+        IAutoTagModelProvider? tagModels = null) =>
         new(
             faceStore,
             tagStore,
-            new FakeFaceModelProvider(),
+            faceModels ?? new FakeFaceModelProvider(),
             detector,
             embedder,
-            provider ?? new FakeAutoTagModelProvider(),
+            tagModels ?? new FakeAutoTagModelProvider(),
             tagger,
             gate,
             decoder);
@@ -821,8 +894,11 @@ public sealed class RecognitionPipelineTests : IDisposable
             Task.CompletedTask;
     }
 
-    private sealed class FakeFaceModelProvider : IFaceModelProvider
+    private sealed class FakeFaceModelProvider(Exception? failure = null) : IFaceModelProvider
     {
+        public Task<bool> AreModelsReadyAsync(CancellationToken cancellationToken = default) =>
+            failure is null ? Task.FromResult(true) : Task.FromException<bool>(failure);
+
         public Task EnsureModelsAsync(CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
     }

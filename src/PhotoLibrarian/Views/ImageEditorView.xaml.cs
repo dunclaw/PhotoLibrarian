@@ -19,9 +19,8 @@ using Windows.Graphics.DirectX;
 namespace PhotoLibrarian.Views;
 
 /// <summary>
-/// Image editor view with Win2D GPU-accelerated effect pipeline. The preview and the save path
-/// share the same effect graph (see <see cref="EditEffectGraph"/>), and saving bakes the result
-/// into the file on disk via <see cref="ImageEditRenderer"/>.
+/// Image editor view with Win2D preview. Pixel saves use the same effect graph as the preview;
+/// recipe saves leave the source pixels alone.
 /// </summary>
 public sealed partial class ImageEditorView : UserControl
 {
@@ -89,17 +88,21 @@ public sealed partial class ImageEditorView : UserControl
 
     public void SetHistoryAvailability(bool canUndo, bool canRedo, string undoLabel, string redoLabel)
     {
+        var preview = ViewModel?.HasPreviewHistory == true;
+        var help = ResourceStrings.Get(preview ? "EditorPreviewHistoryHelp" : "EditorSessionHistoryHelp");
         foreach (var button in new[] { UndoBtn, RetouchUndoBtn })
         {
             button.IsEnabled = canUndo;
             AutomationProperties.SetName(button, undoLabel);
-            ToolTipService.SetToolTip(button, $"{undoLabel} (Ctrl+Z)\n{AutomationProperties.GetHelpText(button)}");
+            AutomationProperties.SetHelpText(button, help);
+            ToolTipService.SetToolTip(button, $"{undoLabel} (Ctrl+Z)\n{help}");
         }
         foreach (var button in new[] { RedoBtn, RetouchRedoBtn })
         {
             button.IsEnabled = canRedo;
             AutomationProperties.SetName(button, redoLabel);
-            ToolTipService.SetToolTip(button, $"{redoLabel} (Ctrl+Y or Ctrl+Shift+Z)\n{AutomationProperties.GetHelpText(button)}");
+            AutomationProperties.SetHelpText(button, help);
+            ToolTipService.SetToolTip(button, $"{redoLabel} (Ctrl+Y or Ctrl+Shift+Z)\n{help}");
         }
     }
 
@@ -320,6 +323,7 @@ public sealed partial class ImageEditorView : UserControl
     {
         InvalidatePreviewAnalysis();
         CancelRetouchGesture();
+        UpdateSaveAction();
         SyncSlidersFromViewModel();
         SyncCurveControls();
         if (ViewModel?.IsRawPreview == true)
@@ -345,7 +349,8 @@ public sealed partial class ImageEditorView : UserControl
         AdjustmentsPanel.Visibility = fullWidthRetouch ? Visibility.Collapsed : Visibility.Visible;
         RetouchHistoryTools.Visibility = fullWidthRetouch ? Visibility.Visible : Visibility.Collapsed;
         SaveBtn.IsEnabled = ViewModel?.CanSavePixels == true && _sourceBitmap is not null;
-        ToolTipService.SetToolTip(SaveBtn, isRaw ? ViewModel!.SaveDisabledReason : "Save edits");
+        SaveBtn.Visibility = isRaw ? Visibility.Collapsed : Visibility.Visible;
+        UpdateSaveAction();
         RawPreviewPanel.Visibility = isRaw ? Visibility.Visible : Visibility.Collapsed;
         RasterAdjustmentsPanel.Visibility = isRaw ? Visibility.Collapsed : Visibility.Visible;
         VignettePanel.Visibility = ViewModel?.ImagePath is { } vignettePath &&
@@ -374,6 +379,30 @@ public sealed partial class ImageEditorView : UserControl
             : "Clipping is available for JPEG, PNG, TIFF, BMP and supported RAW development previews.");
         UpdateBrushCursor();
         if (_brushPosition is not null) EditCanvas.Invalidate();
+    }
+
+    private void UpdateSaveAction()
+    {
+        if (ViewModel?.IsRawPreview == true) return;
+        var (action, description) = GetSaveText(ViewModel);
+        SaveBtn.Content = action;
+        ToolTipService.SetToolTip(SaveBtn, description);
+        AutomationProperties.SetHelpText(SaveBtn, description);
+    }
+
+    internal static (string Action, string Description) GetSaveText(ImageEditorViewModel? editor)
+    {
+        var (actionKey, descriptionKey) = editor?.SaveOutcome switch
+        {
+            EditorSaveOutcome.RewritePixels => ("EditorRewritePhoto", "EditorRewritePhotoNote"),
+            EditorSaveOutcome.KeepRecipe => ("EditorKeepRecipe",
+                editor?.ImagePath is { } path && ImageEditService.SupportsEmbeddedRecipe(path)
+                    ? "EditorEmbeddedRecipeNote" : "EditorSidecarRecipeNote"),
+            EditorSaveOutcome.ClearRecipe => ("EditorClearRecipe", "EditorClearRecipeNote"),
+            EditorSaveOutcome.KeepRawRecipe => ("EditorKeepRecipe", "EditorRawRecipeNote/Text"),
+            _ => ("EditorSaveChanges", "EditorNoFileChanges")
+        };
+        return (ResourceStrings.Get(actionKey), ResourceStrings.Get(descriptionKey));
     }
 
     private void OnCanvasCreateResources(CanvasControl sender, CanvasCreateResourcesEventArgs args)
@@ -1322,9 +1351,9 @@ public sealed partial class ImageEditorView : UserControl
         try
         {
             if (await ViewModel.KeepRawPreviewRecipeAsync())
-                SetStatus("RAW preview recipe kept in XMP sidecar; original unchanged.");
+                SetStatus(ResourceStrings.Get("EditorRawRecipeKept"));
         }
-        catch (Exception ex) { SetStatus($"Unable to keep RAW recipe: {ex.Message}"); }
+        catch (Exception ex) { SetStatus(ResourceStrings.Format("EditorKeepRecipeFailed", ex.Message)); }
     }
 
     private void OnAdvancedSharpeningChanged(object sender, RoutedEventArgs e)
@@ -1377,7 +1406,7 @@ public sealed partial class ImageEditorView : UserControl
             }
             catch (Exception ex)
             {
-                SetStatus($"Revert failed: {ex.Message}");
+                SetStatus(ResourceStrings.Format("EditorRestoreOriginalFailed", ex.Message));
             }
             finally
             {
@@ -1398,12 +1427,12 @@ public sealed partial class ImageEditorView : UserControl
 
         if (!ViewModel.HasChanges)
         {
-            SetStatus("No adjustments to save");
+            SetStatus(ResourceStrings.Get("EditorNoFileChanges"));
             return;
         }
 
         SaveBtn.IsEnabled = false;
-        SetStatus("Saving adjustments…");
+        SetStatus(ResourceStrings.Get("EditorSavingChanges"));
         try
         {
             var saved = await ViewModel.SaveAsync(RenderForSaveAsync);
@@ -1416,7 +1445,7 @@ public sealed partial class ImageEditorView : UserControl
         }
         catch (Exception ex)
         {
-            SetStatus($"Save failed: {ex.Message}");
+            SetStatus(ResourceStrings.Format("EditorSaveFailed", ex.Message));
             await LoadImageAsync(ViewModel.ImagePath);
         }
         finally
@@ -1441,18 +1470,16 @@ public sealed partial class ImageEditorView : UserControl
 
     private async Task<PendingEditDecision> ConfirmPendingEditsAsync()
     {
-        var isRaw = ViewModel?.IsRawPreview == true;
+        var (action, description) = GetSaveText(ViewModel);
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
             RequestedTheme = ActualTheme,
-            Title = isRaw ? "Keep RAW preview changes?" : "Save changes?",
-            Content = isRaw
-                ? "Keep the preview recipe in the photo's XMP sidecar before leaving? The RAW original will not be changed."
-                : "Save your adjustments before leaving this photo?",
-            PrimaryButtonText = isRaw ? "Keep recipe" : "Save",
-            SecondaryButtonText = "Discard",
-            CloseButtonText = "Cancel",
+            Title = ResourceStrings.Get("EditorPendingChanges"),
+            Content = new TextBlock { Text = description, TextWrapping = TextWrapping.Wrap },
+            PrimaryButtonText = action,
+            SecondaryButtonText = ResourceStrings.Get("EditorDiscardChanges"),
+            CloseButtonText = ResourceStrings.Get("EditorCancelChanges"),
             DefaultButton = ContentDialogButton.Primary
         };
         return (await dialog.ShowAsync()) switch
@@ -1516,7 +1543,7 @@ public sealed partial class ImageEditorView : UserControl
     private void OnCancelRawExport(object sender, RoutedEventArgs e)
     {
         ViewModel?.CancelRawExport();
-        RawPreviewStatus.Text = "Cancelling export; private staging files will be removed.";
+        RawPreviewStatus.Text = ResourceStrings.Get("RawExportCopyCancelling");
     }
 
     private async void OnExportRaw(object sender, RoutedEventArgs e)
@@ -1535,34 +1562,35 @@ public sealed partial class ImageEditorView : UserControl
             if (vm.ImagePath != sourcePath || !vm.CanExportRawDerivative) return;
             _previewRequest?.Cancel();
             _exportingRaw = true;
-            RawPreviewStatus.Text = "Exporting full-resolution SDR development and keeping the source recipe...";
+            RawPreviewStatus.Text = ResourceStrings.Get("RawExportCopyProgress");
             UpdateHistoryControls();
             var result = await vm.ExportRawDerivativeAsync(dialog.OutputFolder, dialog.Format, _rawPreview.RenderAsync);
-            RawPreviewStatus.Text = $"Exported {result.FilePath} ({result.Width} x {result.Height}). RAW unchanged; recipe kept.";
+            RawPreviewStatus.Text = ResourceStrings.Format(
+                "RawExportCopyDone", result.FilePath, result.Width, result.Height);
             SetStatus(RawPreviewStatus.Text);
             if (App.ViewModel is { } main)
             {
                 try
                 {
-                    await main.IndexRawDerivativeAsync(result.FilePath);
+                    await main.IndexDerivativeAsync(result.FilePath);
                 }
                 catch (Exception ex)
                 {
                     System.Diagnostics.Debug.WriteLine($"[RAW EXPORT INDEX] {ex}");
-                    RawPreviewStatus.Text = $"Export saved at {result.FilePath}, but library refresh failed: {ex.Message}. Refresh the destination folder.";
+                    RawPreviewStatus.Text = ResourceStrings.Format("RawExportCopyIndexFailed", result.FilePath, ex.Message);
                     SetStatus(RawPreviewStatus.Text);
                 }
             }
         }
         catch (OperationCanceledException)
         {
-            RawPreviewStatus.Text = "Export cancelled. No derivative was published; RAW original unchanged.";
+            RawPreviewStatus.Text = ResourceStrings.Get("RawExportCopyCancelled");
             SetStatus(RawPreviewStatus.Text);
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[RAW EXPORT] {ex}");
-            RawPreviewStatus.Text = $"Export failed: {ex.Message}. RAW unchanged. Check folder permissions/free space and the source XMP, then retry.";
+            RawPreviewStatus.Text = ResourceStrings.Format("RawExportCopyFailed", ex.Message);
             SetStatus(RawPreviewStatus.Text);
         }
         finally

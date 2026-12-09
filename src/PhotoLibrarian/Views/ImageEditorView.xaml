@@ -106,11 +106,9 @@
                             </MenuFlyout>
                         </Button.Flyout>
                     </Button>
-                    <Button x:Name="SaveBtn" Click="OnSave" ToolTipService.ToolTip="Save edits"
+                    <Button x:Name="SaveBtn" Click="OnSave" Padding="8,4"
                             Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="Save edits" AutomationProperties.AutomationId="EditorSave">
-                        <FontIcon Glyph="&#xE74E;" Style="{StaticResource ToolbarIconStyle}" />
-                    </Button>
+                            AutomationProperties.AutomationId="EditorSave" />
                     <Button x:Name="CloseBtn" Click="OnClose" ToolTipService.ToolTip="Close editor"
                             Style="{StaticResource ToolbarIconButtonStyle}"
                             AutomationProperties.Name="Close editor" AutomationProperties.AutomationId="EditorClose">
@@ -207,10 +205,8 @@
                 <!-- Quick actions -->
                 <StackPanel Orientation="Horizontal" Spacing="4">
                     <Button x:Name="AutoBtn" Content="Auto" Click="OnAutoEnhance" Padding="8,4" />
-                    <Button x:Name="ResetBtn" Content="Reset" Click="OnReset" Padding="8,4"
+                    <Button x:Name="ResetBtn" x:Uid="EditorResetPreview" Click="OnReset" Padding="8,4"
                             AutomationProperties.AutomationId="EditorReset" />
-                    <Button x:Name="RevertBtn" Content="Revert" Click="OnRevert" Padding="8,4"
-                            Visibility="Collapsed" />
                     <Button x:Name="UndoBtn" x:Uid="RibbonUndoButton" Click="OnUndoClick"
                             Style="{StaticResource ToolbarIconButtonStyle}"
                             IsEnabled="False" AutomationProperties.AutomationId="EditorUndo">
@@ -222,6 +218,8 @@
                         <FontIcon Glyph="&#xE7A6;" Style="{StaticResource ToolbarIconStyle}" />
                     </Button>
                 </StackPanel>
+                <Button x:Name="RevertBtn" x:Uid="EditorRestoreOriginal" Click="OnRevert" Padding="8,4"
+                        Visibility="Collapsed" AutomationProperties.AutomationId="EditorRestoreOriginal" />
 
                 <StackPanel x:Name="RawPreviewPanel" Spacing="12" Visibility="Collapsed">
                     <TextBlock Text="Before/after comparison is not available for RAW development."
@@ -247,11 +245,11 @@
                             Minimum="1" Maximum="16" StepFrequency="0.1" SmallChange="0.1"
                             ToolTipService.ToolTip="Scene-linear luminance mapped to SDR white after exposure. Higher values retain more unsaturated highlight range."
                             Value="4" ValueChanged="OnRawSliderChanged" />
-                    <Button x:Name="KeepRecipeBtn" Content="Keep preview recipe" Click="OnKeepRawRecipe"
-                            AutomationProperties.Name="Keep RAW preview recipe in an XMP sidecar"
+                    <TextBlock x:Uid="EditorRawRecipeNote" TextWrapping="Wrap"
+                               Style="{StaticResource CaptionTextBlockStyle}" />
+                    <Button x:Name="KeepRecipeBtn" x:Uid="EditorKeepRawRecipe" Click="OnKeepRawRecipe"
                             AutomationProperties.AutomationId="EditorKeepRawRecipe" />
-                    <Button x:Name="ExportRawBtn" Content="Export SDR derivative..." Click="OnExportRaw"
-                            AutomationProperties.Name="Export RAW development as a separate SDR JPEG or PNG"
+                    <Button x:Name="ExportRawBtn" x:Uid="EditorExportRawCopy" Click="OnExportRaw"
                             AutomationProperties.AutomationId="EditorExportRawDerivative" />
                     <Button x:Name="CancelRawExportBtn" Content="Cancel export" Click="OnCancelRawExport"
                             Visibility="Collapsed" AutomationProperties.Name="Cancel RAW derivative export"

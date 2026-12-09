@@ -64,7 +64,6 @@ public sealed partial class MetadataPanel
         if (!TryTagsButton.Focus(FocusState.Programmatic) &&
             !VerifyTagFilesButton.Focus(FocusState.Programmatic) &&
             !DownloadTagFilesButton.Focus(FocusState.Programmatic) &&
-            !ImportTagFilesButton.Focus(FocusState.Programmatic) &&
             !CancelTagSetupButton.Focus(FocusState.Programmatic))
             TagManuallyButton.Focus(FocusState.Programmatic);
     }
@@ -100,9 +99,8 @@ public sealed partial class MetadataPanel
         var ready = settings.VerifiedModelAssets == AutoTagAssetAvailability.Ready;
         var canPrepare = supported && settings.CanPrepareModel;
         var busy = supported && settings.IsModelSetupBusy;
-        var canVerify = settings.ModelAssetsOnDisk == AutoTagDownloadState.Downloaded;
-        var canDownload = supported && settings.SupportsModelDownload && !ready;
-        var canImport = supported && settings.SupportsModelImport && !ready;
+        var canDownload = supported && settings.ShouldOfferHostedDownloadForSelection;
+        var canVerify = settings.ModelAssetsOnDisk == AutoTagDownloadState.Downloaded && !canDownload;
 
         SuggestTagsSetup.Visibility = Visibility.Visible;
         SuggestTagsSetupText.Text = !supported
@@ -110,15 +108,12 @@ public sealed partial class MetadataPanel
             : ResourceStrings.Format("TagModelSetupIntro", settings.SelectedProfile.DisplayName);
         if (canDownload)
             SuggestTagsSetupText.Text += "\n\n" + settings.ModelDownloadDisclosure;
-        else if (canImport)
-            SuggestTagsSetupText.Text += "\n\n" + settings.ModelImportMessage;
+        else if (supported && !ready && !canVerify)
+            SuggestTagsSetupText.Text += "\n\n" + ResourceStrings.Get("TagModelAdvancedSetupHint");
 
         VerifyTagFilesButton.Visibility = canPrepare && canVerify && !ready
             ? Visibility.Visible : Visibility.Collapsed;
         DownloadTagFilesButton.Visibility = canPrepare && canDownload
-            ? Visibility.Visible : Visibility.Collapsed;
-        DownloadTagFilesButton.Content = settings.ModelDownloadActionText;
-        ImportTagFilesButton.Visibility = canPrepare && canImport
             ? Visibility.Visible : Visibility.Collapsed;
         TryTagsButton.Visibility = supported && ready && !busy
             ? Visibility.Visible : Visibility.Collapsed;
@@ -136,7 +131,8 @@ public sealed partial class MetadataPanel
 
         SuggestTagsSetupStatus.Text = message;
         var progressStep = settings.IsModelDownloadRunning ? (int)settings.ModelDownloadProgress / 10 : -1;
-        if (progressStep < 0 || _announcedSetupProgress != progressStep || settings.ModelImportHasError)
+        if (!settings.IsOpen &&
+            (progressStep < 0 || _announcedSetupProgress != progressStep || settings.ModelImportHasError))
         {
             _announcedSetupProgress = progressStep;
             var peer = FrameworkElementAutomationPeer.FromElement(SuggestTagsSetupStatus) ??
@@ -153,24 +149,10 @@ public sealed partial class MetadataPanel
 
     private async void OnDownloadTagFiles(object sender, RoutedEventArgs e)
     {
-        if (TagSetupSelectionIsCurrent())
-            await RunTagSetupOperationAsync(App.ViewModel.Settings.DownloadSelectedModelAssetsAsync());
-    }
-
-    private async void OnImportTagFiles(object sender, RoutedEventArgs e)
-    {
-        if (!TagSetupSelectionIsCurrent())
-            return;
-
-        var selection = _tagSetupSelection;
         var settings = App.ViewModel.Settings;
-        var profileId = settings.SelectedProfileId;
-        var directory = settings.ModelDirectory;
-        var folder = await App.FolderPickerService.PickFolderAsync(
-            Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary);
-        if (folder is not null && _tagSetupSelection == selection && TagSetupSelectionIsCurrent() &&
-            settings.SelectedProfileId == profileId && settings.ModelDirectory == directory)
-            await RunTagSetupOperationAsync(settings.ImportSelectedModelAssetsAsync(folder.Path));
+        if (TagSetupSelectionIsCurrent() && settings.CurrentAutoTaggingSettings.CanTryOnSelection &&
+            settings.ShouldOfferHostedDownloadForSelection)
+            await RunTagSetupOperationAsync(settings.GetLatestModelAsync());
     }
 
     private async Task RunTagSetupOperationAsync(Task operation)

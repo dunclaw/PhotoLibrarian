@@ -26,7 +26,6 @@ public partial class SettingsViewModel : ObservableObject
     private bool _isInitializing;
     private bool _stoppingIndexMaintenance;
     private bool _checkingIndexBackup;
-    private bool _lastModelDownloadFailed;
     private CancellationTokenSource? _modelSetupCancellation;
 
     [ObservableProperty]
@@ -142,18 +141,18 @@ public partial class SettingsViewModel : ObservableObject
         SelectedProfile.CanBeApproved && IsSelectedProfileApproved &&
         ModelAssetsOnDisk == AutoTagDownloadState.Downloaded &&
         VerifiedModelAssets is null or AutoTagAssetAvailability.Ready;
-    internal bool SupportsModelDownload => SelectedProfile.ManifestUri is not null ||
-        !SelectedProfile.RequiresLocalImport;
+    internal bool SupportsHostedModelDownload => SelectedProfile.ManifestUri is not null;
+    internal bool SupportsLegacyModelDownload => !SupportsHostedModelDownload && !SelectedProfile.RequiresLocalImport;
     internal bool SupportsModelImport => SelectedProfile.RequiresLocalImport ||
         SelectedProfile.ManifestUri is not null;
 
     internal string ModelDownloadDisclosure => ResourceStrings.Format(
-        "TagModelDownloadDisclosure", ModelDownloadSize, ModelDirectory);
+        "TagModelDownloadDisclosure", SelectedProfile.DisplayName, ModelDownloadSize, ModelDirectory);
 
-    internal string ModelDownloadActionText => ResourceStrings.Get(
-        _lastModelDownloadFailed ? "TagModelRetryDownload" :
-        ModelAssetsOnDisk == AutoTagDownloadState.PartiallyDownloaded
-            ? "TagModelResumeDownload" : "TagModelDownload");
+    internal bool ShouldOfferHostedDownloadForSelection => SupportsHostedModelDownload &&
+        VerifiedModelAssets != AutoTagAssetAvailability.Ready &&
+        (ModelAssetsOnDisk != AutoTagDownloadState.Downloaded ||
+            VerifiedModelAssets == AutoTagAssetAvailability.Invalid);
 
     [ObservableProperty]
     public partial double ModelDownloadProgress { get; set; }
@@ -704,9 +703,13 @@ public partial class SettingsViewModel : ObservableObject
         }
     }
 
-    public async Task<bool> DownloadSelectedModelAssetsAsync()
+    internal Task<bool> GetLatestModelAsync() => DownloadSelectedModelAssetsAsync(SupportsHostedModelDownload);
+
+    internal Task<bool> DownloadLegacyModelAssetsAsync() => DownloadSelectedModelAssetsAsync(SupportsLegacyModelDownload);
+
+    private async Task<bool> DownloadSelectedModelAssetsAsync(bool supported)
     {
-        if (!CanPrepareModel || !SupportsModelDownload)
+        if (!CanPrepareModel || !supported)
         {
             return false;
         }
@@ -715,7 +718,6 @@ public partial class SettingsViewModel : ObservableObject
         _modelSetupCancellation = cancellation;
         IsModelDownloadRunning = true;
         ModelImportHasError = false;
-        _lastModelDownloadFailed = false;
         ModelDownloadProgress = 0;
         ModelDownloadMessage = ResourceStrings.Format("TagModelPreparingDownload", SelectedProfile.DisplayName);
 
@@ -748,7 +750,6 @@ public partial class SettingsViewModel : ObservableObject
         {
             RefreshSelectedProfileDetails();
             ModelImportHasError = true;
-            _lastModelDownloadFailed = true;
             ModelDownloadMessage = ResourceStrings.Get("TagModelDownloadTimeout");
             return false;
         }
@@ -762,7 +763,6 @@ public partial class SettingsViewModel : ObservableObject
         {
             RefreshSelectedProfileDetails();
             ModelImportHasError = true;
-            _lastModelDownloadFailed = true;
             ModelDownloadMessage = ResourceStrings.Format("TagModelDownloadFailed", exception.Message);
             return false;
         }
@@ -1071,7 +1071,6 @@ public partial class SettingsViewModel : ObservableObject
             if (downloadStatus.State != AutoTagDownloadState.Downloaded &&
                 VerifiedModelAssets == AutoTagAssetAvailability.Ready)
                 VerifiedModelAssets = null;
-                _lastModelDownloadFailed = false;
             ModelDownloadStatus = ResourceStrings.Format(downloadStatus.State switch
             {
                 AutoTagDownloadState.Downloaded => "TagModelFilesPresent",

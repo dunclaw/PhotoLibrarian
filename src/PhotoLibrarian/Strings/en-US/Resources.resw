@@ -78,10 +78,27 @@
   <data name="ViewerQuickAutoColor.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Auto color</value></data>
   <data name="ViewerQuickAutoBrightness.Content" xml:space="preserve"><value>Auto brightness</value></data>
   <data name="ViewerQuickAutoColor.Content" xml:space="preserve"><value>Auto color</value></data>
-  <data name="ViewerQuickRotateLeft.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Rotate this photo 90 degrees left. Undo is available.</value></data>
-  <data name="ViewerQuickRotateRight.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Rotate this photo 90 degrees right. Undo is available.</value></data>
-  <data name="ViewerQuickAutoBrightness.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Replace tone settings with conservative automatic exposure and contrast. Undo is available.</value></data>
-  <data name="ViewerQuickAutoColor.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Replace color settings with conservative automatic white balance and saturation. Undo is available.</value></data>
+  <data name="ViewerQuickRotateLeft.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save a 90-degree left rotation in the recipe without rewriting pixels.</value></data>
+  <data name="ViewerQuickRotateRight.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save a 90-degree right rotation in the recipe without rewriting pixels.</value></data>
+  <data name="ViewerQuickAutoBrightness.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save automatic exposure and contrast in the recipe without rewriting pixels.</value></data>
+  <data name="ViewerQuickAutoColor.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save automatic white balance and saturation in the recipe without rewriting pixels.</value></data>
+  <data name="ViewerQuickRecipeSaved" xml:space="preserve"><value>{0}: recipe saved for {1}. Pixels unchanged.</value></data>
+  <data name="ViewerMakeCopyCaption.Text" xml:space="preserve"><value>Make a copy</value></data>
+  <data name="ViewerMakeCopy.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Make a copy</value></data>
+  <data name="ViewerMakeCopy.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Create and open a separate file in the same folder, including its XMP sidecar if present. The source stays unchanged.</value></data>
+  <data name="ViewerCopyCreating" xml:space="preserve"><value>Creating a separate copy...</value></data>
+  <data name="ViewerCopyCreated" xml:space="preserve"><value>Opened copy {0}. The source is unchanged.</value></data>
+  <data name="ViewerCopyFailed" xml:space="preserve"><value>Could not finish making a copy: {0}</value></data>
+  <data name="ViewerSaveCropCaption.Text" xml:space="preserve"><value>Save crop</value></data>
+  <data name="ViewerSaveCrop.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save crop</value></data>
+  <data name="ViewerSaveCrop.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save crop (Enter). Drag on the photo or use the handles; hold Ctrl to keep proportions.</value></data>
+  <data name="ViewerCropOutcome" xml:space="preserve"><value>Updates the photo with a backup, or creates a copy if read-only.</value></data>
+  <data name="ViewerCroppedCopyCreated" xml:space="preserve"><value>Created a cropped copy. Undo does not delete the copy.</value></data>
+  <data name="ViewerSaveStraightenCaption.Text" xml:space="preserve"><value>Save to photo</value></data>
+  <data name="ViewerSaveStraighten.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save straightened pixels to the photo</value></data>
+  <data name="ViewerSaveStraighten.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save to photo (Enter). Drag along the horizon, fine-tune the angle, or use Auto.</value></data>
+  <data name="ViewerStraightenOutcome" xml:space="preserve"><value>Saving rewrites the photo's pixels after backing up the original.</value></data>
+  <data name="ViewerRedEyeOutcome" xml:space="preserve"><value>Drag around both eyes to update the photo with a backup. Esc cancels.</value></data>
   <data name="GeotagMapLink.Content" xml:space="preserve"><value>Open map</value></data>
   <data name="GeotagMapLink.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Open geotag coordinates on a map</value></data>
   <data name="GeotagActions.Content" xml:space="preserve"><value>Geotag actions</value></data>
@@ -117,6 +134,11 @@
   <data name="MapLatitudeLink.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Open latitude and longitude on a map</value></data>
   <data name="MapLongitudeLink.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Open latitude and longitude on a map</value></data>
   <data name="MapProviderSaveFailed" xml:space="preserve"><value>Could not save map provider: {0}</value></data>
+  <data name="AdvancedModelSettings.Header" xml:space="preserve"><value>Advanced model settings</value></data>
+  <data name="ChooseModelDirectoryButton.Content" xml:space="preserve"><value>Choose model folder</value></data>
+  <data name="ResetModelDirectoryButton.Content" xml:space="preserve"><value>Use default folder</value></data>
+  <data name="ModelDirectoryChangeHelp.Text" xml:space="preserve"><value>PhotoLibrarian uses the default folder unless you choose another. Changing folders leaves existing model files where they are.</value></data>
+  <data name="ModelSourceLink.Content" xml:space="preserve"><value>Model source and license</value></data>
   <data name="MapLaunchFailed" xml:space="preserve"><value>Could not open the map in a browser.</value></data>
   <data name="MapLaunchError" xml:space="preserve"><value>Could not open the map: {0}</value></data>
   <data name="HierarchyCleanupDescription.Text" xml:space="preserve"><value>Clean up legacy hierarchy tags in watched photos, including older automatic tags stored only in the cache. Keep the longest tag in each slash-delimited branch and save it portably with the photo.</value></data>
@@ -142,7 +164,36 @@
   <data name="RibbonRedoButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Redo</value></data>
   <data name="RibbonUndoButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Undo edit (Ctrl+Z)</value></data>
   <data name="RibbonRedoButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Redo edit (Ctrl+Y or Ctrl+Shift+Z)</value></data>
-  <data name="RibbonUndoButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Photo and metadata edits in this session. Excludes file moves/deletes, exported copies, people review and automatic changes. Save or discard pending adjustments to leave their preview history.</value></data>
+  <data name="RibbonUndoButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Undo saved edits from this session. Excludes file moves/deletes and exported copies. Original backups are separate.</value></data>
+  <data name="EditorPreviewHistoryHelp" xml:space="preserve"><value>Steps through pending preview edits. Saving combines them into one session history step.</value></data>
+  <data name="EditorSessionHistoryHelp" xml:space="preserve"><value>Steps through saved edits in this session only. Original backups are separate.</value></data>
+  <data name="EditorRewritePhoto" xml:space="preserve"><value>Rewrite photo</value></data>
+  <data name="EditorRewritePhotoNote" xml:space="preserve"><value>Rewrite this photo's pixels after backing up the original.</value></data>
+  <data name="EditorKeepRecipe" xml:space="preserve"><value>Keep recipe</value></data>
+  <data name="EditorEmbeddedRecipeNote" xml:space="preserve"><value>Save the recipe in the photo's metadata without rewriting pixels.</value></data>
+  <data name="EditorSidecarRecipeNote" xml:space="preserve"><value>Save the recipe in this photo's XMP sidecar without rewriting pixels.</value></data>
+  <data name="EditorRawRecipeNote.Text" xml:space="preserve"><value>Keep the preview settings in this photo's XMP sidecar. The RAW file stays unchanged.</value></data>
+  <data name="EditorRawOverwriteUnavailable" xml:space="preserve"><value>RAW files cannot be overwritten. Use Export developed copy to create a JPEG or PNG.</value></data>
+  <data name="EditorRawRecipeKept" xml:space="preserve"><value>Kept the preview recipe in XMP. The RAW file is unchanged.</value></data>
+  <data name="EditorKeepRecipeFailed" xml:space="preserve"><value>Could not keep the RAW recipe: {0}</value></data>
+  <data name="EditorKeepRawRecipe.Content" xml:space="preserve"><value>Keep recipe</value></data>
+  <data name="EditorKeepRawRecipe.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save the RAW preview settings in XMP without changing the original.</value></data>
+  <data name="EditorExportRawCopy.Content" xml:space="preserve"><value>Export developed copy...</value></data>
+  <data name="EditorExportRawCopy.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Create a separate JPEG or PNG and keep the source's preview recipe.</value></data>
+  <data name="EditorClearRecipe" xml:space="preserve"><value>Clear recipe</value></data>
+  <data name="EditorClearRecipeNote" xml:space="preserve"><value>Clear the saved adjustment recipe. Pixels and unrelated metadata stay unchanged.</value></data>
+  <data name="EditorSaveChanges" xml:space="preserve"><value>Save changes</value></data>
+  <data name="EditorNoFileChanges" xml:space="preserve"><value>No adjustments to save.</value></data>
+  <data name="EditorSavingChanges" xml:space="preserve"><value>Saving adjustments...</value></data>
+  <data name="EditorSaveFailed" xml:space="preserve"><value>Could not save adjustments: {0}</value></data>
+  <data name="EditorPendingChanges" xml:space="preserve"><value>Keep changes before leaving?</value></data>
+  <data name="EditorDiscardChanges" xml:space="preserve"><value>Discard</value></data>
+  <data name="EditorCancelChanges" xml:space="preserve"><value>Cancel</value></data>
+  <data name="EditorResetPreview.Content" xml:space="preserve"><value>Reset preview</value></data>
+  <data name="EditorResetPreview.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Reset the preview controls without changing any files.</value></data>
+  <data name="EditorRestoreOriginal.Content" xml:space="preserve"><value>Restore original</value></data>
+  <data name="EditorRestoreOriginal.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Replace this photo with its original backup and discard pending adjustments.</value></data>
+  <data name="EditorRestoreOriginalFailed" xml:space="preserve"><value>Could not restore the original: {0}</value></data>
   <data name="RibbonRedoButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Photo and metadata edits in this session. Excludes file moves/deletes, exported copies, people review and automatic changes. Save or discard pending adjustments to leave their preview history.</value></data>
   <data name="RibbonEffectsCaption.Text" xml:space="preserve"><value>Effects</value></data>
   <data name="RibbonEffectsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Choose a photo effect</value></data>
@@ -161,7 +212,7 @@
   <data name="EditorEffectCoolTint" xml:space="preserve"><value>Cool tint</value></data>
   <data name="EditorEffectHistory" xml:space="preserve"><value>Effect: {0}</value></data>
   <data name="EditorEffectsLoading" xml:space="preserve"><value>Updating previews from this photo...</value></data>
-  <data name="EditorEffectsReady" xml:space="preserve"><value>Previews include current adjustments. None keeps your other adjustments.</value></data>
+  <data name="EditorEffectsReady" xml:space="preserve"><value>Choosing an effect saves it in the recipe without rewriting pixels. None removes only the recipe's effect.</value></data>
   <data name="EditorEffectsFailed" xml:space="preserve"><value>Effect previews could not be loaded: {0}</value></data>
   <data name="EditorEffectsRawUnavailable" xml:space="preserve"><value>Effects require a supported raster photo. For RAW, export an SDR derivative and edit that copy.</value></data>
   <data name="EditorEffectsApplyFailed" xml:space="preserve"><value>The photo effect could not be applied: {0}</value></data>
@@ -323,6 +374,8 @@ Backup: {3}
   <data name="DuplicateContentChanged" xml:space="preserve"><value>The photo contents changed after the scan. Run the duplicate scan again.</value></data>
   <data name="DuplicateChangedDuringVerification" xml:space="preserve"><value>The photo changed during verification. Run the duplicate scan again.</value></data>
   <data name="PrintTitle" xml:space="preserve"><value>Print photos</value></data>
+  <data name="GridPrintButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Print photos</value></data>
+  <data name="GridPrintButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Choose a layout for the selected photos, then open Windows print preview (Ctrl+P).</value></data>
   <data name="PrintTaskTitle" xml:space="preserve"><value>PhotoLibrarian photos</value></data>
   <data name="PrintSamplePhotoSingle" xml:space="preserve"><value>Previewing {0} · 1 photo selected</value></data>
   <data name="PrintSamplePhotoMultiple" xml:space="preserve"><value>Previewing {0} · {1} photos selected</value></data>
@@ -337,13 +390,13 @@ Backup: {3}
   <data name="PrintPlacementFit" xml:space="preserve"><value>Fit — show entire photo</value></data>
   <data name="PrintPlacementFill" xml:space="preserve"><value>Fill frame — crop edges</value></data>
   <data name="PrintPlacementPolicy" xml:space="preserve"><value>Fit shows the whole photo and may leave blank space. Fill crops the edges. Photos are never stretched.</value></data>
-  <data name="PrintPreviewNote" xml:space="preserve"><value>Continue to see the actual printer preview and page margins. Printing never changes the photo files.</value></data>
+  <data name="PrintPreviewNote" xml:space="preserve"><value>Print uses the photo's saved pixels, not edit recipes. Continue to preview printer margins. Your files stay unchanged.</value></data>
   <data name="PrintContinue" xml:space="preserve"><value>Continue to print preview</value></data>
   <data name="PrintCancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="PrintClose" xml:space="preserve"><value>Close</value></data>
   <data name="PrintAlreadyOpen" xml:space="preserve"><value>A print preview is already open.</value></data>
   <data name="PrintSelectionRequired" xml:space="preserve"><value>Select one or more photos to print.</value></data>
-  <data name="PrintRawUnsupported" xml:space="preserve"><value>RAW photos cannot be printed yet because the print path does not apply the RAW development recipe.</value></data>
+  <data name="PrintRawUnsupported" xml:space="preserve"><value>RAW photos cannot be printed directly. Export a developed JPEG or PNG copy, then select it to print.</value></data>
   <data name="PrintUnsupportedFormats" xml:space="preserve"><value>These selected items are not supported for printing. Supported formats are JPEG, PNG, TIFF, and BMP.</value></data>
   <data name="PrintNotSupported" xml:space="preserve"><value>Windows printing is not available on this device.</value></data>
   <data name="PrintUiUnavailable" xml:space="preserve"><value>Windows could not open print preview. Check that a printer is installed and available.</value></data>
@@ -388,17 +441,18 @@ Backup: {3}
   <data name="TagBackgroundNeedsTrust" xml:space="preserve"><value>Verify the model files and trust the profile before enabling background tagging.</value></data>
   <data name="TagBackgroundSaveFailed" xml:space="preserve"><value>Tagging preferences could not be saved: {0}</value></data>
   <data name="TagBackgroundAssetsUnavailable" xml:space="preserve"><value>Background tagging is on but paused. {0}</value></data>
+  <data name="TagBackgroundPassFinished" xml:space="preserve"><value>Background tagging added {0:N0} tags in this pass.</value></data>
   <data name="TagProfileTrusted" xml:space="preserve"><value>Trusted for background tagging</value></data>
   <data name="TagProfileRejected" xml:space="preserve"><value>Rejected. Tag suggestions and background tagging are blocked.</value></data>
   <data name="TagProfileNotTrusted" xml:space="preserve"><value>Not yet trusted for background tagging</value></data>
   <data name="TagModelProfileUnavailable" xml:space="preserve"><value>This profile is not available for suggestions. Choose a supported profile in Settings, or add tags by hand.</value></data>
   <data name="TagModelSetupIntro" xml:space="preserve"><value>{0} suggests descriptive tags on this device. Try it on the selected photos, then choose whether to add the suggestions. This doesn't change your background tagging preference.</value></data>
-  <data name="TagModelDownloadDisclosure" xml:space="preserve"><value>The download is about {0} and is saved in {1}. Allow space for the files being downloaded, plus any existing copies. Only model files are downloaded; your photos are not sent to the download host.</value></data>
-  <data name="TagModelAssetSize" xml:space="preserve"><value>Asset size: {0}</value></data>
+  <data name="TagModelDownloadDisclosure" xml:space="preserve"><value>{0} needs about {1} and is saved in {2}. Allow space for the files being downloaded, plus any existing copies. Only model files are downloaded; your photos are not sent to the download host.</value></data>
   <data name="TagModelSetupBusy" xml:space="preserve"><value>The model is in use. Wait for the current operation to finish, or add tags by hand.</value></data>
-  <data name="TagModelDownload" xml:space="preserve"><value>Download and verify</value></data>
-  <data name="TagModelResumeDownload" xml:space="preserve"><value>Resume download</value></data>
-  <data name="TagModelRetryDownload" xml:space="preserve"><value>Retry download</value></data>
+  <data name="GetLatestTagModelButton.Content" xml:space="preserve"><value>Get latest Model</value></data>
+  <data name="GetLatestTagModelButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Download the compatible model for the selected profile without turning on background tagging.</value></data>
+  <data name="DownloadLegacyTagModelButton.Content" xml:space="preserve"><value>Download legacy model</value></data>
+  <data name="TagModelAdvancedSetupHint" xml:space="preserve"><value>No hosted download is available for this profile. To set up its files, open Settings &gt; Advanced model settings.</value></data>
   <data name="VerifyTagFilesButton.Content" xml:space="preserve"><value>Verify local files</value></data>
   <data name="ImportTagFilesButton.Content" xml:space="preserve"><value>Import model files</value></data>
   <data name="TryTagsButton.Content" xml:space="preserve"><value>Try on selected photos</value></data>
@@ -406,8 +460,6 @@ Backup: {3}
   <data name="TagManuallyButton.Content" xml:space="preserve"><value>Add tags by hand</value></data>
   <data name="DismissTagSetupButton.Content" xml:space="preserve"><value>Not now</value></data>
   <data name="SuggestTagsSetupProgress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Tag model setup progress</value></data>
-  <data name="TagModelDownloadOrImport" xml:space="preserve"><value>Download or import: {0}</value></data>
-  <data name="TagModelImportOnly" xml:space="preserve"><value>Local model files: {0}</value></data>
   <data name="TagModelImportGuidance" xml:space="preserve"><value>Choose a folder containing '{0}' and '{1}'. Source files are verified, copied, and never modified.</value></data>
   <data name="TagModelDirectoryChanged" xml:space="preserve"><value>Location changed. Existing files were left where they were.</value></data>
   <data name="TagModelDirectoryFailed" xml:space="preserve"><value>The model folder could not be used: {0}</value></data>
@@ -427,10 +479,10 @@ Backup: {3}
   <data name="TagModelImportFailed" xml:space="preserve"><value>Import failed: {0} Choose a folder containing the exact supported files and try again.</value></data>
   <data name="TagModelPreparingDownload" xml:space="preserve"><value>Preparing the {0} download…</value></data>
   <data name="TagModelDownloading" xml:space="preserve"><value>Downloading {0}: {1} of {2}</value></data>
-  <data name="TagModelDownloaded" xml:space="preserve"><value>Model files downloaded and verified.</value></data>
-  <data name="TagModelDownloadCanceled" xml:space="preserve"><value>Download canceled. Any partial download is kept so you can resume.</value></data>
-  <data name="TagModelDownloadTimeout" xml:space="preserve"><value>Download timed out. Any partial download is kept so you can retry.</value></data>
-  <data name="TagModelDownloadFailed" xml:space="preserve"><value>Download failed: {0} Retry or import the supported files.</value></data>
+  <data name="TagModelDownloaded" xml:space="preserve"><value>Model files verified and ready. Your background tagging preference was not changed.</value></data>
+  <data name="TagModelDownloadCanceled" xml:space="preserve"><value>Download canceled. Select the download button again to resume.</value></data>
+  <data name="TagModelDownloadTimeout" xml:space="preserve"><value>Download timed out. Select the download button again to retry.</value></data>
+  <data name="TagModelDownloadFailed" xml:space="preserve"><value>Download failed: {0} Try the download again, or use Advanced model settings for offline import if supported.</value></data>
   <data name="TagModelBenchmarkLoading" xml:space="preserve"><value>Verifying local model files before evaluating up to 50 images…</value></data>
   <data name="AutoTagReviewCancelButton.Content" xml:space="preserve">
     <value>Stop generating</value>
@@ -493,12 +545,32 @@ Backup: {3}
     <value>Added {0:N0} tag(s) across {1:N0} photo(s); {2:N0} photo(s) need attention.</value>
   </data>
   <data name="GridShareButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Share selected photos</value></data>
-  <data name="GridShareButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Share or email resized copies of selected photos</value></data>
+  <data name="ResizeExportCopiesMenu" xml:space="preserve"><value>Export resized copy...</value></data>
+  <data name="ResizeExportCopiesMenuCount" xml:space="preserve"><value>Export resized copies ({0:N0})...</value></data>
+  <data name="ResizeExportCopiesDialog.Title" xml:space="preserve"><value>Export resized copies</value></data>
+  <data name="ResizeExportCopiesDialog.PrimaryButtonText" xml:space="preserve"><value>Export JPEG copies</value></data>
+  <data name="ResizeExportCopiesDialog.CloseButtonText" xml:space="preserve"><value>Cancel</value></data>
+  <data name="ResizeExportSelectionSummary" xml:space="preserve"><value>Selected photos: {0:N0}</value></data>
+  <data name="ResizeExportStripMetadata.Content" xml:space="preserve"><value>Remove descriptive metadata</value></data>
+  <data name="ResizeExportOutcome.Text" xml:space="preserve"><value>Creates new JPEG files without overwriting anything. Photos aren't enlarged. Only the first frame is used; transparency becomes white.</value></data>
+  <data name="ResizeExportPrivacy.Text" xml:space="preserve"><value>GPS, face regions and sidecars are never copied. Unless removed, copies can retain embedded captions, tags, ratings, capture date, author, copyright and camera name.</value></data>
+  <data name="RawExportCopyDialog.Title" xml:space="preserve"><value>Export developed copy</value></data>
+  <data name="RawExportCopyDialog.PrimaryButtonText" xml:space="preserve"><value>Export copy</value></data>
+  <data name="RawExportCopyDialog.CloseButtonText" xml:space="preserve"><value>Cancel</value></data>
+  <data name="RawExportCopyOutcome.Text" xml:space="preserve"><value>Create a full-resolution SDR JPEG or PNG and keep the recipe in the source's XMP sidecar. The RAW file stays unchanged.</value></data>
+  <data name="RawExportCopyPrivacy.Text" xml:space="preserve"><value>Copies use unique names and keep descriptive metadata, but omit GPS, face regions and thumbnails.</value></data>
+  <data name="RawExportCopyCancelling" xml:space="preserve"><value>Cancelling export...</value></data>
+  <data name="RawExportCopyProgress" xml:space="preserve"><value>Exporting the developed copy and keeping the RAW recipe...</value></data>
+  <data name="RawExportCopyDone" xml:space="preserve"><value>Exported {0} ({1} x {2}). Recipe kept in XMP; RAW file unchanged.</value></data>
+  <data name="RawExportCopyIndexFailed" xml:space="preserve"><value>Copy saved at {0}, but library refresh failed: {1}. Refresh the destination folder.</value></data>
+  <data name="RawExportCopyCancelled" xml:space="preserve"><value>Export cancelled. No copy was created; RAW file unchanged.</value></data>
+  <data name="RawExportCopyFailed" xml:space="preserve"><value>Export failed: {0}. The RAW file is unchanged. Check the destination and source XMP before retrying.</value></data>
+  <data name="GridShareButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Share smaller JPEG copies without location data. Originals stay unchanged.</value></data>
   <data name="ShareAction" xml:space="preserve"><value>Share or email...</value></data>
   <data name="ShareTitle" xml:space="preserve"><value>Share photos</value></data>
   <data name="ShareNoPhotos" xml:space="preserve"><value>No prepared photos are available.</value></data>
   <data name="ShareSelectionLimit" xml:space="preserve"><value>Select 1 to 20 still photos to share. Videos are not supported. Originals will not be changed.</value></data>
-  <data name="SharePolicy" xml:space="preserve"><value>Prepare {0} photo(s) as JPEG copies: at most 1600 pixels on the longest side, never enlarged, at 85% quality. Batches are limited to 20 photos and 20 MiB; your mail provider may have a lower limit. Only the first frame is used. Common embedded descriptive metadata is retained; GPS, face regions and sidecars are not copied. Originals and selection remain unchanged.&#x0a;&#x0a;Windows Share passes the copies to an app you choose. Email opens your default mail app and the copies folder: you must attach the JPEG files yourself, because mailto links cannot reliably attach files.&#x0a;&#x0a;Temporary copies are kept locally for 7 days, then removed on the next app launch or share. Save a separate copy for long-lived drafts.</value></data>
+  <data name="SharePolicy" xml:space="preserve"><value>Share {0:N0} selected photo(s) as smaller JPEG copies. Originals stay unchanged. Captions, tags and other embedded descriptive details may be copied; GPS, face regions and sidecars are omitted.&#x0a;&#x0a;Choose an app in Windows Share, or open an email draft and attach the copies yourself. PhotoLibrarian doesn't send anything.&#x0a;&#x0a;Copies use the first frame, up to 1600 pixels on the longest side at 85% quality, without enlarging. Batches are limited to 20 photos and 20 MiB; your mail app may have a lower limit. Copies are kept locally for 7 days and then removed on the next app launch or share. Save them elsewhere for longer-lived drafts.</value></data>
   <data name="ShareWindowsButton" xml:space="preserve"><value>Windows Share</value></data>
   <data name="ShareEmailButton" xml:space="preserve"><value>Email (attach manually)</value></data>
   <data name="ShareCancel" xml:space="preserve"><value>Cancel</value></data>
@@ -764,6 +836,19 @@ Backup: {3}
   <data name="ViewerPlaybackSpeedFiveQuarter.Content" xml:space="preserve"><value>1.25×</value></data>
   <data name="ViewerPlaybackSpeedOneAndHalf.Content" xml:space="preserve"><value>1.5×</value></data>
   <data name="ViewerPlaybackSpeedDouble.Content" xml:space="preserve"><value>2×</value></data>
+  <data name="ViewerSaveVideoFrame.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save frame</value></data>
+  <data name="ViewerSaveVideoFrame.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save the paused video frame as a PNG.</value></data>
+  <data name="VideoFrameSaveLabel" xml:space="preserve"><value>Save frame</value></data>
+  <data name="VideoFramePlaybackChanged" xml:space="preserve"><value>The video or playhead changed. Pause and wait for seeking to finish, then choose Save frame again.</value></data>
+  <data name="VideoFrameSourceChanged" xml:space="preserve"><value>The video file changed on disk. Reopen it before saving a frame.</value></data>
+  <data name="VideoFrameCancelled" xml:space="preserve"><value>Frame save canceled. No image was created.</value></data>
+  <data name="VideoFrameSaving" xml:space="preserve"><value>Saving video frame...</value></data>
+  <data name="VideoFrameNoFrame" xml:space="preserve"><value>No video frame is available at this position.</value></data>
+  <data name="VideoFrameUnsupportedVideo" xml:space="preserve"><value>This video's track or display format does not support saving still frames.</value></data>
+  <data name="VideoFrameUnsupportedColor" xml:space="preserve"><value>This video uses an unsupported color format. Save frame supports standard SDR video only.</value></data>
+  <data name="VideoFrameSaved" xml:space="preserve"><value>Saved video frame: {0}</value></data>
+  <data name="VideoFrameIndexFailed" xml:space="preserve"><value>Saved the frame at {0}, but the library could not be refreshed: {1}</value></data>
+  <data name="VideoFrameFailed" xml:space="preserve"><value>Could not save the video frame: {0}</value></data>
   <data name="VideoEditRotateLeft.Label" xml:space="preserve"><value>Rotate left</value></data>
   <data name="VideoEditRotateLeft.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Rotate 90 degrees counterclockwise</value></data>
   <data name="VideoEditResetRotation.Label" xml:space="preserve"><value>0°</value></data>
@@ -885,6 +970,19 @@ Backup: {3}
     <value>Use Left and Right to browse photos. Tab moves to viewer controls and the ribbon.</value>
   </data>
   <data name="GridImportButton.Content" xml:space="preserve"><value>Import</value></data>
+  <data name="LibraryGridFirstUse" xml:space="preserve"><value>Add photos to your library</value></data>
+  <data name="LibraryGridFirstUseDescription.Text" xml:space="preserve"><value>Add a folder to index photos and videos where they are. Import to preview and copy selected files to a folder you choose.</value></data>
+  <data name="LibraryGridAddFolder.Text" xml:space="preserve"><value>Add existing folder</value></data>
+  <data name="LibraryGridImport.Text" xml:space="preserve"><value>Import from camera or card</value></data>
+  <data name="LibraryGridIndexing" xml:space="preserve"><value>Indexing photos and videos…</value></data>
+  <data name="LibraryGridEmpty" xml:space="preserve"><value>No photos or videos here yet</value></data>
+  <data name="LibraryGridNoMatches" xml:space="preserve"><value>No photos or videos match</value></data>
+  <data name="LibraryGridSelectFolder" xml:space="preserve"><value>Select a folder to view photos</value></data>
+  <data name="LibraryGridClearSearch" xml:space="preserve"><value>Clear search</value></data>
+  <data name="LibraryGridClearFilters" xml:space="preserve"><value>Clear filters</value></data>
+  <data name="LibraryGridClearSearchAndFilters" xml:space="preserve"><value>Clear search and filters</value></data>
+  <data name="LibraryGridShowAll" xml:space="preserve"><value>Show all photos</value></data>
+  <data name="WatchedFolderIndexFailed" xml:space="preserve"><value>Could not finish indexing the added folder: {0}</value></data>
   <data name="GridImportButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Import photos from a camera or card</value></data>
   <data name="GridImportButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Copy photos and videos from a mounted camera or memory card</value></data>
   <data name="PhotoImportDescription.Text" xml:space="preserve"><value>Import copies supported photos and videos from a mounted filesystem device's DCIM folder. MTP/PTP cameras shown only in File Explorer are not supported. Nothing is copied until you select items and start the import.</value></data>
@@ -1051,4 +1149,41 @@ Backup: {3}
   <data name="EditorVignetteHighlightPriority.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Vignette highlight priority</value></data>
   <data name="EditorVignetteHighlightPriority.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Protect bright areas when darkening the edges.</value></data>
   <data name="EditorRawRasterDetailNote.Text" xml:space="preserve"><value>Only these RAW controls apply. Raster adjustments, including Dehaze and Texture, are retained in the recipe but are not applied to RAW preview or export.</value></data>
+  <data name="PeopleSuggestionsShortcut.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>People suggestions</value></data>
+  <data name="PeopleSuggestionsShortcut.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>People suggestions</value></data>
+  <data name="PeopleSuggestionsNotice.Title" xml:space="preserve"><value>Automatic people suggestions</value></data>
+  <data name="PeopleReviewEmptyText.Text" xml:space="preserve"><value>No face suggestions need review.</value></data>
+  <data name="PeopleModelImport.Content" xml:space="preserve"><value>Use local files</value></data>
+  <data name="PeopleTurnOffSuggestions" xml:space="preserve"><value>Turn off suggestions</value></data>
+  <data name="PeopleModelsChecking" xml:space="preserve"><value>Checking for the files needed to find faces on this PC.</value></data>
+  <data name="PeopleModelsMissing" xml:space="preserve"><value>Setup is needed to find faces automatically. You can still review saved faces and add people tags yourself.</value></data>
+  <data name="PeopleModelsReady" xml:space="preserve"><value>Automatic suggestions are off. The files are ready if you want to scan your watched photos on this PC.</value></data>
+  <data name="PeopleModelsDownloading" xml:space="preserve"><value>Downloading and checking files on this PC. Files verified: {0}.</value></data>
+  <data name="PeopleModelsImporting" xml:space="preserve"><value>Checking and copying local files. Files verified: {0}.</value></data>
+  <data name="PeopleModelsCanceled" xml:space="preserve"><value>Setup canceled. Verified files were kept. Retry, use local files, or keep tagging people manually.</value></data>
+  <data name="PeopleModelsCannotConnect" xml:space="preserve"><value>Couldn't connect to the download host. Check your internet connection and retry, or use local files.</value></data>
+  <data name="PeopleModelsDownloadFailed" xml:space="preserve"><value>The download host couldn't provide the files. Try again later, or use local files.</value></data>
+  <data name="PeopleModelsInvalidDownload" xml:space="preserve"><value>A downloaded file failed verification and was not installed. Retry or use local files.</value></data>
+  <data name="PeopleModelsInvalidImport" xml:space="preserve"><value>Some files were missing or failed verification. Choose the folder containing the original model files: {0}.</value></data>
+  <data name="PeopleModelsFileError" xml:space="preserve"><value>Couldn't read or save the model files. Check disk space and access to app data, then check the files again.</value></data>
+  <data name="PeopleScanWaiting" xml:space="preserve"><value>Suggestions are on. Scanning waits for watched photos and for the app to be idle.</value></data>
+  <data name="PeopleScanScanning" xml:space="preserve"><value>Finding faces on this PC. Scanning pauses while you use the app.</value></data>
+  <data name="PeopleScanComplete" xml:space="preserve"><value>Automatic suggestions are on. Your watched photos are up to date.</value></data>
+  <data name="PeopleScanFailed" xml:space="preserve"><value>Some photos couldn't be checked for faces. Make sure your watched folders are available, then retry.</value></data>
+  <data name="PeopleScanModelsUnavailable" xml:space="preserve"><value>Model files are ready. Resume to continue finding faces in watched photos.</value></data>
+  <data name="PeopleBackgroundModelsUnavailable" xml:space="preserve"><value>Automatic people suggestions are waiting for model files. Open People to check setup.</value></data>
+  <data name="PeopleBackgroundScanFailed" xml:space="preserve"><value>The face scan did not finish. Open People to review or retry.</value></data>
+  <data name="PeoplePreferenceError" xml:space="preserve"><value>{0} The app couldn't read or save your choice. Check access to app data and try again.</value></data>
+  <data name="PeopleTurnOnSuggestions" xml:space="preserve"><value>Turn on suggestions</value></data>
+  <data name="PeopleResumeScan" xml:space="preserve"><value>Resume suggestions</value></data>
+  <data name="PeopleRetryScan" xml:space="preserve"><value>Retry scan</value></data>
+  <data name="PeopleCancelSetup" xml:space="preserve"><value>Cancel setup</value></data>
+  <data name="PeopleCheckModels" xml:space="preserve"><value>Check files</value></data>
+  <data name="PeopleDownloadModels" xml:space="preserve"><value>Set up suggestions</value></data>
+  <data name="PeopleRetryDownload" xml:space="preserve"><value>Retry download</value></data>
+  <data name="PeopleDownloadTitle" xml:space="preserve"><value>Download files for people suggestions?</value></data>
+  <data name="PeopleDownloadConsent" xml:space="preserve"><value>These files help PhotoLibrarian find faces so you can review and name people. The download is about {0:N2} MB. Allow that much free space on this PC, plus room for temporary files. Only the model files are downloaded from GitHub; your photos and tags are never sent there. Downloading does not turn on automatic scanning. To tag someone yourself, open a photo and select Add people tags.</value></data>
+  <data name="PeopleDownloadButton" xml:space="preserve"><value>Download files</value></data>
+  <data name="PeopleNotNow" xml:space="preserve"><value>Not now</value></data>
+  <data name="PeopleSetupError" xml:space="preserve"><value>People setup couldn't be opened</value></data>
 </root>

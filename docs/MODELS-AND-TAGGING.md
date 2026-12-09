@@ -4,18 +4,17 @@ First-run setup plus automatic tagging and model comparison details.
 
 ### First run
 
-1. Click the gear icon → **Manage folders** and add the root(s) you want to index.
-2. The background indexer populates the cache; the grid starts filling as soon as the first folder's metadata is ready.
-3. Automatic content tagging is off by default. The recommended RAM++ profile
-   requires `ram_plus_swin_large_14m.onnx` and
-   `ram_plus_swin_large_14m_labels.txt`. Settings supports version-pinned,
-   verified downloads for RAM++ and TinyCLIP. Settings links to
-   [compatible model setup instructions](../MODEL-ASSETS.md)
-   and each upstream model/license page. **Import model assets** remains
-   available offline to verify and copy
-   those exact files into managed local storage. Source files are never
-   modified. Review the profile information, then explicitly trust it before
-   enabling background processing.
+1. In the empty photo grid, choose **Add existing folder** to index photos and videos in place. To preview and copy selected files to a folder you choose instead, use **Import from camera or card**. To add more folders later, use **Manage library folders** in Browse.
+2. When indexing finishes, browse or search for a photo, select it, and add a tag in the information pane. Manual tagging does not require a model or internet access.
+3. Background tagging is off by default. To try suggestions, select photos and
+   choose **Suggest tags**, then **Get latest Model** if needed. You can also
+   download the compatible RAM++ (recommended) or TinyCLIP model in
+   **Settings > Automatic content tags**. Choose **Try on selected photos**
+   after setup to review suggestions without enabling background tagging. To opt
+   in to library-wide work, choose **Trust this profile** in Settings, then turn
+   on **Enable background tagging for the library**. **Advanced model settings**
+   offers a folder override and **Import model files** for offline use with
+   [exact compatible files](../MODEL-ASSETS.md).
    RAM++ uses a general-purpose eligibility policy derived from its complete
    vocabulary, rather than the labels present in a small test set. Useful
    subjects such as boats are available again; non-visual concepts, ambiguous
@@ -54,7 +53,8 @@ Prepare the exact tested assets outside the repository:
 ```
 
 See the preparation environment instructions below if needed. In Settings,
-select TinyCLIP, then **Import model files** and choose the folder containing
+select TinyCLIP, then open **Advanced model settings**, choose **Import model
+files**, and select the folder containing
 `tinyclip-vision-int8.onnx` and `tinyclip.json`. The broader profile requires the
 General V2 embedding bundle; the earlier General V1 and Review V3 JSON files will not match.
 Both files must match pinned checksums. Imports copy, never modify, the source;

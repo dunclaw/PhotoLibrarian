@@ -183,14 +183,13 @@ public sealed partial class SettingsPanel : UserControl
                     candidate.Id == ViewModel.SelectedProfileId);
             ModelProfileCombo.IsEnabled = isProfileEditable;
             ModelPurposeText.Text = ViewModel.ModelPurpose;
-            ModelSizeText.Text =
-                ResourceStrings.Format("TagModelAssetSize", ViewModel.ModelDownloadSize);
             ModelDownloadStatusText.Text =
                 ViewModel.ModelDownloadStatus;
             var progressStep = ViewModel.IsModelDownloadRunning ? (int)ViewModel.ModelDownloadProgress / 10 : -1;
             var announceModelProgress = progressStep < 0 || _announcedModelProgress != progressStep;
             _announcedModelProgress = progressStep;
-            UpdateTagStatusText(ModelDownloadMessageText, ViewModel.ModelDownloadMessage, announceModelProgress);
+            UpdateTagStatusText(ModelDownloadMessageText, ViewModel.ModelDownloadMessage,
+                ViewModel.IsOpen && announceModelProgress);
             ModelDownloadProgressBar.Value =
                 ViewModel.IsModelDownloadRunning ? ViewModel.ModelDownloadProgress : 0;
             ModelDownloadProgressBar.Visibility =
@@ -275,17 +274,18 @@ public sealed partial class SettingsPanel : UserControl
                 ViewModel.BenchmarkSummary;
             ApproveProfileButton.IsEnabled = ViewModel.CanTrustSelectedProfile;
             var supportsLocalImport = ViewModel.SupportsModelImport;
-            var supportsDownload = ViewModel.SupportsModelDownload;
-            TagDownloadDisclosureText.Visibility = supportsDownload ? Visibility.Visible : Visibility.Collapsed;
+            var hostedVisibility = ViewModel.SupportsHostedModelDownload ? Visibility.Visible : Visibility.Collapsed;
+            TagDownloadDisclosureText.Visibility = hostedVisibility;
             TagDownloadDisclosureText.Text = ViewModel.ModelDownloadDisclosure;
             VerifyModelAssetsButton.IsEnabled = ViewModel.CanPrepareModel &&
                 ViewModel.ModelAssetsOnDisk == AutoTagDownloadState.Downloaded;
-            DownloadModelAssetsButton.Visibility = supportsDownload
-                ? Visibility.Visible
-                : Visibility.Collapsed;
-            DownloadModelAssetsButton.IsEnabled =
-                supportsDownload && ViewModel.CanPrepareModel;
-            DownloadModelAssetsButton.Content = ViewModel.ModelDownloadActionText;
+            DownloadModelAssetsButton.Visibility = hostedVisibility;
+            DownloadModelAssetsButton.IsEnabled = ViewModel.CanPrepareModel;
+            var legacyVisibility = ViewModel.SupportsLegacyModelDownload ? Visibility.Visible : Visibility.Collapsed;
+            LegacyModelDownloadDisclosureText.Visibility = legacyVisibility;
+            LegacyModelDownloadDisclosureText.Text = TagDownloadDisclosureText.Text;
+            DownloadLegacyModelButton.Visibility = legacyVisibility;
+            DownloadLegacyModelButton.IsEnabled = ViewModel.CanPrepareModel;
             CancelModelDownloadButton.Visibility =
                 ViewModel.IsModelSetupBusy
                     ? Visibility.Visible
@@ -296,17 +296,8 @@ public sealed partial class SettingsPanel : UserControl
                     : Visibility.Collapsed;
             ImportModelAssetsButton.IsEnabled =
                 supportsLocalImport && ViewModel.CanPrepareModel;
-            ModelImportInfoBar.Visibility =
-                supportsLocalImport
-                    ? Visibility.Visible
-                    : Visibility.Collapsed;
-            ModelImportInfoBar.IsOpen = supportsLocalImport;
-            ModelImportInfoBar.Title = ResourceStrings.Format(supportsDownload
-                ? "TagModelDownloadOrImport" : "TagModelImportOnly", profile.DisplayName);
-            ModelImportInfoBar.Message =
-                ViewModel.ModelImportMessage;
-            ModelSetupLink.NavigateUri =
-                AutoTagModelCatalog.ModelSetupInstructionsUri;
+            ModelImportGuidanceText.Visibility = ImportModelAssetsButton.Visibility;
+            ModelImportGuidanceText.Text = ViewModel.ModelImportMessage;
             ModelSourceLink.NavigateUri =
                 AutoTagModelCatalog.SourceUriFor(profile.Id);
             DeleteSelectedModelButton.IsEnabled =
@@ -539,8 +530,14 @@ public sealed partial class SettingsPanel : UserControl
     {
         if (ViewModel is not null)
         {
-            await ViewModel.DownloadSelectedModelAssetsAsync();
+            await ViewModel.GetLatestModelAsync();
         }
+    }
+
+    private async void OnDownloadLegacyModel(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is { } viewModel)
+            await viewModel.DownloadLegacyModelAssetsAsync();
     }
 
     private void OnCancelModelDownload(
