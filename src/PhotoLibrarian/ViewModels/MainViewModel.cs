@@ -40,6 +40,8 @@ public partial class MainViewModel : ObservableObject
     private bool _autoTagReviewActive;
     private bool _photoFuseRecognitionPaused;
     private int _lastAutoTagTreeRefresh;
+    private string? _requestedBackgroundTagVersion;
+    private int _backgroundTagSettingsRevision;
     private volatile bool _isShuttingDown;
 
     public FolderNavigationViewModel FolderNav { get; }
@@ -216,6 +218,8 @@ public partial class MainViewModel : ObservableObject
         AutoTagReview.StatusUpdated += status => StatusText = status;
         _autoTaggingEnabled =
             Settings.CurrentAutoTaggingSettings.CanRun;
+        if (_autoTaggingEnabled)
+            _requestedBackgroundTagVersion = Settings.CurrentAutoTaggingSettings.GetScanVersion();
         PhotoOps = new Services.PhotoOperationsService(imageRepo, backupService);
         DuplicateReview = new DuplicateReviewViewModel(
             new DuplicateDetectionService(imageRepo, watchedOnly: true),
@@ -226,6 +230,7 @@ public partial class MainViewModel : ObservableObject
         _indexingService.Progress += OnIndexingProgress;
         _recognitionPipeline.Progress += OnRecognitionProgress;
         Settings.AutoTaggingSettingsChanged += OnAutoTaggingSettingsChanged;
+        Settings.ModelAssetsPrepared += StartBackgroundAutoTagging;
         ImageViewer.CurrentEntryChanged += OnViewerEntryChanged;
         ImageGrid.ResultsChanged += OnGridResultsChanged;
         ImageEditor.EditsApplied += OnEditsApplied;
@@ -870,8 +875,17 @@ public partial class MainViewModel : ObservableObject
         object? sender,
         AutoTaggingSettingsChangedEventArgs e)
     {
+        var requestedVersion = e.Settings.CanRun ? e.Settings.GetScanVersion() : null;
+        if (requestedVersion == _requestedBackgroundTagVersion)
+            return;
+
+        _requestedBackgroundTagVersion = requestedVersion;
+        var revision = ++_backgroundTagSettingsRevision;
         _autoTaggingEnabled = false;
         await StopRecognitionAsync();
+
+        if (revision != _backgroundTagSettingsRevision)
+            return;
 
         _autoTaggingEnabled = e.Settings.CanRun;
         if (_autoTaggingEnabled || FaceDetectionRequested)
@@ -882,7 +896,7 @@ public partial class MainViewModel : ObservableObject
         if (!_autoTaggingEnabled)
         {
             Settings.SetAutoTaggingProgress(
-                "Automatic tagging is off",
+                ResourceStrings.Get("TagBackgroundOff"),
                 false);
         }
     }
@@ -1104,19 +1118,29 @@ public partial class MainViewModel : ObservableObject
                 return;
             }
 
+            var tagPausedStatus = _autoTaggingEnabled && e.TagAssets != AutoTagAssetAvailability.Ready
+                ? ResourceStrings.Format("TagBackgroundAssetsUnavailable",
+                    SettingsViewModel.DescribeModelAssets(e.TagAssets))
+                : null;
             if (e.IsComplete)
             {
                 var completeStatus = e.Total == 0
                     ? "Faces and tags are up to date"
                     : $"Recognition complete: {e.FacesFound:N0} faces and {e.TagsAdded:N0} tags across {e.Processed:N0} photos";
-                StatusText = e.FaceOutcome switch
+                var faceProblem = e.FaceOutcome switch
                 {
                     FaceScanOutcome.ModelsUnavailable => ResourceStrings.Get("PeopleBackgroundModelsUnavailable"),
                     FaceScanOutcome.Failed => ResourceStrings.Get("PeopleBackgroundScanFailed"),
-                    _ => e.Failed == 0 ? completeStatus : $"{completeStatus} ({e.Failed:N0} photos failed)"
+                    _ => null
                 };
+                StatusText = faceProblem ?? tagPausedStatus ??
+                    (e.Failed == 0 ? completeStatus : $"{completeStatus} ({e.Failed:N0} photos failed)");
+
+                var tagStatus = !_autoTaggingEnabled
+                    ? ResourceStrings.Get("TagBackgroundOff")
+                    : tagPausedStatus ?? ResourceStrings.Format("TagBackgroundPassFinished", e.TagsAdded);
                 Settings.SetAutoTaggingProgress(
-                    _autoTaggingEnabled ? completeStatus : "Automatic tagging is off",
+                    tagStatus,
                     false,
                     e.Processed,
                     e.Total);
@@ -1141,7 +1165,13 @@ public partial class MainViewModel : ObservableObject
                     $"{stageLabel}… {e.Processed:N0}/{e.Total:N0} photos, {e.FacesFound:N0} faces, {e.TagsAdded:N0} tags";
             }
 
-            if (_autoTaggingEnabled)
+            if (tagPausedStatus is not null)
+            {
+                if (e.Processed == 0)
+                    StatusText = tagPausedStatus;
+                Settings.SetAutoTaggingProgress(tagPausedStatus, false);
+            }
+            else if (_autoTaggingEnabled)
             {
                 Settings.SetAutoTaggingProgress(
                     $"Recognizing photos… {e.Processed:N0}/{e.Total:N0} ({e.TagsAdded:N0} tag suggestions)",
@@ -1514,6 +1544,7 @@ public partial class MainViewModel : ObservableObject
 
         _recognitionPipeline.Progress -= OnRecognitionProgress;
         Settings.AutoTaggingSettingsChanged -= OnAutoTaggingSettingsChanged;
+        Settings.ModelAssetsPrepared -= StartBackgroundAutoTagging;
         _faceResources.Dispose();
         EditHistory.Clear();
         _scanner.Dispose();

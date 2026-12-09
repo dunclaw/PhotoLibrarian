@@ -107,15 +107,47 @@ public sealed class AutoTagModelManager : IAutoTagModelProvider
             asset.FileName);
     }
 
-    public Task EnsureModelAsync(
+    public async Task<AutoTagAssetAvailability> VerifyProfileAssetsAsync(
         string profileId,
         string? modelDirectory,
-        CancellationToken cancellationToken = default) =>
-        DownloadProfileAssetsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var definition = AutoTagModelCatalog.ForId(profileId);
+        var profileLock = _profileLocks.GetOrAdd(
             profileId,
-            modelDirectory,
-            progress: null,
-            cancellationToken);
+            _ => new SemaphoreSlim(1, 1));
+        await profileLock.WaitAsync(cancellationToken);
+        try
+        {
+            return await VerifyAssetsAsync(
+                GetProfileDirectory(profileId, modelDirectory),
+                definition.ModelAsset,
+                definition.LabelsAsset,
+                cancellationToken);
+        }
+        finally
+        {
+            profileLock.Release();
+        }
+    }
+
+    internal static async Task<AutoTagAssetAvailability> VerifyAssetsAsync(
+        string directory,
+        AutoTagAssetDefinition model,
+        AutoTagAssetDefinition labels,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var modelPath = Path.Combine(directory, model.FileName);
+        var labelsPath = Path.Combine(directory, labels.FileName);
+        if (!File.Exists(modelPath) || !File.Exists(labelsPath))
+            return AutoTagAssetAvailability.Missing;
+
+        return await HasExpectedHashAsync(modelPath, model, cancellationToken) &&
+            await HasExpectedHashAsync(labelsPath, labels, cancellationToken)
+                ? AutoTagAssetAvailability.Ready
+                : AutoTagAssetAvailability.Invalid;
+    }
 
     public async Task DownloadProfileAssetsAsync(
         string profileId,
@@ -244,6 +276,10 @@ public sealed class AutoTagModelManager : IAutoTagModelProvider
                 $"Model asset folder not found: {sourceDirectory}");
         }
 
+        var profileLock = _profileLocks.GetOrAdd(
+            profileId,
+            _ => new SemaphoreSlim(1, 1));
+        await profileLock.WaitAsync(cancellationToken);
         var pending = new List<(string Temporary, string Destination)>();
         try
         {
@@ -290,9 +326,14 @@ public sealed class AutoTagModelManager : IAutoTagModelProvider
         }
         finally
         {
-            foreach (var (temporary, _) in pending)
+            try
             {
-                File.Delete(temporary);
+                foreach (var (temporary, _) in pending)
+                    File.Delete(temporary);
+            }
+            finally
+            {
+                profileLock.Release();
             }
         }
     }

@@ -2,6 +2,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace PhotoLibrarian.ML.Services;
 
@@ -10,6 +11,13 @@ public enum AutoTagQualityStatus
     Untested,
     Approved,
     Rejected
+}
+
+public enum AutoTagAssetAvailability
+{
+    Ready,
+    Missing,
+    Invalid
 }
 
 public sealed record AutoTaggingSettings(
@@ -50,6 +58,12 @@ public sealed record AutoTaggingSettings(
 
     public bool IsProfileApproved =>
         GetQualityStatus(ProfileId) == AutoTagQualityStatus.Approved;
+
+    [JsonIgnore]
+    public bool CanTryOnSelection =>
+        GetQualityStatus(ProfileId) != AutoTagQualityStatus.Rejected &&
+        AutoTagModelCatalog.TryGet(ProfileId, out var definition) &&
+        definition.CanBeApproved;
 
     public bool CanRun =>
         IsEnabled &&
@@ -92,7 +106,7 @@ public interface IAutoTagger
 
 public interface IAutoTagModelProvider
 {
-    Task EnsureModelAsync(
+    Task<AutoTagAssetAvailability> VerifyProfileAssetsAsync(
         string profileId,
         string? modelDirectory,
         CancellationToken cancellationToken = default);

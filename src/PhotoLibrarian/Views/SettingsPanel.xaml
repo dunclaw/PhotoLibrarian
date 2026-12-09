@@ -42,38 +42,39 @@
                 <StackPanel Spacing="8">
                     <TextBlock Style="{StaticResource SubtitleTextBlockStyle}"
                                Text="Automatic content tags" />
-                    <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                               Text="Models run locally while the app is idle. Automatic tagging stays off until you explicitly trust the selected profile."
+                    <TextBlock x:Uid="TagBackgroundDescription"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                TextWrapping="Wrap" />
 
+                    <TextBlock x:Name="TagDownloadDisclosureText"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap"
+                               Visibility="Collapsed" />
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <Button x:Name="DownloadModelAssetsButton"
-                                x:Uid="DownloadModelAssetsButton"
+                                x:Uid="GetLatestTagModelButton"
                                 AutomationProperties.AutomationId="DownloadModelAssetsButton"
                                 Click="OnDownloadModelAssets"
                                 Style="{StaticResource AccentButtonStyle}"
                                 Visibility="Collapsed" />
                         <Button x:Name="CancelModelDownloadButton"
-                                x:Uid="CancelModelDownloadButton"
+                                x:Uid="CancelTagSetupButton"
                                 AutomationProperties.AutomationId="CancelModelDownloadButton"
                                 Click="OnCancelModelDownload"
                                 Visibility="Collapsed" />
                     </StackPanel>
-                    <TextBlock x:Name="ModelSizeText"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                               TextWrapping="Wrap" />
                     <ProgressBar x:Name="ModelDownloadProgressBar"
-                                 x:Uid="ModelDownloadProgressBar"
+                                 x:Uid="SuggestTagsSetupProgress"
                                  Maximum="100"
                                  Visibility="Collapsed" />
-                    <InfoBar x:Name="ModelDownloadInfoBar"
-                             AutomationProperties.AutomationId="ModelDownloadInfoBar"
-                             IsClosable="False" />
+                    <TextBlock x:Name="ModelDownloadMessageText"
+                               AutomationProperties.LiveSetting="Polite"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap" />
 
                     <ToggleSwitch x:Name="AutoTaggingToggle"
+                                  x:Uid="TagBackgroundToggle"
                                   AutomationProperties.AutomationId="AutoTaggingToggle"
-                                  AutomationProperties.Name="Automatically tag photos"
-                                  Header="Automatically tag photos"
                                   Toggled="OnAutoTaggingToggled" />
 
                     <ComboBox x:Name="ModelProfileCombo"
@@ -182,10 +183,14 @@
                             </Grid>
                         </StackPanel>
                     </Grid>
+                    <Button x:Name="VerifyModelAssetsButton"
+                            x:Uid="VerifyTagFilesButton"
+                            AutomationProperties.AutomationId="VerifyModelAssetsButton"
+                            Click="OnVerifyModelAssets" />
                     <Button x:Name="ApproveProfileButton"
+                            x:Uid="TagTrustProfileButton"
                             AutomationProperties.AutomationId="ApproveProfileButton"
                             HorizontalAlignment="Left"
-                            Content="Trust and enable selected profile"
                             Click="OnApproveProfile" />
 
                     <ProgressBar x:Name="AutoTaggingProgress"
@@ -193,6 +198,7 @@
                                  Maximum="100"
                                  Visibility="Collapsed" />
                     <TextBlock x:Name="AutoTaggingStatusText"
+                               AutomationProperties.LiveSetting="Polite"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                TextWrapping="Wrap" />
@@ -252,23 +258,24 @@
                                          x:Uid="ModelSourceLink"
                                          AutomationProperties.AutomationId="ModelSourceLink"
                                          HorizontalAlignment="Left" />
-                        <InfoBar x:Name="ModelImportInfoBar"
-                                 x:Uid="ModelImportInfoBar"
-                                 AutomationProperties.AutomationId="ModelImportInfoBar"
-                                 IsClosable="False" />
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button x:Name="ImportModelAssetsButton"
-                                    x:Uid="ImportModelAssetsButton"
-                                    AutomationProperties.AutomationId="ImportModelAssetsButton"
-                                    Click="OnImportModelAssets"
-                                    Visibility="Collapsed" />
-                            <ProgressRing x:Name="ModelImportProgressRing"
-                                          AutomationProperties.Name="Model asset import in progress"
-                                          Width="20"
-                                          Height="20"
-                                          IsActive="False"
-                                          Visibility="Collapsed" />
-                        </StackPanel>
+                        <TextBlock x:Name="LegacyModelDownloadDisclosureText"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   TextWrapping="Wrap"
+                                   Visibility="Collapsed" />
+                        <Button x:Name="DownloadLegacyModelButton"
+                                x:Uid="DownloadLegacyTagModelButton"
+                                AutomationProperties.AutomationId="DownloadLegacyModelButton"
+                                Click="OnDownloadLegacyModel"
+                                Visibility="Collapsed" />
+                        <TextBlock x:Name="ModelImportGuidanceText"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   TextWrapping="Wrap"
+                                   Visibility="Collapsed" />
+                        <Button x:Name="ImportModelAssetsButton"
+                                x:Uid="ImportTagFilesButton"
+                                AutomationProperties.AutomationId="ImportModelAssetsButton"
+                                Click="OnImportModelAssets"
+                                Visibility="Collapsed" />
                         <Button x:Name="DeleteSelectedModelButton"
                                 AutomationProperties.AutomationId="DeleteSelectedModelButton"
                                 Content="Delete selected model"

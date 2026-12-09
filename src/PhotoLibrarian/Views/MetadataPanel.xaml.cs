@@ -53,6 +53,7 @@ public sealed partial class MetadataPanel : UserControl
     {
         this.InitializeComponent();
         this.Loaded += OnLoaded;
+        this.Unloaded += OnUnloaded;
     }
 
     public bool FocusNewTagInput() => NewTagBox.Focus(FocusState.Programmatic);
@@ -66,9 +67,21 @@ public sealed partial class MetadataPanel : UserControl
         _geotagSaveTimer.Tick += OnGeotagSaveTimerTick;
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         App.ViewModel.AutoTagReview.PropertyChanged += OnAutoTagReviewPropertyChanged;
+        App.ViewModel.Settings.PropertyChanged += OnTagSetupPropertyChanged;
         TagsList.ItemsSource = ViewModel.Tags;
         PeopleTagsList.ItemsSource = ViewModel.PeopleTags;
         UpdateDisplay();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        if (_geotagSaveTimer is not null)
+            _geotagSaveTimer.Tick -= OnGeotagSaveTimerTick;
+        ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        App.ViewModel.AutoTagReview.PropertyChanged -= OnAutoTagReviewPropertyChanged;
+        App.ViewModel.Settings.PropertyChanged -= OnTagSetupPropertyChanged;
+        CloseTagSetup();
     }
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -125,7 +138,7 @@ public sealed partial class MetadataPanel : UserControl
         object? sender,
         System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(AutoTagReviewViewModel.IsBusy) or
+        if (e.PropertyName is nameof(AutoTagReviewViewModel.IsOpen) or nameof(AutoTagReviewViewModel.IsBusy) or
             nameof(AutoTagReviewViewModel.IsApplying))
         {
             DispatcherQueue.TryEnqueue(UpdateSuggestTagsButtonState);
@@ -149,6 +162,9 @@ public sealed partial class MetadataPanel : UserControl
 
     private void UpdateDisplay()
     {
+        if (_tagSetupSelection is not null && !TagSetupSelectionIsCurrent())
+            CloseTagSetup();
+
         if (ViewModel is null || !ViewModel.HasImage)
         {
             SuggestTagsButton.IsEnabled = false;
@@ -608,20 +624,6 @@ public sealed partial class MetadataPanel : UserControl
             ViewModel.RemoveTagCommand.Execute(tag);
     }
 
-    private async void OnSuggestTagsClick(object sender, RoutedEventArgs e)
-    {
-        var grid = App.ViewModel.ImageGrid;
-        var selectedImages = grid.SelectedImages.Count > 0
-            ? grid.SelectedImages
-                .Where(image => image.Entry.MediaType == MediaType.Image)
-                .Select(image => image.Entry)
-                .ToArray()
-            : grid.SelectedImage is { Entry.MediaType: MediaType.Image } selected
-                ? [selected.Entry]
-                : [];
-        await App.ViewModel.AutoTagReview.OpenForImagesAsync(selectedImages);
-    }
-
     private void UpdateSuggestTagsButtonState()
     {
         if (ViewModel is null)
@@ -631,6 +633,7 @@ public sealed partial class MetadataPanel : UserControl
         SuggestTagsButton.IsEnabled =
             ViewModel.HasImage &&
             ViewModel.MediaType != "Video" &&
+            !review.IsOpen &&
             !review.IsBusy &&
             !review.IsApplying;
     }

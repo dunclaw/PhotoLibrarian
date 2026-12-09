@@ -106,7 +106,7 @@ public sealed class AutoTagModelManifestTests
     }
 
     [Fact]
-    public async Task DownloadVerifiedAssetAsyncResumesPartialRange()
+    public async Task DownloadVerifiedAssetAsyncResumesAfterCancellation()
     {
         var bytes = Encoding.UTF8.GetBytes("resumable model");
         var hash = Convert.ToHexString(SHA256.HashData(bytes));
@@ -123,6 +123,12 @@ public sealed class AutoTagModelManifestTests
         var offset = 4;
         using var client = new HttpClient(new DelegateHandler(request =>
         {
+            if (request.Headers.Range is null)
+            {
+                var interrupted = new StreamContent(new FailingAfterBytesStream(bytes, offset));
+                interrupted.Headers.ContentLength = bytes.Length;
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = interrupted };
+            }
             Assert.Equal(offset, request.Headers.Range!.Ranges.Single().From);
             var response = new HttpResponseMessage(
                 HttpStatusCode.PartialContent)
@@ -139,57 +145,33 @@ public sealed class AutoTagModelManifestTests
 
         try
         {
-            await File.WriteAllBytesAsync(
-                destination + ".partial",
-                bytes[..offset],
-                TestContext.Current.CancellationToken);
+            var token = TestContext.Current.CancellationToken;
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var uri = new Uri("https://assets.example/releases/v1/asset.bin");
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                AutoTagModelManager.DownloadVerifiedAssetAsync(
+                    client, destination, asset, uri, 0, bytes.Length,
+                    new CancellingProgress(cancellation), cancellation.Token));
+            Assert.False(File.Exists(destination));
+            Assert.Equal(offset, new FileInfo(destination + ".partial").Length);
             var progress = new List<AutoTagModelDownloadProgress>();
 
             await AutoTagModelManager.DownloadVerifiedAssetAsync(
                 client,
                 destination,
                 asset,
-                new Uri("https://assets.example/releases/v1/asset.bin"),
+                uri,
                 0,
                 asset.DownloadSizeBytes,
                 new RecordingProgress(progress),
-                TestContext.Current.CancellationToken);
+                token);
 
             Assert.Equal(bytes, await File.ReadAllBytesAsync(
                 destination,
-                TestContext.Current.CancellationToken));
+                token));
             Assert.False(File.Exists(destination + ".partial"));
             Assert.Contains(progress, item =>
                 item.BytesDownloaded == asset.DownloadSizeBytes);
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
-    }
-
-    [Fact]
-    public async Task DownloadVerifiedAssetAsyncCancellationRetainsOnlyUnverifiedPartial()
-    {
-        var bytes = new byte[3 * 1_048_576];
-        var asset = new AutoTagAssetDefinition(
-            "asset.bin", null, Convert.ToHexString(SHA256.HashData(bytes)), bytes.Length);
-        var root = Path.Combine(Path.GetTempPath(), $"cancel-download-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(root);
-        var destination = Path.Combine(root, asset.FileName);
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(
-            TestContext.Current.CancellationToken);
-        using var client = new HttpClient(new DelegateHandler(_ =>
-            new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) }));
-        try
-        {
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                AutoTagModelManager.DownloadVerifiedAssetAsync(
-                    client, destination, asset,
-                    new Uri("https://assets.example/releases/v1/asset.bin"),
-                    0, bytes.Length, new CancellingProgress(cancellation), cancellation.Token));
-            Assert.False(File.Exists(destination));
-            Assert.InRange(new FileInfo(destination + ".partial").Length, 1, bytes.Length - 1);
         }
         finally
         {
@@ -308,6 +290,9 @@ public sealed class AutoTagModelManifestTests
         var manager = new AutoTagModelManager(sessions, httpClient: client);
         try
         {
+            Assert.Equal(AutoTagAssetAvailability.Missing, await manager.VerifyProfileAssetsAsync(
+                profileId, root, TestContext.Current.CancellationToken));
+            Assert.Empty(requests);
             await Assert.ThrowsAsync<HttpRequestException>(() =>
                 manager.DownloadProfileAssetsAsync(profileId, root,
                     cancellationToken: TestContext.Current.CancellationToken));
@@ -398,7 +383,8 @@ public sealed class AutoTagModelManifestTests
                 Assert.True(File.Exists(Path.Combine(Path.GetDirectoryName(destination)!, notice.FileName))));
             Assert.False(File.Exists(destination + ".partial"));
             Assert.Equal(AutoTagDownloadState.Downloaded, manager.GetDownloadStatus(profileId, null).State);
-            await manager.EnsureModelAsync(profileId, null, TestContext.Current.CancellationToken);
+            Assert.Equal(AutoTagAssetAvailability.Ready,
+                await manager.VerifyProfileAssetsAsync(profileId, null, TestContext.Current.CancellationToken));
             var tagger = new AutoTaggingService(sessions, manager);
             tagger.LoadModel(profileId, null);
             await manager.DownloadProfileAssetsAsync(
@@ -440,10 +426,10 @@ public sealed class AutoTagModelManifestTests
                 Assert.True(File.Exists(Path.Combine(profileDirectory, notice)));
             }
 
-            await manager.EnsureModelAsync(
+            Assert.Equal(AutoTagAssetAvailability.Ready, await manager.VerifyProfileAssetsAsync(
                 profileId,
                 root,
-                TestContext.Current.CancellationToken);
+                TestContext.Current.CancellationToken));
             var tagger = new AutoTaggingService(sessions, manager);
             tagger.LoadModel(profileId, root);
             Assert.NotNull(sessions.LoadModelPath(

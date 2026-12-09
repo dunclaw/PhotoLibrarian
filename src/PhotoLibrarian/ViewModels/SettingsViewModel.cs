@@ -20,13 +20,13 @@ public partial class SettingsViewModel : ObservableObject
     private readonly AutoTagModelManager _autoTagModelManager;
     private readonly AutoTagBenchmarkProcessor _benchmarkProcessor;
     private readonly LibraryIndexMaintenanceService _indexMaintenanceService;
-    private readonly MapSettingsStore _mapSettingsStore = new();
+    private readonly MapSettingsStore _mapSettingsStore;
     private MapProvider _mapProvider;
     private Dictionary<string, AutoTagQualityStatus> _qualityStatuses = [];
     private bool _isInitializing;
     private bool _stoppingIndexMaintenance;
     private bool _checkingIndexBackup;
-    private CancellationTokenSource? _modelDownloadCancellation;
+    private CancellationTokenSource? _modelSetupCancellation;
 
     [ObservableProperty]
     public partial bool IsOpen { get; set; }
@@ -105,6 +105,12 @@ public partial class SettingsViewModel : ObservableObject
     public partial string ModelDownloadStatus { get; set; } = "";
 
     [ObservableProperty]
+    internal partial AutoTagDownloadState? ModelAssetsOnDisk { get; set; }
+
+    [ObservableProperty]
+    internal partial AutoTagAssetAvailability? VerifiedModelAssets { get; set; }
+
+    [ObservableProperty]
     public partial string ModelDirectory { get; set; } = "";
 
     [ObservableProperty]
@@ -123,13 +129,36 @@ public partial class SettingsViewModel : ObservableObject
     public partial bool IsModelDownloadRunning { get; set; }
 
     [ObservableProperty]
+    internal partial bool IsModelVerificationRunning { get; set; }
+
+    internal bool IsModelSetupBusy => _modelSetupCancellation is not null;
+    internal bool CanPrepareModel => !IsModelSetupBusy && !IsBenchmarkRunning && !IsAutoTaggingRunning;
+    internal bool CanTrustSelectedProfile => CanPrepareModel &&
+        SelectedProfile.CanBeApproved && !IsSelectedProfileApproved &&
+        ModelAssetsOnDisk == AutoTagDownloadState.Downloaded &&
+        VerifiedModelAssets is not AutoTagAssetAvailability.Invalid;
+    internal bool CanEnableBackgroundTagging => CanPrepareModel &&
+        SelectedProfile.CanBeApproved && IsSelectedProfileApproved &&
+        ModelAssetsOnDisk == AutoTagDownloadState.Downloaded &&
+        VerifiedModelAssets is null or AutoTagAssetAvailability.Ready;
+    internal bool SupportsHostedModelDownload => SelectedProfile.ManifestUri is not null;
+    internal bool SupportsLegacyModelDownload => !SupportsHostedModelDownload && !SelectedProfile.RequiresLocalImport;
+    internal bool SupportsModelImport => SelectedProfile.RequiresLocalImport ||
+        SelectedProfile.ManifestUri is not null;
+
+    internal string ModelDownloadDisclosure => ResourceStrings.Format(
+        "TagModelDownloadDisclosure", SelectedProfile.DisplayName, ModelDownloadSize, ModelDirectory);
+
+    internal bool ShouldOfferHostedDownloadForSelection => SupportsHostedModelDownload &&
+        VerifiedModelAssets != AutoTagAssetAvailability.Ready &&
+        (ModelAssetsOnDisk != AutoTagDownloadState.Downloaded ||
+            VerifiedModelAssets == AutoTagAssetAvailability.Invalid);
+
+    [ObservableProperty]
     public partial double ModelDownloadProgress { get; set; }
 
     [ObservableProperty]
     public partial string ModelDownloadMessage { get; set; } = "";
-
-    [ObservableProperty]
-    public partial bool ModelDownloadHasError { get; set; }
 
     [ObservableProperty]
     public partial bool IsAutoTagCleanupRunning { get; set; }
@@ -175,6 +204,7 @@ public partial class SettingsViewModel : ObservableObject
 
     public event EventHandler<AutoTaggingSettingsChangedEventArgs>?
         AutoTaggingSettingsChanged;
+    internal event Action? ModelAssetsPrepared;
 
     public SettingsViewModel(
         CacheDatabase db,
@@ -182,12 +212,25 @@ public partial class SettingsViewModel : ObservableObject
         AutoTagModelManager autoTagModelManager,
         AutoTagBenchmarkProcessor benchmarkProcessor,
         LibraryIndexMaintenanceService indexMaintenanceService)
+        : this(db, autoTaggingSettingsStore, autoTagModelManager, benchmarkProcessor,
+            indexMaintenanceService, new MapSettingsStore())
+    {
+    }
+
+    internal SettingsViewModel(
+        CacheDatabase db,
+        AutoTaggingSettingsStore autoTaggingSettingsStore,
+        AutoTagModelManager autoTagModelManager,
+        AutoTagBenchmarkProcessor benchmarkProcessor,
+        LibraryIndexMaintenanceService indexMaintenanceService,
+        MapSettingsStore mapSettingsStore)
     {
         _db = db;
         _autoTaggingSettingsStore = autoTaggingSettingsStore;
         _autoTagModelManager = autoTagModelManager;
         _benchmarkProcessor = benchmarkProcessor;
         _indexMaintenanceService = indexMaintenanceService;
+        _mapSettingsStore = mapSettingsStore;
         MapProvider = _mapSettingsStore.Load();
 
         _isInitializing = true;
@@ -208,8 +251,8 @@ public partial class SettingsViewModel : ObservableObject
         ModelDirectory = _autoTagModelManager.ResolveRootDirectory(
             settings.ModelDirectory);
         AutoTaggingStatus = settings.CanRun
-            ? "Waiting for the app to be idle"
-            : "Automatic tagging is off";
+            ? ResourceStrings.Get("TagBackgroundWaiting")
+            : ResourceStrings.Get("TagBackgroundOff");
         _isInitializing = false;
         RefreshSelectedProfileDetails();
         SetModelImportGuidance();
@@ -545,8 +588,7 @@ public partial class SettingsViewModel : ObservableObject
     public void SelectProfile(string profileId)
     {
         if (IsBenchmarkRunning ||
-            IsModelImportRunning ||
-            IsModelDownloadRunning ||
+            IsModelSetupBusy ||
             profileId == SelectedProfileId ||
             !AutoTagModelCatalog.TryGet(profileId, out var definition))
         {
@@ -562,7 +604,7 @@ public partial class SettingsViewModel : ObservableObject
             AutoTagModelCatalog.TinyClipConfidenceToOpenness(
                 ConfidencePercent);
         IsAutoTaggingEnabled = false;
-        AutoTaggingStatus = "Automatic tagging is off";
+        AutoTaggingStatus = ResourceStrings.Get("TagBackgroundOff");
         HasBenchmarkResults = false;
         BenchmarkFolder = string.Empty;
         BenchmarkExamples.Clear();
@@ -576,6 +618,9 @@ public partial class SettingsViewModel : ObservableObject
 
     public void SetModelDirectory(string directory)
     {
+        if (IsModelSetupBusy)
+            return;
+
         try
         {
             var preparedDirectory =
@@ -583,27 +628,29 @@ public partial class SettingsViewModel : ObservableObject
             _isInitializing = true;
             ModelDirectory = preparedDirectory;
             _isInitializing = false;
-            ClearModelDownloadFeedback();
-            ModelDownloadStatus =
-                "Location changed. Existing files were left in their previous location.";
+            SetModelImportGuidance();
             SaveAutoTaggingSettings();
             RefreshSelectedProfileDetails();
+            ModelDownloadMessage = ResourceStrings.Get("TagModelDirectoryChanged");
         }
         catch (Exception exception)
             when (exception is IOException or UnauthorizedAccessException
                 or ArgumentException or NotSupportedException)
         {
             ModelDownloadStatus =
-                $"The model folder could not be used: {exception.Message}";
+                ResourceStrings.Format("TagModelDirectoryFailed", exception.Message);
         }
     }
 
     public void ResetModelDirectory()
     {
+        if (IsModelSetupBusy)
+            return;
+
         _isInitializing = true;
         ModelDirectory = _autoTagModelManager.DefaultDirectory;
         _isInitializing = false;
-        ClearModelDownloadFeedback();
+        SetModelImportGuidance();
         SaveAutoTaggingSettings();
         RefreshSelectedProfileDetails();
     }
@@ -612,36 +659,31 @@ public partial class SettingsViewModel : ObservableObject
         string sourceDirectory,
         CancellationToken cancellationToken = default)
     {
-        if (IsModelImportRunning ||
-            IsModelDownloadRunning ||
-            IsBenchmarkRunning)
+        if (!CanPrepareModel || !SupportsModelImport)
         {
             return false;
         }
 
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _modelSetupCancellation = cancellation;
         IsModelImportRunning = true;
-        ClearModelDownloadFeedback();
         ModelImportHasError = false;
-        ModelImportMessage =
-            $"Importing and verifying {SelectedProfile.DisplayName}…";
+        ModelDownloadMessage = ResourceStrings.Get("TagModelImporting");
         try
         {
             await _autoTagModelManager.ImportProfileAssetsAsync(
                 SelectedProfileId,
                 sourceDirectory,
                 GetCustomModelDirectory(),
-                cancellationToken);
+                cancellation.Token);
             RefreshSelectedProfileDetails();
-            ModelImportMessage =
-                $"{SelectedProfile.DisplayName} model and label assets were verified and copied " +
-                "into managed storage.";
+            MarkModelReady("TagModelImported");
             return true;
         }
         catch (OperationCanceledException)
-            when (cancellationToken.IsCancellationRequested)
+            when (cancellation.IsCancellationRequested)
         {
-            ModelImportHasError = true;
-            ModelImportMessage = "Model import was canceled.";
+            ModelDownloadMessage = ResourceStrings.Get("TagModelImportCanceled");
             return false;
         }
         catch (Exception exception)
@@ -651,39 +693,42 @@ public partial class SettingsViewModel : ObservableObject
                 ArgumentException)
         {
             ModelImportHasError = true;
-            ModelImportMessage = exception.Message;
+            ModelDownloadMessage = ResourceStrings.Format("TagModelImportFailed", exception.Message);
             return false;
         }
         finally
         {
+            _modelSetupCancellation = null;
             IsModelImportRunning = false;
         }
     }
 
-    public async Task<bool> DownloadSelectedModelAssetsAsync()
+    internal Task<bool> GetLatestModelAsync() => DownloadSelectedModelAssetsAsync(SupportsHostedModelDownload);
+
+    internal Task<bool> DownloadLegacyModelAssetsAsync() => DownloadSelectedModelAssetsAsync(SupportsLegacyModelDownload);
+
+    private async Task<bool> DownloadSelectedModelAssetsAsync(bool supported)
     {
-        if (IsModelDownloadRunning ||
-            IsModelImportRunning ||
-            IsBenchmarkRunning ||
-            IsAutoTaggingRunning)
+        if (!CanPrepareModel || !supported)
         {
             return false;
         }
 
         using var cancellation = new CancellationTokenSource();
-        _modelDownloadCancellation = cancellation;
+        _modelSetupCancellation = cancellation;
         IsModelDownloadRunning = true;
-        ClearModelDownloadFeedback();
+        ModelImportHasError = false;
+        ModelDownloadProgress = 0;
+        ModelDownloadMessage = ResourceStrings.Format("TagModelPreparingDownload", SelectedProfile.DisplayName);
+
+        var progress = new Progress<AutoTagModelDownloadProgress>(
+            value =>
+            {
+                if (_modelSetupCancellation == cancellation && !cancellation.IsCancellationRequested)
+                    UpdateModelDownloadProgress(value);
+            });
         try
         {
-            ModelDownloadMessage = ResourceStrings.Get("ModelDownloadPreparing");
-            var progress = new Progress<AutoTagModelDownloadProgress>(update =>
-            {
-                if (ReferenceEquals(_modelDownloadCancellation, cancellation))
-                {
-                    UpdateModelDownloadProgress(update);
-                }
-            });
             await _autoTagModelManager.DownloadProfileAssetsAsync(
                 SelectedProfileId,
                 GetCustomModelDirectory(),
@@ -691,21 +736,21 @@ public partial class SettingsViewModel : ObservableObject
                 cancellation.Token);
             ModelDownloadProgress = 100;
             RefreshSelectedProfileDetails();
-            ModelDownloadMessage = ResourceStrings.Get("ModelDownloadReady");
+            MarkModelReady("TagModelDownloaded");
             return true;
         }
         catch (OperationCanceledException)
             when (cancellation.IsCancellationRequested)
         {
             RefreshSelectedProfileDetails();
-            ModelDownloadMessage = ResourceStrings.Get("ModelDownloadCanceled");
+            ModelDownloadMessage = ResourceStrings.Get("TagModelDownloadCanceled");
             return false;
         }
         catch (OperationCanceledException)
         {
             RefreshSelectedProfileDetails();
-            ModelDownloadHasError = true;
-            ModelDownloadMessage = ResourceStrings.Get("ModelDownloadTimedOut");
+            ModelImportHasError = true;
+            ModelDownloadMessage = ResourceStrings.Get("TagModelDownloadTimeout");
             return false;
         }
         catch (Exception exception)
@@ -717,19 +762,88 @@ public partial class SettingsViewModel : ObservableObject
                 ArgumentException)
         {
             RefreshSelectedProfileDetails();
-            ModelDownloadHasError = true;
-            ModelDownloadMessage = ResourceStrings.Format("ModelDownloadFailed", exception.Message);
+            ModelImportHasError = true;
+            ModelDownloadMessage = ResourceStrings.Format("TagModelDownloadFailed", exception.Message);
             return false;
         }
         finally
         {
-            _modelDownloadCancellation = null;
+            _modelSetupCancellation = null;
             IsModelDownloadRunning = false;
         }
     }
 
-    public void CancelModelDownload() =>
-        _modelDownloadCancellation?.Cancel();
+    internal async Task<bool> VerifySelectedModelAssetsAsync()
+    {
+        if (!CanPrepareModel)
+            return false;
+
+        using var cancellation = new CancellationTokenSource();
+        _modelSetupCancellation = cancellation;
+        IsModelVerificationRunning = true;
+        ModelImportHasError = false;
+        VerifiedModelAssets = null;
+        ModelDownloadMessage = ResourceStrings.Get("TagModelVerifying");
+        try
+        {
+            var availability = await _autoTagModelManager.VerifyProfileAssetsAsync(
+                SelectedProfileId, GetCustomModelDirectory(), cancellation.Token);
+            RefreshSelectedProfileDetails();
+            if (availability == AutoTagAssetAvailability.Ready &&
+                ModelAssetsOnDisk != AutoTagDownloadState.Downloaded)
+                availability = AutoTagAssetAvailability.Missing;
+            VerifiedModelAssets = availability;
+            ModelDownloadMessage = DescribeModelAssets(availability);
+            ModelImportHasError = availability != AutoTagAssetAvailability.Ready;
+            if (!ModelImportHasError)
+                ModelAssetsPrepared?.Invoke();
+            return !ModelImportHasError;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            ModelDownloadMessage = ResourceStrings.Get("TagModelVerificationCanceled");
+            return false;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            ModelImportHasError = true;
+            ModelDownloadMessage = ResourceStrings.Format("TagModelVerificationFailed", exception.Message);
+            return false;
+        }
+        finally
+        {
+            _modelSetupCancellation = null;
+            IsModelVerificationRunning = false;
+        }
+    }
+
+    internal void CancelModelSetup() => _modelSetupCancellation?.Cancel();
+
+    internal void RefreshModelAssetsForSelectedReview(AutoTagAssetAvailability? availability = null)
+    {
+        RefreshSelectedProfileDetails();
+        if (availability is { } unavailable)
+        {
+            VerifiedModelAssets = unavailable;
+            ModelDownloadMessage = DescribeModelAssets(unavailable);
+            ModelImportHasError = true;
+        }
+    }
+
+    private void MarkModelReady(string messageKey)
+    {
+        VerifiedModelAssets = AutoTagAssetAvailability.Ready;
+        ModelDownloadMessage = ResourceStrings.Get(messageKey);
+        ModelAssetsPrepared?.Invoke();
+    }
+
+    internal static string DescribeModelAssets(AutoTagAssetAvailability availability) =>
+        ResourceStrings.Get(availability switch
+        {
+            AutoTagAssetAvailability.Missing => "TagModelFilesMissing",
+            AutoTagAssetAvailability.Invalid => "TagModelFilesInvalid",
+            _ => "TagModelFilesVerified"
+        });
 
     public async Task DeleteSelectedModelAssetsAsync()
     {
@@ -738,7 +852,7 @@ public partial class SettingsViewModel : ObservableObject
             await _autoTagModelManager.DeleteProfileAssetsAsync(
                 SelectedProfileId,
                 GetCustomModelDirectory());
-            ClearModelDownloadFeedback();
+            SetModelImportGuidance();
             RefreshSelectedProfileDetails();
         }
         catch (Exception exception)
@@ -755,7 +869,7 @@ public partial class SettingsViewModel : ObservableObject
         {
             await _autoTagModelManager.DeleteAllProfileAssetsAsync(
                 GetCustomModelDirectory());
-            ClearModelDownloadFeedback();
+            SetModelImportGuidance();
             RefreshSelectedProfileDetails();
         }
         catch (Exception exception)
@@ -770,9 +884,7 @@ public partial class SettingsViewModel : ObservableObject
         string folderPath,
         CancellationToken cancellationToken = default)
     {
-        if (IsBenchmarkRunning ||
-            IsModelImportRunning ||
-            IsModelDownloadRunning)
+        if (IsBenchmarkRunning || IsModelSetupBusy)
         {
             return;
         }
@@ -782,9 +894,7 @@ public partial class SettingsViewModel : ObservableObject
         HasBenchmarkResults = false;
         BenchmarkFolder = folderPath;
         BenchmarkExamples.Clear();
-        BenchmarkSummary = definition.RequiresLocalImport
-            ? "Loading the imported model, then evaluating up to 50 images…"
-            : "Downloading or loading the model, then evaluating up to 50 images…";
+        BenchmarkSummary = ResourceStrings.Get("TagModelBenchmarkLoading");
         try
         {
             var result = await _benchmarkProcessor.RunAsync(
@@ -792,6 +902,11 @@ public partial class SettingsViewModel : ObservableObject
                 CreateSettings() with { IsEnabled = false },
                 50,
                 cancellationToken);
+            if (result.Assets != AutoTagAssetAvailability.Ready)
+            {
+                BenchmarkSummary = DescribeModelAssets(result.Assets);
+                return;
+            }
             foreach (var example in result.Examples)
             {
                 var value = example.Error is not null
@@ -829,7 +944,7 @@ public partial class SettingsViewModel : ObservableObject
         }
     }
 
-    public void ApproveSelectedProfile()
+    public async Task ApproveSelectedProfileAsync()
     {
         var definition =
             AutoTagModelCatalog.ForId(SelectedProfileId);
@@ -840,16 +955,18 @@ public partial class SettingsViewModel : ObservableObject
             return;
         }
 
-        SetQualityStatus(AutoTagQualityStatus.Approved);
-        AutoTaggingStatus =
-            "Profile approved. Waiting for the app to be idle.";
+        if (CanTrustSelectedProfile &&
+            (VerifiedModelAssets == AutoTagAssetAvailability.Ready || await VerifySelectedModelAssetsAsync()))
+        {
+            SetQualityStatus(AutoTagQualityStatus.Approved);
+        }
     }
 
     public void RejectSelectedProfile()
     {
         SetQualityStatus(AutoTagQualityStatus.Rejected);
         AutoTaggingStatus =
-            "Profile rejected. Automatic tagging is off.";
+            ResourceStrings.Get("TagBackgroundOff");
     }
 
     partial void OnIsAutoTaggingEnabledChanged(bool value)
@@ -859,17 +976,22 @@ public partial class SettingsViewModel : ObservableObject
             return;
         }
 
-        if (value && !IsSelectedProfileApproved)
+        if (value && !CanEnableBackgroundTagging)
         {
             _isInitializing = true;
             IsAutoTaggingEnabled = false;
             _isInitializing = false;
-            AutoTaggingStatus =
-                "Trust the selected profile before enabling automatic tagging.";
+            AutoTaggingStatus = ResourceStrings.Get("TagBackgroundNeedsTrust");
             return;
         }
 
-        SaveAutoTaggingSettings();
+        AutoTaggingStatus = ResourceStrings.Get(value ? "TagBackgroundWaiting" : "TagBackgroundOff");
+        if (!SaveAutoTaggingSettings())
+        {
+            _isInitializing = true;
+            IsAutoTaggingEnabled = !value;
+            _isInitializing = false;
+        }
     }
 
     partial void OnMaximumTagsChanged(int value)
@@ -906,14 +1028,24 @@ public partial class SettingsViewModel : ObservableObject
     {
         var definition =
             AutoTagModelCatalog.ForId(SelectedProfileId);
+        var previousStatus = _qualityStatuses.GetValueOrDefault(definition.ApprovalKey);
+        var wasEnabled = IsAutoTaggingEnabled;
         _qualityStatuses[definition.ApprovalKey] = status;
         _isInitializing = true;
         IsSelectedProfileApproved =
             status == AutoTagQualityStatus.Approved;
-        IsAutoTaggingEnabled = IsSelectedProfileApproved;
+        if (!IsSelectedProfileApproved)
+            IsAutoTaggingEnabled = false;
         _isInitializing = false;
         QualityStatus = FormatQualityStatus(status);
-        SaveAutoTaggingSettings();
+        if (!SaveAutoTaggingSettings())
+        {
+            _qualityStatuses[definition.ApprovalKey] = previousStatus;
+            _isInitializing = true;
+            IsAutoTaggingEnabled = wasEnabled;
+            _isInitializing = false;
+            RefreshSelectedProfileDetails();
+        }
     }
 
     private void RefreshSelectedProfileDetails()
@@ -935,62 +1067,36 @@ public partial class SettingsViewModel : ObservableObject
                 _autoTagModelManager.GetDownloadStatus(
                     SelectedProfileId,
                     GetCustomModelDirectory());
-            ModelDownloadStatus = downloadStatus.State switch
+            ModelAssetsOnDisk = downloadStatus.State;
+            if (downloadStatus.State != AutoTagDownloadState.Downloaded &&
+                VerifiedModelAssets == AutoTagAssetAvailability.Ready)
+                VerifiedModelAssets = null;
+            ModelDownloadStatus = ResourceStrings.Format(downloadStatus.State switch
             {
-                AutoTagDownloadState.Downloaded
-                    when definition.RequiresLocalImport =>
-                    $"Imported ({FormatByteSize(downloadStatus.BytesOnDisk)} on disk)",
-                AutoTagDownloadState.PartiallyDownloaded
-                    when definition.RequiresLocalImport =>
-                    $"Partially imported ({FormatByteSize(downloadStatus.BytesOnDisk)} on disk)",
-                AutoTagDownloadState.NotDownloaded
-                    when definition.RequiresLocalImport =>
-                    "Not imported",
-                AutoTagDownloadState.Downloaded =>
-                    $"Downloaded ({FormatByteSize(downloadStatus.BytesOnDisk)} on disk)",
-                AutoTagDownloadState.PartiallyDownloaded =>
-                    $"Partially downloaded ({FormatByteSize(downloadStatus.BytesOnDisk)} on disk)",
-                _ => "Not downloaded"
-            };
+                AutoTagDownloadState.Downloaded => "TagModelFilesPresent",
+                AutoTagDownloadState.PartiallyDownloaded => "TagModelFilesPartial",
+                _ => "TagModelFilesAbsent"
+            }, FormatByteSize(downloadStatus.BytesOnDisk));
         }
         catch (Exception exception)
             when (exception is IOException or UnauthorizedAccessException)
         {
+            ModelAssetsOnDisk = null;
             ModelDownloadStatus =
-                $"Model status is unavailable: {exception.Message}";
+                ResourceStrings.Format("TagModelStatusUnavailable", exception.Message);
         }
     }
 
     private void SetModelImportGuidance()
     {
+        VerifiedModelAssets = null;
         ModelImportHasError = false;
-        ClearModelDownloadFeedback();
-        var profile = SelectedProfile;
-        if (profile.ManifestUri is not null)
-        {
-            ModelImportMessage =
-                "For offline setup, select a folder containing " +
-                $"'{profile.ModelAsset.FileName}' and '{profile.LabelsAsset.FileName}'. " +
-                "Imported source files are verified, copied, and never modified.";
-        }
-        else if (profile.RequiresLocalImport)
-        {
-            ModelImportMessage =
-                $"{profile.DisplayName} is not distributed by PhotoLibrarian yet. Select a folder " +
-                $"containing '{profile.ModelAsset.FileName}' and " +
-                $"'{profile.LabelsAsset.FileName}'. Source files are verified, copied, and never modified.";
-        }
-        else
-        {
-            ModelImportMessage = string.Empty;
-        }
-    }
-
-    private void ClearModelDownloadFeedback()
-    {
-        ModelDownloadHasError = false;
         ModelDownloadMessage = string.Empty;
         ModelDownloadProgress = 0;
+        var profile = SelectedProfile;
+        ModelImportMessage = SupportsModelImport
+            ? ResourceStrings.Format("TagModelImportGuidance", profile.ModelAsset.FileName, profile.LabelsAsset.FileName)
+            : string.Empty;
     }
 
     private void UpdateModelDownloadProgress(
@@ -1004,10 +1110,8 @@ public partial class SettingsViewModel : ObservableObject
                 100);
         }
 
-        ModelDownloadMessage = ResourceStrings.Format(
-            "ModelDownloadBytes",
-            FormatByteSize(progress.BytesDownloaded),
-            FormatByteSize(progress.TotalBytes));
+        ModelDownloadMessage = ResourceStrings.Format("TagModelDownloading",
+            progress.FileName, FormatByteSize(progress.BytesDownloaded), FormatByteSize(progress.TotalBytes));
     }
 
     private AutoTaggingSettings CreateSettings() => new(
@@ -1037,7 +1141,7 @@ public partial class SettingsViewModel : ObservableObject
         BenchmarkSummary = message;
         QualityStatus = FormatQualityStatus(
             AutoTagQualityStatus.Untested);
-        AutoTaggingStatus = "Automatic tagging is off";
+        AutoTaggingStatus = ResourceStrings.Get("TagBackgroundOff");
         SaveAutoTaggingSettings();
     }
 
@@ -1049,11 +1153,11 @@ public partial class SettingsViewModel : ObservableObject
             ? null
             : ModelDirectory;
 
-    private void SaveAutoTaggingSettings()
+    private bool SaveAutoTaggingSettings()
     {
         if (_isInitializing)
         {
-            return;
+            return false;
         }
 
         var settings = CreateSettings();
@@ -1064,13 +1168,14 @@ public partial class SettingsViewModel : ObservableObject
         catch (Exception exception)
             when (exception is IOException or UnauthorizedAccessException)
         {
-            AutoTaggingStatus =
-                $"The setting could not be saved: {exception.Message}";
+            AutoTaggingStatus = ResourceStrings.Format("TagBackgroundSaveFailed", exception.Message);
+            return false;
         }
 
         AutoTaggingSettingsChanged?.Invoke(
             this,
             new AutoTaggingSettingsChangedEventArgs(settings));
+        return true;
     }
 
     private static string GetDatabasePath()
@@ -1085,14 +1190,12 @@ public partial class SettingsViewModel : ObservableObject
 
     private static string FormatQualityStatus(
         AutoTagQualityStatus status) =>
-        status switch
+        ResourceStrings.Get(status switch
         {
-            AutoTagQualityStatus.Approved =>
-                "Approved for automatic tagging",
-            AutoTagQualityStatus.Rejected =>
-                "Rejected — automatic tagging is blocked",
-            _ => "Not trusted — review before enabling"
-        };
+            AutoTagQualityStatus.Approved => "TagProfileTrusted",
+            AutoTagQualityStatus.Rejected => "TagProfileRejected",
+            _ => "TagProfileNotTrusted"
+        });
 
     private static string FormatByteSize(long bytes) =>
         bytes >= 1024 * 1024

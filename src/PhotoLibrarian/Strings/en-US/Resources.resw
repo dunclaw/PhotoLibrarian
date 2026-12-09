@@ -134,25 +134,11 @@
   <data name="MapLatitudeLink.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Open latitude and longitude on a map</value></data>
   <data name="MapLongitudeLink.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Open latitude and longitude on a map</value></data>
   <data name="MapProviderSaveFailed" xml:space="preserve"><value>Could not save map provider: {0}</value></data>
-  <data name="GetLatestModel" xml:space="preserve"><value>Get latest Model</value></data>
-  <data name="DownloadLegacyModel" xml:space="preserve"><value>Download legacy model</value></data>
-  <data name="DownloadModelAssetsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Download the compatible model for the selected profile. This does not turn on automatic tagging.</value></data>
-  <data name="CancelModelDownloadButton.Content" xml:space="preserve"><value>Cancel download</value></data>
-  <data name="ModelDownloadProgressBar.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Model download progress</value></data>
-  <data name="ModelDownloadSize" xml:space="preserve"><value>Model size: {0}</value></data>
-  <data name="ModelDownloadPreparing" xml:space="preserve"><value>Preparing model download...</value></data>
-  <data name="ModelDownloadBytes" xml:space="preserve"><value>Downloading model: {0} of {1}</value></data>
-  <data name="ModelDownloadReady" xml:space="preserve"><value>Model verified and ready. Automatic tagging settings were not changed.</value></data>
-  <data name="ModelDownloadCanceled" xml:space="preserve"><value>Download canceled. Select the download button again to resume.</value></data>
-  <data name="ModelDownloadTimedOut" xml:space="preserve"><value>Model download timed out. Select the download button again to retry.</value></data>
-  <data name="ModelDownloadFailed" xml:space="preserve"><value>Could not download the model: {0} Select the download button again to retry.</value></data>
   <data name="AdvancedModelSettings.Header" xml:space="preserve"><value>Advanced model settings</value></data>
   <data name="ChooseModelDirectoryButton.Content" xml:space="preserve"><value>Choose model folder</value></data>
   <data name="ResetModelDirectoryButton.Content" xml:space="preserve"><value>Use default folder</value></data>
   <data name="ModelDirectoryChangeHelp.Text" xml:space="preserve"><value>PhotoLibrarian uses the default folder unless you choose another. Changing folders leaves existing model files where they are.</value></data>
   <data name="ModelSourceLink.Content" xml:space="preserve"><value>Model source and license</value></data>
-  <data name="ModelImportInfoBar.Title" xml:space="preserve"><value>Offline model setup</value></data>
-  <data name="ImportModelAssetsButton.Content" xml:space="preserve"><value>Import model assets</value></data>
   <data name="MapLaunchFailed" xml:space="preserve"><value>Could not open the map in a browser.</value></data>
   <data name="MapLaunchError" xml:space="preserve"><value>Could not open the map: {0}</value></data>
   <data name="HierarchyCleanupDescription.Text" xml:space="preserve"><value>Clean up legacy hierarchy tags in watched photos, including older automatic tags stored only in the cache. Keep the longest tag in each slash-delimited branch and save it portably with the photo.</value></data>
@@ -446,6 +432,58 @@ Backup: {3}
   <data name="AutoTagReviewSubtitle.Text" xml:space="preserve">
     <value>Review these suggestions here; the photo stays visible. Nothing is saved until you add them.</value>
   </data>
+  <data name="TagBackgroundDescription.Text" xml:space="preserve"><value>Trust a verified profile, then turn on background tagging separately to add tags across your library while the app is idle. Use Suggest tags beside your photo's descriptive tags to review suggestions without turning this on.</value></data>
+  <data name="TagBackgroundToggle.Header" xml:space="preserve"><value>Enable background tagging for the library</value></data>
+  <data name="TagBackgroundToggle.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Enable background tagging for the library</value></data>
+  <data name="TagTrustProfileButton.Content" xml:space="preserve"><value>Trust this profile</value></data>
+  <data name="TagBackgroundWaiting" xml:space="preserve"><value>Background tagging is on and waiting for the app to be idle.</value></data>
+  <data name="TagBackgroundOff" xml:space="preserve"><value>Background tagging is off.</value></data>
+  <data name="TagBackgroundNeedsTrust" xml:space="preserve"><value>Verify the model files and trust the profile before enabling background tagging.</value></data>
+  <data name="TagBackgroundSaveFailed" xml:space="preserve"><value>Tagging preferences could not be saved: {0}</value></data>
+  <data name="TagBackgroundAssetsUnavailable" xml:space="preserve"><value>Background tagging is on but paused. {0}</value></data>
+  <data name="TagBackgroundPassFinished" xml:space="preserve"><value>Background tagging added {0:N0} tags in this pass.</value></data>
+  <data name="TagProfileTrusted" xml:space="preserve"><value>Trusted for background tagging</value></data>
+  <data name="TagProfileRejected" xml:space="preserve"><value>Rejected. Tag suggestions and background tagging are blocked.</value></data>
+  <data name="TagProfileNotTrusted" xml:space="preserve"><value>Not yet trusted for background tagging</value></data>
+  <data name="TagModelProfileUnavailable" xml:space="preserve"><value>This profile is not available for suggestions. Choose a supported profile in Settings, or add tags by hand.</value></data>
+  <data name="TagModelSetupIntro" xml:space="preserve"><value>{0} suggests descriptive tags on this device. Try it on the selected photos, then choose whether to add the suggestions. This doesn't change your background tagging preference.</value></data>
+  <data name="TagModelDownloadDisclosure" xml:space="preserve"><value>{0} needs about {1} and is saved in {2}. Allow space for the files being downloaded, plus any existing copies. Only model files are downloaded; your photos are not sent to the download host.</value></data>
+  <data name="TagModelSetupBusy" xml:space="preserve"><value>The model is in use. Wait for the current operation to finish, or add tags by hand.</value></data>
+  <data name="GetLatestTagModelButton.Content" xml:space="preserve"><value>Get latest Model</value></data>
+  <data name="GetLatestTagModelButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Download the compatible model for the selected profile without turning on background tagging.</value></data>
+  <data name="DownloadLegacyTagModelButton.Content" xml:space="preserve"><value>Download legacy model</value></data>
+  <data name="TagModelAdvancedSetupHint" xml:space="preserve"><value>No hosted download is available for this profile. To set up its files, open Settings &gt; Advanced model settings.</value></data>
+  <data name="VerifyTagFilesButton.Content" xml:space="preserve"><value>Verify local files</value></data>
+  <data name="ImportTagFilesButton.Content" xml:space="preserve"><value>Import model files</value></data>
+  <data name="TryTagsButton.Content" xml:space="preserve"><value>Try on selected photos</value></data>
+  <data name="CancelTagSetupButton.Content" xml:space="preserve"><value>Cancel model setup</value></data>
+  <data name="TagManuallyButton.Content" xml:space="preserve"><value>Add tags by hand</value></data>
+  <data name="DismissTagSetupButton.Content" xml:space="preserve"><value>Not now</value></data>
+  <data name="SuggestTagsSetupProgress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Tag model setup progress</value></data>
+  <data name="TagModelImportGuidance" xml:space="preserve"><value>Choose a folder containing '{0}' and '{1}'. Source files are verified, copied, and never modified.</value></data>
+  <data name="TagModelDirectoryChanged" xml:space="preserve"><value>Location changed. Existing files were left where they were.</value></data>
+  <data name="TagModelDirectoryFailed" xml:space="preserve"><value>The model folder could not be used: {0}</value></data>
+  <data name="TagModelFilesPresent" xml:space="preserve"><value>Local files found ({0}); verified before use.</value></data>
+  <data name="TagModelFilesPartial" xml:space="preserve"><value>Some files found ({0} on disk).</value></data>
+  <data name="TagModelFilesAbsent" xml:space="preserve"><value>No local files found.</value></data>
+  <data name="TagModelStatusUnavailable" xml:space="preserve"><value>Model status is unavailable: {0}</value></data>
+  <data name="TagModelVerifying" xml:space="preserve"><value>Verifying local model files…</value></data>
+  <data name="TagModelVerificationCanceled" xml:space="preserve"><value>Verification canceled. You can verify again.</value></data>
+  <data name="TagModelVerificationFailed" xml:space="preserve"><value>Could not verify the local model files: {0} Check the folder and try again.</value></data>
+  <data name="TagModelFilesMissing" xml:space="preserve"><value>Model files are missing. Download or import the supported files to continue.</value></data>
+  <data name="TagModelFilesInvalid" xml:space="preserve"><value>The local files did not pass verification. Download again or import the exact supported files.</value></data>
+  <data name="TagModelFilesVerified" xml:space="preserve"><value>Local model files verified.</value></data>
+  <data name="TagModelImporting" xml:space="preserve"><value>Importing and verifying model files…</value></data>
+  <data name="TagModelImported" xml:space="preserve"><value>Model files verified and copied into managed storage.</value></data>
+  <data name="TagModelImportCanceled" xml:space="preserve"><value>Import canceled. You can choose the folder again.</value></data>
+  <data name="TagModelImportFailed" xml:space="preserve"><value>Import failed: {0} Choose a folder containing the exact supported files and try again.</value></data>
+  <data name="TagModelPreparingDownload" xml:space="preserve"><value>Preparing the {0} download…</value></data>
+  <data name="TagModelDownloading" xml:space="preserve"><value>Downloading {0}: {1} of {2}</value></data>
+  <data name="TagModelDownloaded" xml:space="preserve"><value>Model files verified and ready. Your background tagging preference was not changed.</value></data>
+  <data name="TagModelDownloadCanceled" xml:space="preserve"><value>Download canceled. Select the download button again to resume.</value></data>
+  <data name="TagModelDownloadTimeout" xml:space="preserve"><value>Download timed out. Select the download button again to retry.</value></data>
+  <data name="TagModelDownloadFailed" xml:space="preserve"><value>Download failed: {0} Try the download again, or use Advanced model settings for offline import if supported.</value></data>
+  <data name="TagModelBenchmarkLoading" xml:space="preserve"><value>Verifying local model files before evaluating up to 50 images…</value></data>
   <data name="AutoTagReviewCancelButton.Content" xml:space="preserve">
     <value>Stop generating</value>
   </data>
