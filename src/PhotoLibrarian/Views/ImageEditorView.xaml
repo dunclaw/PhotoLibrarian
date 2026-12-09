@@ -107,6 +107,7 @@
                         </Button.Flyout>
                     </Button>
                     <Button x:Name="SaveBtn" Click="OnSave" Padding="8,4"
+                            Style="{StaticResource ToolbarIconButtonStyle}"
                             AutomationProperties.AutomationId="EditorSave" />
                     <Button x:Name="CloseBtn" Click="OnClose" ToolTipService.ToolTip="Close editor"
                             Style="{StaticResource ToolbarIconButtonStyle}"
