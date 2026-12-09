@@ -96,16 +96,8 @@
         <!-- Overlay: Settings Panel -->
         <Border x:Name="SettingsOverlay" Grid.Row="0" Grid.RowSpan="2" Visibility="Collapsed"
                 Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
-            <Border Background="{ThemeResource LayerFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1"
-                    CornerRadius="{ThemeResource OverlayCornerRadius}"
-                    MaxWidth="760"
-                    Margin="24"
-                    VerticalAlignment="Stretch"
-                    HorizontalAlignment="Center">
-                <views:SettingsPanel x:Name="SettingsPanel" />
-            </Border>
+            <views:SettingsPanel x:Name="SettingsPanel"
+                                 ManageFoldersRequested="OnSettingsManageFoldersRequested" />
         </Border>
 
         <Border x:Name="PeopleReviewOverlay"

@@ -439,6 +439,7 @@ and identify the ONNX as a PhotoLibrarian conversion.
 
 ## Developer benchmark
 
-The profile benchmark is a development diagnostic and is hidden from the normal
-Settings UI. With Settings open, press **Ctrl+Shift+B** to show or hide it.
+The profile benchmark is a development diagnostic under **Settings >
+Recognition > Test tagging quality**. With Settings open, press
+**Ctrl+Shift+B** to expand or collapse it.
 Benchmarking never writes generated tags to photos or the library.

@@ -9,10 +9,11 @@ First-run setup plus automatic tagging and model comparison details.
 3. Background tagging is off by default. To try suggestions, select photos and
    choose **Suggest tags**, then **Get latest Model** if needed. You can also
    download the compatible RAM++ (recommended) or TinyCLIP model in
-   **Settings > Automatic content tags**. Choose **Try on selected photos**
+   **Settings > Recognition**. Choose **Try on selected photos**
    after setup to review suggestions without enabling background tagging. To opt
-   in to library-wide work, choose **Trust this profile** in Settings, then turn
-   on **Enable background tagging for the library**. **Advanced model settings**
+   in to library-wide work, open **Verify and trust the tagging model**, choose
+   **Trust this profile**, then turn on **Enable background tagging for the
+   library**. **Advanced model settings**
    offers a folder override and **Import model files** for offline use with
    [exact compatible files](../MODEL-ASSETS.md).
    RAM++ uses a general-purpose eligibility policy derived from its complete
@@ -52,9 +53,9 @@ Prepare the exact tested assets outside the repository:
   --models tinyclip --precision int8
 ```
 
-See the preparation environment instructions below if needed. In Settings,
-select TinyCLIP, then open **Advanced model settings**, choose **Import model
-files**, and select the folder containing
+See the preparation environment instructions below if needed. In **Settings >
+Recognition**, select TinyCLIP, then open **Advanced model settings**, choose
+**Import model files**, and select the folder containing
 `tinyclip-vision-int8.onnx` and `tinyclip.json`. The broader profile requires the
 General V2 embedding bundle; the earlier General V1 and Review V3 JSON files will not match.
 Both files must match pinned checksums. Imports copy, never modify, the source;
@@ -64,8 +65,9 @@ the MIT license; preparation records the original model and ONNX conversion sour
 
 Review the profile information before choosing **Trust this profile**. Trust
 does not turn on **Enable background tagging for the library**, and it is not
-required to try the verified model on selected photos. TinyCLIP always uses **CPU execution**, matching
-the calibration rather than the numerically different DirectML path. The app
+required to try the verified model on selected photos. TinyCLIP always uses
+**CPU execution**, matching the calibration rather than the numerically
+different DirectML path. The app
 and comparison utility share bicubic center-crop preprocessing and independent
 cosine scoring. Cosine scores are not confidence percentages, so the global
 confidence control is presented as a **minimum cosine similarity** cutoff. The
@@ -103,7 +105,8 @@ the hierarchy, and imported model/embedding files are unchanged; no asset
 reimport is needed.
 
 The benchmark is a developer diagnostic rather than part of ordinary setup.
-With Settings open, press **Ctrl+Shift+B** to reveal or hide it.
+Open **Settings > Recognition > Test tagging quality**, or press
+**Ctrl+Shift+B** in Settings to expand or collapse it.
 
 ### Hierarchical automatic tags
 

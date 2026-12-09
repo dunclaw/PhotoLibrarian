@@ -523,11 +523,14 @@ public sealed partial class FolderNavigationPanel : UserControl
         return treeNode;
     }
 
-    private async void OnManageFoldersClick(object sender, RoutedEventArgs e)
+    private async void OnManageFoldersClick(object sender, RoutedEventArgs e) =>
+        await ShowManageFoldersAsync(XamlRoot);
+
+    internal async Task ShowManageFoldersAsync(XamlRoot xamlRoot)
     {
         var dialog = new ManageFoldersDialog
         {
-            XamlRoot = this.XamlRoot
+            XamlRoot = xamlRoot
         };
         await dialog.ShowAsync();
         
