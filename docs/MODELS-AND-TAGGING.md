@@ -4,8 +4,8 @@ First-run setup plus automatic tagging and model comparison details.
 
 ### First run
 
-1. Click the gear icon → **Manage folders** and add the root(s) you want to index.
-2. The background indexer populates the cache; the grid starts filling as soon as the first folder's metadata is ready.
+1. In the empty photo grid, choose **Add existing folder** to index photos and videos in place. To preview and copy selected files to a folder you choose instead, use **Import from camera or card**. To add more folders later, use **Manage library folders** in Browse.
+2. When indexing finishes, browse or search for a photo, select it, and add a tag in the information pane. Manual tagging does not require a model or internet access.
 3. Automatic content tagging is off by default. The recommended RAM++ profile
    requires `ram_plus_swin_large_14m.onnx` and
    `ram_plus_swin_large_14m_labels.txt`. Settings supports version-pinned,

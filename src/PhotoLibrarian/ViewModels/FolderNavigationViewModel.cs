@@ -6,6 +6,7 @@ using Microsoft.Windows.ApplicationModel.Resources;
 using PhotoLibrarian.Core.Data;
 using PhotoLibrarian.Core.Services;
 using PhotoLibrarian.Diagnostics;
+using PhotoLibrarian.Services;
 using System.Collections.ObjectModel;
 
 namespace PhotoLibrarian.ViewModels;
@@ -17,11 +18,17 @@ public partial class FolderNavigationViewModel : ObservableObject
     private readonly LibraryIndexingService _indexingService;
     private readonly MainViewModel _main;
     private CancellationTokenSource? _indexCts;
+    private CancellationTokenSource? _addedFolderIndexCts;
     private readonly SemaphoreSlim _removeGate = new(1, 1);
     private static readonly ResourceLoader Resources = new(
         Path.Combine(AppContext.BaseDirectory, "PhotoLibrarian.pri"), "Resources");
 
     public ObservableCollection<FolderNode> RootFolders { get; } = [];
+
+    internal bool WatchedFoldersLoaded { get; private set; }
+    internal bool HasWatchedFolders { get; private set; }
+    internal bool IsIndexingAddedFolder => _addedFolderIndexCts is not null;
+    internal Task AddedFolderIndexing { get; private set; } = Task.CompletedTask;
 
     [ObservableProperty]
     public partial FolderNode? SelectedFolder { get; set; }
@@ -57,6 +64,9 @@ public partial class FolderNavigationViewModel : ObservableObject
             RootFolders.Add(node);
         }
         _main.SyncWatchedFolders();
+        HasWatchedFolders = folders.Count > 0;
+        WatchedFoldersLoaded = true;
+        OnPropertyChanged(nameof(HasWatchedFolders));
     }
 
     public static void BuildChildNodes(FolderNode parent)
@@ -80,55 +90,77 @@ public partial class FolderNavigationViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task AddFolderAsync()
+    private Task AddFolderAsync() => AddFolderAsync(
+        async () => (await App.FolderPickerService.PickFolderAsync())?.Path);
+
+    internal async Task AddFolderAsync(Func<Task<string?>> pickFolderPathAsync)
     {
-        DebugLog.WriteLine("AddFolderAsync: Starting folder picker");
-
-        var folder = await App.FolderPickerService.PickFolderAsync();
-        if (folder is null)
+        try
         {
-            DebugLog.WriteLine("AddFolderAsync: User cancelled");
-            return;
-        }
+            var path = await pickFolderPathAsync();
+            if (path is null)
+                return;
 
-        DebugLog.WriteLine($"AddFolderAsync: User selected '{folder.Path}'");
-
-        // Insert into watched_folders
-        using var conn = _db.CreateConnection();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            INSERT OR IGNORE INTO watched_folders (path, include_sub)
-            VALUES ($path, 1)
-            """;
-        cmd.Parameters.AddWithValue("$path", folder.Path);
-        var rowsAffected = await cmd.ExecuteNonQueryAsync();
-        DebugLog.WriteLine($"AddFolderAsync: Inserted into DB (rows affected: {rowsAffected})");
-
-        await LoadWatchedFoldersAsync();
-
-        // Start indexing in background
-        DebugLog.WriteLine($"AddFolderAsync: Starting background indexing for '{folder.Path}'");
-        _indexCts?.Cancel();
-        _indexCts = new CancellationTokenSource();
-        var ct = _indexCts.Token;
-        _ = Task.Run(async () =>
-        {
+            await new WatchedFolderRepository(_db).AddAsync(path);
+            _indexCts?.Cancel();
+            var indexing = _indexCts = _addedFolderIndexCts = new CancellationTokenSource();
+            OnPropertyChanged(nameof(IsIndexingAddedFolder));
             try
             {
-                DebugLog.WriteLine($"AddFolderAsync [Background]: Calling IndexFolderAsync");
-                await _indexingService.IndexFolderAsync(folder.Path, true, ct);
-                DebugLog.WriteLine($"AddFolderAsync [Background]: IndexFolderAsync completed");
-                App.MainWindow?.DispatcherQueue.TryEnqueue(async () =>
-                {
-                    DebugLog.WriteLine($"AddFolderAsync [UI]: Calling RefreshAfterIndexAsync");
-                    await _main.RefreshAfterIndexAsync();
-                });
+                await LoadWatchedFoldersAsync();
             }
-            catch (Exception ex)
+            catch
             {
-                DebugLog.WriteLine($"AddFolderAsync [Background]: ERROR - {ex.Message}\n{ex.StackTrace}");
+                FinishAddedFolderIndexing(indexing);
+                throw;
             }
-        });
+
+            AddedFolderIndexing = IndexAddedFolderAsync(path, indexing);
+        }
+        catch (Exception exception)
+        {
+            ReportAddFolderFailure("WatchedFolderUpdateFailed", exception);
+        }
+    }
+
+    private async Task IndexAddedFolderAsync(string path, CancellationTokenSource indexing)
+    {
+        var token = indexing.Token;
+        try
+        {
+            await Task.Run(() => _indexingService.IndexFolderAsync(path, true, token), token);
+            if (!token.IsCancellationRequested)
+                await _main.RefreshAfterIndexAsync();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // A subsequent folder change or refresh superseded this scan.
+        }
+        catch (Exception exception)
+        {
+            ReportAddFolderFailure("WatchedFolderIndexFailed", exception);
+        }
+        finally
+        {
+            FinishAddedFolderIndexing(indexing);
+        }
+    }
+
+    private void FinishAddedFolderIndexing(CancellationTokenSource indexing)
+    {
+        if (_indexCts == indexing)
+            _indexCts = null;
+        indexing.Dispose();
+        if (_addedFolderIndexCts != indexing)
+            return;
+        _addedFolderIndexCts = null;
+        OnPropertyChanged(nameof(IsIndexingAddedFolder));
+    }
+
+    private void ReportAddFolderFailure(string resourceKey, Exception exception)
+    {
+        DebugLog.WriteLine($"AddFolderAsync failed: {exception}");
+        _main.StatusText = ResourceStrings.Format(resourceKey, exception.Message);
     }
 
     [RelayCommand]

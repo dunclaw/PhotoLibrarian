@@ -864,6 +864,19 @@ Backup: {3}
     <value>Use Left and Right to browse photos. Tab moves to viewer controls and the ribbon.</value>
   </data>
   <data name="GridImportButton.Content" xml:space="preserve"><value>Import</value></data>
+  <data name="LibraryGridFirstUse" xml:space="preserve"><value>Add photos to your library</value></data>
+  <data name="LibraryGridFirstUseDescription.Text" xml:space="preserve"><value>Add a folder to index photos and videos where they are. Import to preview and copy selected files to a folder you choose.</value></data>
+  <data name="LibraryGridAddFolder.Text" xml:space="preserve"><value>Add existing folder</value></data>
+  <data name="LibraryGridImport.Text" xml:space="preserve"><value>Import from camera or card</value></data>
+  <data name="LibraryGridIndexing" xml:space="preserve"><value>Indexing photos and videos…</value></data>
+  <data name="LibraryGridEmpty" xml:space="preserve"><value>No photos or videos here yet</value></data>
+  <data name="LibraryGridNoMatches" xml:space="preserve"><value>No photos or videos match</value></data>
+  <data name="LibraryGridSelectFolder" xml:space="preserve"><value>Select a folder to view photos</value></data>
+  <data name="LibraryGridClearSearch" xml:space="preserve"><value>Clear search</value></data>
+  <data name="LibraryGridClearFilters" xml:space="preserve"><value>Clear filters</value></data>
+  <data name="LibraryGridClearSearchAndFilters" xml:space="preserve"><value>Clear search and filters</value></data>
+  <data name="LibraryGridShowAll" xml:space="preserve"><value>Show all photos</value></data>
+  <data name="WatchedFolderIndexFailed" xml:space="preserve"><value>Could not finish indexing the added folder: {0}</value></data>
   <data name="GridImportButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Import photos from a camera or card</value></data>
   <data name="GridImportButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Copy photos and videos from a mounted camera or memory card</value></data>
   <data name="PhotoImportDescription.Text" xml:space="preserve"><value>Import copies supported photos and videos from a mounted filesystem device's DCIM folder. MTP/PTP cameras shown only in File Explorer are not supported. Nothing is copied until you select items and start the import.</value></data>

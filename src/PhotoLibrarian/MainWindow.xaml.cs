@@ -404,6 +404,21 @@ public sealed partial class MainWindow : Window
         AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args) =>
         await ViewModel.Search.SubmitAsync(args.QueryText);
 
+    internal void ShowAllPhotos(bool onlyIfNoSelection = false) =>
+        FolderNavPanel.ShowAllPhotos(onlyIfNoSelection);
+
+    internal bool FocusLibrarySearch(FocusState focusState) =>
+        LibrarySearchBox.Focus(focusState);
+
+    internal async Task ClearGridSearchAndFiltersAsync()
+    {
+        if (ViewModel.ImageGrid.HasAppliedSearch)
+            LibrarySearchBox.Text = "";
+        await ViewModel.Search.SubmitAsync("", clearRefinement: true);
+        if (ViewModel.ImageGrid.LibraryState == LibraryGridState.SelectFolder)
+            ShowAllPhotos();
+    }
+
     public async Task RefreshPeopleFiltersAsync()
     {
         await FolderNavPanel.RefreshPeopleTreeAsync();
