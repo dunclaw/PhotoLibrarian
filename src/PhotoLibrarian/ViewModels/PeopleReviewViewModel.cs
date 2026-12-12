@@ -1164,19 +1164,34 @@ public partial class FaceSuggestionItemViewModel : ObservableObject
     [ObservableProperty]
     public partial bool IsContextImageLoading { get; set; }
 
-    public Task LoadThumbnailAsync()
-    {
-        if (Thumbnail is not null) return Task.CompletedTask;
-        if (_thumbnailLoadTask is { IsCompleted: false })
-        {
-            return _thumbnailLoadTask;
-        }
+    public Task LoadThumbnailAsync() => LoadThumbnailAsync(CancellationToken.None);
 
-        return _thumbnailLoadTask = LoadThumbnailCoreAsync();
+    internal async Task LoadThumbnailAsync(CancellationToken cancellationToken)
+    {
+        while (Thumbnail is null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_thumbnailLoadTask is null || _thumbnailLoadTask.IsCompleted)
+            {
+                _thumbnailLoadTask = LoadThumbnailCoreAsync(cancellationToken);
+            }
+
+            try
+            {
+                await _thumbnailLoadTask.WaitAsync(cancellationToken);
+                return;
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                // A new viewport can still need a face whose earlier request
+                // was canceled. Retry it with the current viewport's token.
+            }
+        }
     }
 
-    private async Task LoadThumbnailCoreAsync()
+    private async Task LoadThumbnailCoreAsync(CancellationToken cancellationToken)
     {
+        IsLoading = true;
         try
         {
             var bytes = await FaceThumbnailCropper.CreateAsync(
@@ -1188,10 +1203,13 @@ public partial class FaceSuggestionItemViewModel : ObservableObject
                     Width = _source.Width,
                     Height = _source.Height
                 },
-                192);
+                192,
+                cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             var bitmap = new BitmapImage();
             using var stream = new MemoryStream(bytes);
             await bitmap.SetSourceAsync(stream.AsRandomAccessStream());
+            cancellationToken.ThrowIfCancellationRequested();
             Thumbnail = bitmap;
         }
         catch

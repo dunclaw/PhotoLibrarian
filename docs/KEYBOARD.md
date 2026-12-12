@@ -30,6 +30,10 @@ Shortcuts and mouse interactions.
 | Move selected photos to the Recycle Bin | Delete |
 | Undo / redo pending editor changes | Ctrl+Z / Ctrl+Y |
 | Print selected photos | Ctrl+P |
+| Confirm / reject selected people suggestions | C / R (People review) |
+
+People review keeps the next remaining face selected after confirmation or rejection,
+so repeated C/R presses can review a group without selecting each face again.
 
 **Actual size** displays one decoded image pixel per physical display pixel, adjusting
 for Windows display scaling. It is available once a still image is loaded (not for video).
