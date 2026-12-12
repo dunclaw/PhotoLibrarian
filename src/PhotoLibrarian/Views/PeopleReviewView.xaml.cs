@@ -338,23 +338,31 @@ public sealed partial class PeopleReviewView : UserControl
                 .Where(item => item.Thumbnail is null)
                 .Distinct()
                 .ToList();
-            foreach (var batch in pending.Chunk(4))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                await Task.WhenAll(batch.Select(LoadFaceThumbnailSafelyAsync));
-            }
+            await PeopleThumbnailLoader.LoadAsync(
+                pending, LoadFaceThumbnailSafelyAsync, cancellationToken);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
         }
     }
 
     private static async Task LoadFaceThumbnailSafelyAsync(
-        FaceSuggestionItemViewModel suggestion)
+        FaceSuggestionItemViewModel suggestion,
+        CancellationToken cancellationToken)
     {
+        var timer = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            await suggestion.LoadThumbnailAsync();
+            await suggestion.LoadThumbnailAsync(cancellationToken);
+            if (timer.ElapsedMilliseconds >= 1000)
+            {
+                DebugLog.WriteLine(
+                    $"PeopleReviewView: Loaded {suggestion.FileName} in {timer.ElapsedMilliseconds} ms");
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -832,7 +840,7 @@ public sealed partial class PeopleReviewView : UserControl
         {
             await action();
             RefreshDisplay();
-            grid.Focus(FocusState.Programmatic);
+            grid.SelectFlatItemAt(restoreIndex);
         }
         catch (Exception ex)
         {

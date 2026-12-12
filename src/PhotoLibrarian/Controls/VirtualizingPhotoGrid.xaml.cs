@@ -153,6 +153,31 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
     public event EventHandler? FlatDragCompleted;
     public event EventHandler<object>? FlatItemRightTapped;
     public IReadOnlyList<object> FlatSelectedItems => _flatSelectedItems.ToList();
+
+    internal void SelectFlatItemAt(int preferredIndex)
+    {
+        _flatSelectedItems.Clear();
+        _flatAnchorItem = null;
+        if (_flatItems.Count > 0)
+        {
+            var index = Math.Clamp(preferredIndex, 0, _flatItems.Count - 1);
+            var item = _flatItems[index];
+            _flatSelectedItems.Add(item);
+            _flatAnchorItem = item;
+            var top = index / Math.Max(1, _columnCount) * (ItemHeight + ItemSpacing);
+            if (top < ScrollContainer.VerticalOffset)
+                ScrollContainer.ChangeView(null, top, null, disableAnimation: true);
+            else if (top + ItemHeight > ScrollContainer.VerticalOffset + ScrollContainer.ViewportHeight)
+                ScrollContainer.ChangeView(null, top + ItemHeight - ScrollContainer.ViewportHeight,
+                    null, disableAnimation: true);
+            UpdateFlatViewport();
+        }
+        foreach (var element in _flatActiveElements)
+            ApplyFlatSelectionVisual(element.Value, _flatSelectedItems.Contains(element.Key));
+        FlatSelectionChanged?.Invoke(this, FlatSelectedItems);
+        Focus(FocusState.Programmatic);
+    }
+
     public void SelectAllFlatItems()
     {
         _flatSelectedItems.Clear();
