@@ -8,6 +8,7 @@ using PhotoLibrarian.Core.Models;
 using PhotoLibrarian.Core.Services;
 using PhotoLibrarian.Diagnostics;
 using PhotoLibrarian.Services;
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Runtime.InteropServices.WindowsRuntime;
 
@@ -69,21 +70,30 @@ public partial class ImageGridViewModel : ObservableObject
     private string? _revealedExportPath;
     private int _randomSeed = Random.Shared.Next();
     
-    // Queue management for viewport-aware loading
-    private readonly Queue<ImageThumbnailViewModel> _loadQueue = new();
-    private readonly HashSet<ImageThumbnailViewModel> _queuedItems = new();
-    private readonly object _queueLock = new();
-    private DateTime _lastScrollReorder = DateTime.MinValue;
-    private const int ScrollReorderThrottleMs = 150; // Don't reorder more than every 150ms
-    private Task? _backgroundLoadTask;
+    private const int ThumbnailWorkerConcurrency = 6;
+    private const int MaxCachedThumbnails = 800;
+    private readonly ThumbnailLoadScheduler<ImageThumbnailViewModel> _thumbnailScheduler;
+    private readonly ThumbnailLruCache<ImageThumbnailViewModel> _thumbnailLru = new(MaxCachedThumbnails);
+    private readonly ConcurrentQueue<(long ImageId, bool HasPendingRecipe, string RecipeStamp)> _pendingRecipeUpdates = new();
+    private int _recipeCacheFlushScheduled;
+    private volatile int _targetThumbnailSizeBucket = 180;
     private readonly HashSet<string> _revealedImportedPaths =
         new(StringComparer.OrdinalIgnoreCase);
-    
+
+    internal static int GetThumbnailSizeBucket(double itemSize) => itemSize switch
+    {
+        <= 200 => 180,
+        <= 280 => 256,
+        _ => 400
+    };
+
     // Limit concurrent thumbnail loading to prevent memory exhaustion
     internal static readonly SemaphoreSlim s_thumbnailLoadSemaphore = new(8, 8);
 
-    public ObservableCollection<ImageThumbnailViewModel> Images { get; } = [];
-    public ObservableCollection<PhotoGroup> GroupedImages { get; } = [];
+    private readonly BatchObservableCollection<ImageThumbnailViewModel> _images = [];
+    private readonly BatchObservableCollection<PhotoGroup> _groupedImages = [];
+    public ObservableCollection<ImageThumbnailViewModel> Images => _images;
+    public ObservableCollection<PhotoGroup> GroupedImages => _groupedImages;
     public ImageRefinementFilter Refinement { get; private set; } = ImageRefinementFilter.Empty;
     public bool RequiresTagData => Refinement.RequiresTags || _currentNotTaggedSelected;
     public bool HasTagDependentFilter =>
@@ -198,6 +208,11 @@ public partial class ImageGridViewModel : ObservableObject
     [ObservableProperty]
     public partial double ThumbnailSize { get; set; }
 
+    partial void OnThumbnailSizeChanged(double value)
+    {
+        _targetThumbnailSizeBucket = GetThumbnailSizeBucket(value);
+    }
+
     [ObservableProperty]
     public partial string SortField { get; set; }
 
@@ -219,6 +234,10 @@ public partial class ImageGridViewModel : ObservableObject
         _metadataReader = metadataReader;
         _main = main;
         _layoutSettingsStore = layoutSettingsStore;
+        _thumbnailScheduler = new ThumbnailLoadScheduler<ImageThumbnailViewModel>(
+            LoadSingleThumbnailAsync,
+            vm => vm.NeedsThumbnailLoad(_targetThumbnailSizeBucket),
+            maxConcurrency: ThumbnailWorkerConcurrency);
 
         // Restore before the view is created, without saving or regrouping partial state.
         var layout = layoutSettingsStore?.Load() ?? new GridLayoutSettings();
@@ -236,16 +255,14 @@ public partial class ImageGridViewModel : ObservableObject
     public void Cleanup()
     {
         _loadCts?.Cancel();
-        lock (_queueLock)
-        {
-            _loadQueue.Clear();
-            _queuedItems.Clear();
-        }
+        _thumbnailScheduler.CancelAll();
+        _thumbnailLru.Clear();
     }
 
     public void InvalidateWatchedFolders()
     {
         Cleanup();
+        RecipeThumbnailService.ClearCache();
         _revealedExportPath = null;
         _revealedImportedPaths.Clear();
         _searchScope = [];
@@ -271,27 +288,11 @@ public partial class ImageGridViewModel : ObservableObject
         _loadCts?.Cancel();
         _loadCts = new CancellationTokenSource();
         var ct = _loadCts.Token;
-        
-        // Wait for previous background task to complete
-        if (_backgroundLoadTask != null)
-        {
-            try
-            {
-                await _backgroundLoadTask;
-            }
-            catch (OperationCanceledException)
-            {
-                // Expected when cancelling
-            }
-        }
+
+        // Wait for previous background thumbnail workers to stop
+        await _thumbnailScheduler.ResetAsync();
         if (ct.IsCancellationRequested) return;
-        
-        // Clear the queue
-        lock (_queueLock)
-        {
-            _loadQueue.Clear();
-            _queuedItems.Clear();
-        }
+        _thumbnailLru.Clear();
 
         // Get all images from DB (we'll filter to union of all criteria)
         var allImages = await _imageRepo.GetAllAsync(_currentSortBy, SortDescending, watchedOnly: true);
@@ -486,12 +487,99 @@ public partial class ImageGridViewModel : ObservableObject
                     image.FilePath, imported.FilePath, StringComparison.OrdinalIgnoreCase)))
                 displayedImages = displayedImages.Append(imported).ToList();
         }
-        foreach (var image in displayedImages)
+        var watchedFoldersSnapshot = _main.FolderNav.RootFolders
+            .Select(root => (root.Path, root.IncludeSubfolders))
+            .ToList();
+
+        // Filter out confirmed-missing files under online watched roots so deleted files never
+        // display as empty thumbnails. Offline/disconnected watched roots remain untouched.
+        var (createdThumbnails, spottedMissingFiles) = await Task.Run(() =>
         {
-            previousImages.TryGetValue(image.FilePath, out var previous);
-            var thumbnail = ImageThumbnailViewModel.CreateForRefresh(image, previous, ct);
-            thumbnail.Index = Images.Count;
-            Images.Add(thumbnail);
+            var onlineRoots = watchedFoldersSnapshot
+                .Where(root => Directory.Exists(root.Path))
+                .ToList();
+            HashSet<string>? existingOnDisk = null;
+            List<string>? scannedRootPrefixes = null;
+
+            // For large grids (>200 items), enumerating online watched roots once is much faster
+            // than calling File.Exists thousands of times (~19 ms for 17k files vs ~400 ms).
+            if (displayedImages.Count > 200 && onlineRoots.Count > 0)
+            {
+                existingOnDisk = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                scannedRootPrefixes = new List<string>(onlineRoots.Count);
+                foreach (var root in DeduplicateScanRoots(onlineRoots))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        foreach (var filePath in Directory.EnumerateFiles(
+                            root.Path,
+                            "*.*",
+                            new EnumerationOptions
+                            {
+                                RecurseSubdirectories = root.IncludeSubfolders,
+                                IgnoreInaccessible = true
+                            }))
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            if (FolderScannerService.IsSupportedFile(filePath))
+                                existingOnDisk.Add(filePath);
+                        }
+                        scannedRootPrefixes.Add(EnsureTrailingSeparator(root.Path));
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // Inaccessible root: treat as unverified and do not hide its items.
+                    }
+                }
+            }
+
+            var list = new List<ImageThumbnailViewModel>(displayedImages.Count);
+            var anyMissing = false;
+            foreach (var image in displayedImages)
+            {
+                ct.ThrowIfCancellationRequested();
+                bool belongsToOnlineRoot = onlineRoots.Any(root =>
+                    WatchedFolderScope.ContainsFile(image.FilePath, root.Path, root.IncludeSubfolders));
+                if (belongsToOnlineRoot)
+                {
+                    bool exists;
+                    if (existingOnDisk is not null &&
+                        scannedRootPrefixes is not null &&
+                        scannedRootPrefixes.Any(prefix =>
+                            image.FilePath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        exists = existingOnDisk.Contains(image.FilePath) || File.Exists(image.FilePath);
+                    }
+                    else
+                    {
+                        exists = File.Exists(image.FilePath);
+                    }
+
+                    if (!exists)
+                    {
+                        anyMissing = true;
+                        continue;
+                    }
+                }
+
+                previousImages.TryGetValue(image.FilePath, out var previous);
+                var thumbnail = ImageThumbnailViewModel.CreateForRefresh(image, previous, ct);
+                thumbnail.Index = list.Count;
+                list.Add(thumbnail);
+            }
+            return (list, anyMissing);
+        }, ct);
+        if (ct.IsCancellationRequested) return;
+
+        if (spottedMissingFiles)
+            _main.TriggerMissingCleanupInBackground();
+
+        _images.AddRange(createdThumbnails);
+        foreach (var vm in createdThumbnails)
+        {
+            if (vm.Thumbnail is not null)
+                _thumbnailLru.Touch(vm);
         }
         
         if (skipCount > 2)
@@ -510,10 +598,10 @@ public partial class ImageGridViewModel : ObservableObject
             // Get indexed file paths for quick lookup
             var indexedPaths = new HashSet<string>(allImages.Select(i => i.FilePath), StringComparer.OrdinalIgnoreCase);
             var initialCount = Images.Count;
+            var distinctScanFolders = DeduplicateFolderPaths(folderFilters);
 
-            foreach (var filter in folderFilters)
+            foreach (var folderPath in distinctScanFolders)
             {
-                var folderPath = filter.TrimEnd(Path.DirectorySeparatorChar);
                 if (!Directory.Exists(folderPath)) continue;
 
                 DebugLog.WriteLine($"LoadImagesAsync: Scanning folder '{folderPath}' for any new/missing files...");
@@ -543,8 +631,9 @@ public partial class ImageGridViewModel : ObservableObject
                 {
                     DebugLog.WriteLine($"LoadImagesAsync: Found {missingFiles.Count} files not in database for '{folderPath}', adding them...");
                     
-                    // Create view models for missing files
-                    int currentIndex = Images.Count; // Continue from current count
+                    // Create view models for missing files without UI-thread stat calls
+                    int currentIndex = Images.Count;
+                    var addedMissing = new List<ImageThumbnailViewModel>(missingFiles.Count);
                     foreach (var filePath in missingFiles)
                     {
                         if (ct.IsCancellationRequested) break;
@@ -563,11 +652,13 @@ public partial class ImageGridViewModel : ObservableObject
                         if (!Refinement.Matches(entry))
                             continue;
                         
-                        var vm = new ImageThumbnailViewModel(entry, ct) { Index = currentIndex };
-                        Images.Add(vm);
+                        var vm = new ImageThumbnailViewModel(entry, captureRecipeStamp: false, ct) { Index = currentIndex };
+                        addedMissing.Add(vm);
                         indexedPaths.Add(filePath); // Prevent duplicates across multiple filters
                         currentIndex++;
                     }
+                    if (addedMissing.Count > 0)
+                        _images.AddRange(addedMissing);
                 }
             }
 
@@ -584,233 +675,181 @@ public partial class ImageGridViewModel : ObservableObject
         
         if (ct.IsCancellationRequested) return;
 
-        // Load thumbnails in batches (sequential, but fast with Windows cache)
-        DebugLog.WriteLine($"LoadImagesAsync: Starting thumbnail loading for {Images.Count} items");
-        
-        // Build initial queue with all items
-        lock (_queueLock)
-        {
-            _loadQueue.Clear();
-            _queuedItems.Clear();
-            foreach (var vm in Images)
-            {
-                if (vm.Thumbnail is null)
-                {
-                    _loadQueue.Enqueue(vm);
-                    _queuedItems.Add(vm);
-                }
-            }
-        }
-        
-        // Start background processing
-        StartBackgroundLoadingIfNeeded();
-        
+        // Apply grouping atomically; VirtualizingPhotoGrid raises VisibleItemsChanged once for the
+        // initial viewport so only visible + buffer thumbnails are decoded.
         await ApplyGroupingAsync();
+    }
+
+    private static string EnsureTrailingSeparator(string path) =>
+        path.EndsWith(Path.DirectorySeparatorChar) ? path : path + Path.DirectorySeparatorChar;
+
+    private static List<string> DeduplicateFolderPaths(IEnumerable<string> folderFilters)
+    {
+        var normalized = folderFilters
+            .Select(f => f.TrimEnd(Path.DirectorySeparatorChar))
+            .Where(f => f.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(f => f.Length)
+            .ToList();
+
+        var distinct = new List<string>(normalized.Count);
+        foreach (var candidate in normalized)
+        {
+            if (distinct.Any(parent =>
+                    candidate.StartsWith(EnsureTrailingSeparator(parent), StringComparison.OrdinalIgnoreCase)))
+                continue;
+            distinct.Add(candidate);
+        }
+        return distinct;
+    }
+
+    private static List<(string Path, bool IncludeSubfolders)> DeduplicateScanRoots(
+        List<(string Path, bool IncludeSubfolders)> roots)
+    {
+        var ordered = roots
+            .OrderByDescending(r => r.IncludeSubfolders)
+            .ThenBy(r => r.Path.Length)
+            .ToList();
+        var distinct = new List<(string Path, bool IncludeSubfolders)>(ordered.Count);
+        foreach (var candidate in ordered)
+        {
+            if (distinct.Any(parent =>
+                    parent.IncludeSubfolders &&
+                    EnsureTrailingSeparator(candidate.Path)
+                        .StartsWith(EnsureTrailingSeparator(parent.Path), StringComparison.OrdinalIgnoreCase)))
+                continue;
+            distinct.Add(candidate);
+        }
+        return distinct;
     }
     
     
     /// <summary>
     /// Called when viewport changes in grouped layout.
-    /// Reorders thumbnail loading queue to prioritize visible items.
+    /// Schedules visible + buffer thumbnails in priority order with trailing-edge coalescing
+    /// and immediate cancellation of out-of-viewport loads.
     /// </summary>
     public void OnViewportChangedGrouped(List<ImageThumbnailViewModel> visibleItems)
     {
-        // Throttle to avoid excessive reordering
-        var now = DateTime.UtcNow;
-        if ((now - _lastScrollReorder).TotalMilliseconds < ScrollReorderThrottleMs)
-            return;
-            
-        _lastScrollReorder = now;
-        
-        lock (_queueLock)
+        if (visibleItems is null) return;
+
+        // Touch already-loaded items in LRU on the UI thread so visible tiles are never evicted.
+        foreach (var item in visibleItems)
         {
-            // Clear and rebuild queue: visible items first, then the rest
-            var oldQueue = new List<ImageThumbnailViewModel>(_loadQueue);
-            _loadQueue.Clear();
-            _queuedItems.Clear();
-            
-            // Add visible items first
-            int visibleCount = 0;
-            foreach (var item in visibleItems)
-            {
-                if (item.Thumbnail == null || item.IsLoading)
-                {
-                    _loadQueue.Enqueue(item);
-                    _queuedItems.Add(item);
-                    visibleCount++;
-                }
-            }
-            
-            // Add non-visible items
-            int nonVisibleCount = 0;
-            foreach (var group in GroupedImages)
-            {
-                foreach (var item in group.Items)
-                {
-                    if (!_queuedItems.Contains(item) && (item.Thumbnail == null || item.IsLoading))
-                    {
-                        _loadQueue.Enqueue(item);
-                        _queuedItems.Add(item);
-                        nonVisibleCount++;
-                    }
-                }
-            }
-            
-            DebugLog.WriteLine($"[VIEWPORT] Reordered queue: {visibleCount} visible, {nonVisibleCount} non-visible");
+            if (item.Thumbnail is not null)
+                _thumbnailLru.Touch(item);
         }
-        StartBackgroundLoadingIfNeeded();
-    }
-    
-    /// <summary>
-    /// Called from view when scroll position changes. Reorders queue to prioritize visible items.
-    /// Now uses polling instead of events to avoid layout cycles.
-    /// </summary>
-    public void OnViewportChanged(int firstVisibleIndex, int lastVisibleIndex)
-    {
-        // Throttle queue reordering to avoid excessive work
-        var timeSinceLastReorder = (DateTime.UtcNow - _lastScrollReorder).TotalMilliseconds;
-        if (timeSinceLastReorder < ScrollReorderThrottleMs)
-        {
-            return;
-        }
-        
-        _lastScrollReorder = DateTime.UtcNow;
-        
-        lock (_queueLock)
-        {
-            if (_queuedItems.Count == 0) return;
-            
-            // Reorder queue: visible items first, rest stay in order
-            // Use vm.Index to avoid accessing ObservableCollection
-            var visibleItems = new List<ImageThumbnailViewModel>();
-            var nonVisibleItems = new List<ImageThumbnailViewModel>();
-            
-            foreach (var item in _loadQueue)
-            {
-                if (item.Index >= firstVisibleIndex && item.Index <= lastVisibleIndex)
-                {
-                    visibleItems.Add(item);
-                }
-                else
-                {
-                    nonVisibleItems.Add(item);
-                }
-            }
-            
-            _loadQueue.Clear();
-            foreach (var item in visibleItems) _loadQueue.Enqueue(item);
-            foreach (var item in nonVisibleItems) _loadQueue.Enqueue(item);
-            
-            DebugLog.WriteLine($"[VIEWPORT] Reordered queue: {visibleItems.Count} visible, {nonVisibleItems.Count} non-visible");
-        }
-    }
-    
-    private void StartBackgroundLoadingIfNeeded()
-    {
-        if (_backgroundLoadTask?.IsCompleted == false) return; // Already running
-        
+
+        DebugLog.WriteDebugLine($"[VIEWPORT] Scheduling {visibleItems.Count} prioritized viewport items");
         var ct = _loadCts?.Token ?? CancellationToken.None;
-        _backgroundLoadTask = Task.Run(async () =>
-        {
-            while (true)
-            {
-                if (ct.IsCancellationRequested) break;
-                
-                ImageThumbnailViewModel? vm = null;
-                lock (_queueLock)
-                {
-                    if (_loadQueue.Count == 0)
-                    {
-                        DebugLog.WriteLine($"[QUEUE] Queue empty, exiting");
-                        break;
-                    }
-                    vm = _loadQueue.Dequeue();
-                    _queuedItems.Remove(vm);
-                    DebugLog.WriteLine($"[QUEUE] Dequeued item: {vm?.Entry?.FileName ?? "null"}, Thumbnail={vm?.Thumbnail != null}, IsLoading={vm?.IsLoading}");
-                }
-                
-                if (vm != null && vm.Thumbnail == null)
-                {
-                    await LoadSingleThumbnailAsync(vm, ct);
-                }
-                else if (vm != null)
-                {
-                    DebugLog.WriteLine($"[QUEUE] Skipping {vm.Entry?.FileName}: Thumbnail already set");
-                }
-            }
-            
-            DebugLog.WriteLine($"[QUEUE] Background loading completed");
-        }, ct);
+        _thumbnailScheduler.UpdateViewport(visibleItems, ct);
     }
-    
+
     private async Task LoadSingleThumbnailAsync(ImageThumbnailViewModel vm, CancellationToken ct)
     {
         var version = vm.ThumbnailVersion;
+        var targetBucket = _targetThumbnailSizeBucket;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         var loadToken = timeout.Token;
+        var markFailed = false;
+        var loadedSuccessfully = false;
         try
         {
-            DebugLog.WriteLine($"[LOAD] Loading thumbnail for {vm.Entry.FileName}");
+            DebugLog.WriteDebugLine($"[LOAD] Loading thumbnail for {vm.Entry.FileName} ({targetBucket}px)");
             await s_thumbnailLoadSemaphore.WaitAsync(loadToken);
             try
             {
-                // Check if we're shutting down
-                if (ct.IsCancellationRequested)
+                if (loadToken.IsCancellationRequested || version != vm.ThumbnailVersion)
                 {
-                    DebugLog.WriteLine($"[LOAD] Cancelled for {vm.Entry.FileName}");
+                    DebugLog.WriteDebugLine($"[LOAD] Cancelled for {vm.Entry.FileName}");
                     return;
                 }
-                
-                // Load thumbnail stream on background thread
-                var streamBytes = await RecipeThumbnailService.GetThumbnailStreamAsync(vm.Entry.FilePath, 180, loadToken)
-                    .WaitAsync(loadToken);
-                DebugLog.WriteLine($"[LOAD] Got {streamBytes?.Length ?? 0} bytes for {vm.Entry.FileName}");
-                
-                if (streamBytes != null && !ct.IsCancellationRequested)
+
+                vm.CaptureFastRecipeStamp();
+
+                var result = await RecipeThumbnailService.GetThumbnailForEntryAsync(
+                    vm.Entry, targetBucket, allowRecipeCache: true, loadToken).WaitAsync(loadToken);
+
+                if (result.VerifiedHasRecipe.HasValue && result.VerifiedStamp is not null && vm.Entry.Id > 0)
                 {
-                    // Marshal to UI thread to create BitmapImage
-                    if (App.MainWindow?.DispatcherQueue == null)
+                    QueueRecipeCacheUpdate(vm.Entry.Id, result.VerifiedHasRecipe.Value, result.VerifiedStamp);
+                }
+
+                var pixelData = result.PixelData;
+                var streamBytes = result.EncodedBytes;
+                DebugLog.WriteDebugLine(
+                    pixelData is { } pxLog
+                        ? $"[LOAD] Got {pxLog.Width}x{pxLog.Height} pixels for {vm.Entry.FileName}"
+                        : $"[LOAD] Got {streamBytes?.Length ?? 0} bytes for {vm.Entry.FileName}");
+
+                if (!pixelData.HasValue && (streamBytes is null || streamBytes.Length == 0))
+                {
+                    if (!ct.IsCancellationRequested)
+                        markFailed = true;
+                    return;
+                }
+
+                if (loadToken.IsCancellationRequested || version != vm.ThumbnailVersion)
+                    return;
+
+                var dispatcher = App.MainWindow?.DispatcherQueue;
+                if (dispatcher is null)
+                {
+                    DebugLog.WriteDebugLine($"[LOAD] No dispatcher queue for {vm.Entry.FileName}");
+                    return;
+                }
+
+                var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                bool queued = dispatcher.TryEnqueue(async () =>
+                {
+                    try
                     {
-                        DebugLog.WriteLine($"[LOAD] No dispatcher queue for {vm.Entry.FileName}");
-                        return;
-                    }
-                    
-                    var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                    bool queued = App.MainWindow.DispatcherQueue.TryEnqueue(async () =>
-                    {
-                        try
+                        if (!loadToken.IsCancellationRequested && version == vm.ThumbnailVersion)
                         {
-                            if (!loadToken.IsCancellationRequested && version == vm.ThumbnailVersion)
+                            Microsoft.UI.Xaml.Media.ImageSource imageSource;
+                            if (pixelData is { } px)
                             {
-                                DebugLog.WriteLine($"[LOAD] Creating BitmapImage for {vm.Entry.FileName}");
-                                // Create BitmapImage on UI thread
-                                var bitmapImage = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
-                                using (var stream = new MemoryStream(streamBytes))
+                                var wb = new WriteableBitmap(px.Width, px.Height);
+                                using (var pixelStream = wb.PixelBuffer.AsStream())
+                                {
+                                    pixelStream.Write(px.Pixels, 0, px.Pixels.Length);
+                                }
+                                wb.Invalidate();
+                                imageSource = wb;
+                            }
+                            else
+                            {
+                                var bitmapImage = new BitmapImage();
+                                using (var stream = new MemoryStream(streamBytes!))
                                 {
                                     await bitmapImage.SetSourceAsync(stream.AsRandomAccessStream());
                                 }
-                                
-                                DebugLog.WriteLine($"[LOAD] Setting Thumbnail directly for {vm.Entry.FileName}");
-                                // Apply directly - no buffer/flush needed with custom virtualization
-                                if (!loadToken.IsCancellationRequested && version == vm.ThumbnailVersion)
-                                {
-                                    vm.Thumbnail = bitmapImage;
-                                    vm.IsLoading = false;
-                                }
+                                imageSource = bitmapImage;
                             }
-                            tcs.TrySetResult(true);
+
+                            if (!loadToken.IsCancellationRequested && version == vm.ThumbnailVersion)
+                            {
+                                vm.HasThumbnailLoadFailed = false;
+                                vm.LoadedThumbnailSizeBucket = targetBucket;
+                                vm.Thumbnail = imageSource;
+                                vm.IsLoading = false;
+                                TrackLoadedThumbnailOnUiThread(vm);
+                                loadedSuccessfully = true;
+                            }
                         }
-                        catch (Exception ex)
-                        {
-                            DebugLog.WriteLine($"[ERROR] Failed to load thumbnail: {ex.Message}");
-                            tcs.TrySetResult(false);
-                        }
-                    });
-                    if (!queued)
-                        throw new InvalidOperationException("The UI dispatcher could not queue a thumbnail update.");
-                    await tcs.Task.WaitAsync(loadToken);
-                }
+                        tcs.TrySetResult(true);
+                    }
+                    catch (Exception ex)
+                    {
+                        DebugLog.WriteLine($"[ERROR] Failed to commit thumbnail for {vm.FileName}: {ex.Message}");
+                        markFailed = true;
+                        tcs.TrySetResult(false);
+                    }
+                });
+                if (!queued)
+                    throw new InvalidOperationException("The UI dispatcher could not queue a thumbnail update.");
+                await tcs.Task.WaitAsync(loadToken);
             }
             finally
             {
@@ -820,25 +859,83 @@ public partial class ImageGridViewModel : ObservableObject
         catch (OperationCanceledException)
         {
             if (!ct.IsCancellationRequested)
+            {
+                markFailed = true;
                 DebugLog.WriteLine($"[ERROR] Thumbnail loading timed out for {vm.FileName}");
+            }
         }
         catch (Exception ex)
         {
+            markFailed = true;
             DebugLog.WriteLine($"[ERROR] Failed to load thumbnail for {vm.FileName}: {ex.Message}");
         }
         finally
         {
-            // Observable WinUI-bound state must also finish on the UI thread on cancellation/timeout.
-            var dispatcher = App.MainWindow?.DispatcherQueue;
-            if (dispatcher?.HasThreadAccess == true)
-                FinishLoading();
-            else if (dispatcher?.TryEnqueue(FinishLoading) != true)
-                DebugLog.WriteLine($"[LOAD] Could not finish thumbnail state for {vm.FileName}: UI dispatcher unavailable.");
+            if (!loadedSuccessfully)
+            {
+                if (markFailed && version == vm.ThumbnailVersion)
+                    vm.HasThumbnailLoadFailed = true;
+
+                if (markFailed)
+                {
+                    var dispatcher = App.MainWindow?.DispatcherQueue;
+                    if (dispatcher?.HasThreadAccess == true)
+                        FinishLoading();
+                    else if (dispatcher?.TryEnqueue(FinishLoading) != true)
+                        DebugLog.WriteDebugLine($"[LOAD] Could not finish thumbnail state for {vm.FileName}: UI dispatcher unavailable.");
+                }
+            }
         }
 
         void FinishLoading()
         {
             if (version == vm.ThumbnailVersion) vm.IsLoading = false;
+        }
+    }
+
+    private void TrackLoadedThumbnailOnUiThread(ImageThumbnailViewModel vm)
+    {
+        _thumbnailLru.Touch(vm);
+        if (_thumbnailLru.Count > MaxCachedThumbnails)
+        {
+            var protectedItems = _thumbnailScheduler.GetActiveViewportSnapshot();
+            _thumbnailLru.EvictExcess(protectedItems, static evicted => evicted.ResetEvictedThumbnail());
+        }
+    }
+
+    private void QueueRecipeCacheUpdate(long imageId, bool hasPendingRecipe, string recipeStamp)
+    {
+        _pendingRecipeUpdates.Enqueue((imageId, hasPendingRecipe, recipeStamp));
+        if (Interlocked.CompareExchange(ref _recipeCacheFlushScheduled, 1, 0) == 0)
+        {
+            _ = FlushRecipeCacheUpdatesAsync();
+        }
+    }
+
+    private async Task FlushRecipeCacheUpdatesAsync()
+    {
+        try
+        {
+            await Task.Delay(500);
+            var batch = new List<(long ImageId, bool HasPendingRecipe, string RecipeStamp)>();
+            while (batch.Count < 250 && _pendingRecipeUpdates.TryDequeue(out var item))
+                batch.Add(item);
+
+            if (batch.Count > 0)
+                await _imageRepo.UpdateRecipeCacheBatchAsync(batch);
+        }
+        catch (Exception ex)
+        {
+            DebugLog.WriteDebugLine($"[RECIPE CACHE] Batch update skipped: {ex.Message}");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _recipeCacheFlushScheduled, 0);
+            if (!_pendingRecipeUpdates.IsEmpty &&
+                Interlocked.CompareExchange(ref _recipeCacheFlushScheduled, 1, 0) == 0)
+            {
+                _ = FlushRecipeCacheUpdatesAsync();
+            }
         }
     }
 
@@ -1044,20 +1141,13 @@ public partial class ImageGridViewModel : ObservableObject
         var sw = System.Diagnostics.Stopwatch.StartNew();
         DebugLog.WriteLine($"FilterByFoldersAsync: folderPaths={{{(folderPaths != null ? string.Join(", ", folderPaths.Select(p => $"'{p}'")) : "null")}}}");
         
-        // Pause background indexing while user is browsing
-        _main.PauseBackgroundIndexing();
+        // Defer background indexing briefly while switching folders so browsing stays responsive.
+        _main.DeferBackgroundIndexing();
         
         _currentFolderFilters = folderPaths;
         DebugLog.WriteLine($"  T+{sw.ElapsedMilliseconds}ms: Starting LoadImagesAsync");
         await LoadImagesAsync();
         DebugLog.WriteLine($"  T+{sw.ElapsedMilliseconds}ms: LoadImagesAsync complete, Images.Count={Images.Count}");
-        
-        // Don't auto-resume indexing - let user manually trigger via Refresh button
-        // _ = Task.Run(async () =>
-        // {
-        //     await Task.Delay(5000); // Wait 5 seconds
-        //     _main.StartBackgroundIndexing();
-        // });
     }
 
     internal static bool MatchesNavigationAndRefinement(
@@ -1094,8 +1184,8 @@ public partial class ImageGridViewModel : ObservableObject
         var sw = System.Diagnostics.Stopwatch.StartNew();
         DebugLog.WriteLine($"FilterByMultipleCriteriaAsync: folders={folderPaths?.Count ?? 0}, years={years?.Count ?? 0}, months={months?.Count ?? 0}, people={personIds?.Count ?? 0}, tags={tags?.Count ?? 0}, flagged={flaggedSelected}, notTagged={notTaggedSelected}");
         
-        // Pause background indexing while user is browsing
-        _main.PauseBackgroundIndexing();
+        // Defer background indexing briefly while switching folders so browsing stays responsive.
+        _main.DeferBackgroundIndexing();
         
         _currentFolderFilters = folderPaths;
         _currentDateRootSelected = dateRootSelected;
@@ -1152,17 +1242,35 @@ public partial class ImageGridViewModel : ObservableObject
     public async Task RefreshSingleImageAsync(string filePath)
     {
         if (string.IsNullOrEmpty(filePath)) return;
+        RecipeThumbnailService.InvalidateCache(filePath);
         var vm = Images.FirstOrDefault(v => string.Equals(v.Entry.FilePath, filePath, StringComparison.OrdinalIgnoreCase));
         if (vm == null) return;
         vm.InvalidateThumbnail();
         var version = vm.ThumbnailVersion;
-        var streamBytes = await RecipeThumbnailService.GetThumbnailStreamAsync(filePath, 180);
-        if (streamBytes != null)
+        var targetBucket = _targetThumbnailSizeBucket;
+        var result = await RecipeThumbnailService.GetThumbnailForEntryAsync(
+            vm.Entry, targetBucket, allowRecipeCache: false);
+        if (result.VerifiedHasRecipe.HasValue && result.VerifiedStamp is not null && vm.Entry.Id > 0)
+            QueueRecipeCacheUpdate(vm.Entry.Id, result.VerifiedHasRecipe.Value, result.VerifiedStamp);
+
+        if (result.PixelData is { } px)
+        {
+            vm.LoadThumbnailFromPixelData(px, targetBucket, version);
+            if (vm.Thumbnail is not null)
+                TrackLoadedThumbnailOnUiThread(vm);
+        }
+        else if (result.EncodedBytes is { Length: > 0 } streamBytes)
         {
             await vm.LoadThumbnailFromStreamAsync(streamBytes, version);
+            if (vm.Thumbnail is not null)
+            {
+                vm.LoadedThumbnailSizeBucket = targetBucket;
+                TrackLoadedThumbnailOnUiThread(vm);
+            }
         }
         else if (version == vm.ThumbnailVersion)
         {
+            vm.HasThumbnailLoadFailed = true;
             vm.IsLoading = false;
             DebugLog.WriteLine($"[ERROR] Could not refresh thumbnail for {filePath}");
             throw new IOException($"Could not refresh thumbnail for {vm.FileName}.");
@@ -1361,11 +1469,7 @@ public partial class ImageGridViewModel : ObservableObject
                         tcs.SetResult(true);
                         return;
                     }
-                    GroupedImages.Clear();
-                    foreach (var group in groups)
-                    {
-                        GroupedImages.Add(group);
-                    }
+                    _groupedImages.ReplaceAll(groups);
                     DebugLog.WriteLine($"[GROUPING] Added {GroupedImages.Count} groups to UI");
                     tcs.SetResult(true);
                 }
@@ -1463,6 +1567,8 @@ public partial class ImageGridViewModel : ObservableObject
         _searchScope = [];
         Refinement = ImageRefinementFilter.Empty;
         OnPropertyChanged(nameof(Refinement));
+        _thumbnailScheduler.CancelAll();
+        _thumbnailLru.Clear();
         Images.Clear();
         SelectedImages.Clear();
         SelectedImage = null;
@@ -1647,9 +1753,24 @@ public partial class ImageThumbnailViewModel : ObservableObject
 {
     private readonly CancellationToken _cancellationToken;
     private bool _thumbnailLoaded;
-    private (DateTime Modified, long Length) _recipeStamp;
+    private string? _fastRecipeStamp;
     private int _thumbnailVersion;
+    private volatile bool _hasThumbnailLoadFailed;
+    private volatile int _loadedThumbnailSizeBucket;
     internal int ThumbnailVersion => _thumbnailVersion;
+    internal bool HasThumbnailLoadFailed
+    {
+        get => _hasThumbnailLoadFailed;
+        set => _hasThumbnailLoadFailed = value;
+    }
+    internal int LoadedThumbnailSizeBucket
+    {
+        get => _loadedThumbnailSizeBucket;
+        set => _loadedThumbnailSizeBucket = value;
+    }
+    internal bool NeedsThumbnailLoad(int requiredSizeBucket) =>
+        !_hasThumbnailLoadFailed &&
+        (Thumbnail is null || (_loadedThumbnailSizeBucket > 0 && _loadedThumbnailSizeBucket < requiredSizeBucket));
 
     public ImageEntry Entry { get; private set; }
     
@@ -1674,12 +1795,27 @@ public partial class ImageThumbnailViewModel : ObservableObject
     public Microsoft.UI.Xaml.Visibility VideoIconVisibility => IsVideo ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
 
     public ImageThumbnailViewModel(ImageEntry entry, CancellationToken cancellationToken = default)
+        : this(entry, captureRecipeStamp: true, cancellationToken)
+    {
+    }
+
+    internal ImageThumbnailViewModel(
+        ImageEntry entry,
+        bool captureRecipeStamp,
+        CancellationToken cancellationToken = default)
     {
         Entry = entry;
-        _recipeStamp = RecipeThumbnailService.GetRecipeStamp(entry.FilePath);
+        _fastRecipeStamp = captureRecipeStamp
+            ? ImageEditService.CaptureFastRecipeStamp(entry.FilePath)
+            : null;
         _cancellationToken = cancellationToken;
 
         IsLoading = true; // This initial set is OK (happens before binding)
+    }
+
+    internal void CaptureFastRecipeStamp()
+    {
+        _fastRecipeStamp = ImageEditService.CaptureFastRecipeStamp(Entry.FilePath);
     }
 
     public void UpdateEntry(ImageEntry entry)
@@ -1697,11 +1833,15 @@ public partial class ImageThumbnailViewModel : ObservableObject
     internal static ImageThumbnailViewModel CreateForRefresh(
         ImageEntry entry, ImageThumbnailViewModel? previous, CancellationToken cancellationToken = default)
     {
-        var result = new ImageThumbnailViewModel(entry, cancellationToken);
-        if (previous is not null && result.CanReuseThumbnail(previous))
+        if (previous?.Thumbnail is null)
+            return new ImageThumbnailViewModel(entry, captureRecipeStamp: false, cancellationToken);
+
+        var result = new ImageThumbnailViewModel(entry, captureRecipeStamp: true, cancellationToken);
+        if (result.CanReuseThumbnail(previous))
         {
             result.Thumbnail = previous.Thumbnail;
-            result.IsLoading = result.Thumbnail is null;
+            result._loadedThumbnailSizeBucket = previous._loadedThumbnailSizeBucket;
+            result.IsLoading = false;
         }
         return result;
     }
@@ -1712,7 +1852,10 @@ public partial class ImageThumbnailViewModel : ObservableObject
         previous.MediaType == current.MediaType;
 
     internal bool CanReuseThumbnail(ImageThumbnailViewModel previous) =>
-        CanReuseThumbnail(previous.Entry, Entry) && previous._recipeStamp == _recipeStamp;
+        CanReuseThumbnail(previous.Entry, Entry) &&
+        previous._fastRecipeStamp is not null &&
+        _fastRecipeStamp is not null &&
+        string.Equals(previous._fastRecipeStamp, _fastRecipeStamp, StringComparison.Ordinal);
 
     /// <summary>
     /// Raises change notifications for the flag-derived properties after <see cref="Entry"/>'s
@@ -1733,9 +1876,52 @@ public partial class ImageThumbnailViewModel : ObservableObject
     {
         _thumbnailLoaded = false;
         _thumbnailVersion++;
-        _recipeStamp = RecipeThumbnailService.GetRecipeStamp(Entry.FilePath);
+        _hasThumbnailLoadFailed = false;
+        _loadedThumbnailSizeBucket = 0;
+        _fastRecipeStamp = ImageEditService.CaptureFastRecipeStamp(Entry.FilePath);
         Thumbnail = null;
         IsLoading = true;
+    }
+
+    /// <summary>
+    /// Releases an offscreen thumbnail bitmap during LRU eviction so memory stays bounded.
+    /// Must be called on the UI thread.
+    /// </summary>
+    internal void ResetEvictedThumbnail()
+    {
+        _thumbnailLoaded = false;
+        _thumbnailVersion++;
+        _hasThumbnailLoadFailed = false;
+        _loadedThumbnailSizeBucket = 0;
+        Thumbnail = null;
+        IsLoading = true;
+    }
+
+    internal void LoadThumbnailFromPixelData(ThumbnailPixelData data, int sizeBucket, int expectedVersion)
+    {
+        if (expectedVersion != _thumbnailVersion) return;
+        try
+        {
+            var wb = new WriteableBitmap(data.Width, data.Height);
+            using (var pixelStream = wb.PixelBuffer.AsStream())
+            {
+                pixelStream.Write(data.Pixels, 0, data.Pixels.Length);
+            }
+            wb.Invalidate();
+            if (expectedVersion != _thumbnailVersion) return;
+            _thumbnailLoaded = true;
+            _hasThumbnailLoadFailed = false;
+            _loadedThumbnailSizeBucket = sizeBucket;
+            Thumbnail = wb;
+            IsLoading = false;
+        }
+        catch (Exception ex)
+        {
+            DebugLog.WriteLine($"LoadThumbnailFromPixelData failed for {FileName}: {ex.Message}");
+            if (expectedVersion != _thumbnailVersion) return;
+            _thumbnailLoaded = false;
+            IsLoading = false;
+        }
     }
 
     /// <summary>

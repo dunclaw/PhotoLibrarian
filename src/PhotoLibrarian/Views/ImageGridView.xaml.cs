@@ -693,6 +693,8 @@ public sealed partial class ImageGridView : UserControl
     private void OnSizeSliderChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
     {
         if (PhotoGrid is null) return;
+        if (ViewModel is not null)
+            ViewModel.ThumbnailSize = e.NewValue;
         PhotoGrid.ItemSize = e.NewValue;
     }
 

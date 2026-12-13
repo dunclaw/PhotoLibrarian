@@ -36,14 +36,20 @@ Newly discovered or changed media is indexed through the normal indexing service
 Repair removes stale entries for files verified missing from accessible watched
 folders, after attempting exact-identity move repair and indexing available
 files. A second folder scan confirms that candidates are still absent and
-storage is still accessible. Eligible image rows and derived hash cache rows
-are removed in one transaction only when no cached tags, tag-path memberships,
-face regions, flags, rating, nonempty color label, caption, title, place name,
-pending people export, or sidecar association remain. For missing photos, portable copies of
-these values cannot be verified, so repair conservatively retains the image row
-and its associated state and reports the full path as an unresolved issue.
-Restore the photo and associated sidecars and retry repair; there is no automatic
-metadata-discard action. No photos or sidecars are deleted.
+storage is still accessible. Eligible image rows and derived cache rows
+(tags, face regions, hash cache, search entries) are removed in one transaction
+when no pending unexported write (`face_metadata_export_required`) remains.
+Because portable metadata is already written to the photo or its sidecar during
+editing, ordinary deleted files are cleaned up automatically; only missing
+photos with a pending unexported people-metadata write are retained and reported
+as an unresolved issue. Restore the photo and associated sidecars and retry
+repair. No photos or sidecars are deleted.
+
+Automatic background indexing (on startup, after browsing settles, and on
+Refresh) and live filesystem watcher notifications also prune confirmed-missing
+entries on online, accessible watched folders using the same watched-root
+safety checks and pending-export protection, and the grid hides confirmed-missing
+files under accessible folders so deleted files never appear as empty thumbnails.
 
 Entries on unavailable storage, in unreadable directories, or outside the
 watched scan scope remain indexed. A false filesystem existence check alone is
@@ -80,8 +86,10 @@ The result reports only committed removal counts and includes any cleanup
 failure. Retrying scans the same watched folders and safely resumes; incomplete
 or unavailable locations are reported rather than presented as a successful
 complete scan. Filesystem watcher delete and missing-directory notifications
-retain entries until explicit repair can verify absence; a transient storage
-loss must not empty the library.
+verify that the owning watched root and its ancestors are still online and
+accessible (with no reparse points) before pruning entries without pending
+unexported writes; a transient storage loss or unplugged drive never empties
+the library.
 
 The maintenance action never modifies or deletes photo originals or writes
 sidecars. Files with a pending people-metadata export are reported and skipped

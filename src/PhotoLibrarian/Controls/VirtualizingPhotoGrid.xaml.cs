@@ -41,7 +41,6 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
     private const double ItemSpacing = 4;
     private const double HeaderHeight = 50;
     private const double BufferZone = 500; // Extra pixels to render above/below viewport
-    private const int InitialPoolSize = 150; // Pre-create this many elements
     
     // Dynamic item size (default 180, controlled by slider)
     public static readonly DependencyProperty ItemSizeProperty =
@@ -100,6 +99,8 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
     {
         if (d is VirtualizingPhotoGrid grid)
         {
+            if (e.NewValue is not null)
+                grid.ClearGroupedVisualPool();
             if (grid._flatCollection is not null)
                 grid._flatCollection.CollectionChanged -= grid.OnFlatCollectionChanged;
             grid._flatCollection = e.NewValue as INotifyCollectionChanged;
@@ -109,6 +110,18 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
             grid._flatSelectedItems.RemoveWhere(item => !grid._flatItems.Contains(item));
             grid.RecalculateFlatLayout();
         }
+    }
+
+    private void ClearGroupedVisualPool()
+    {
+        foreach (var kvp in _activeElements.ToList())
+            ReleaseElement(kvp.Key, kvp.Value);
+
+        while (_availablePhotoElements.Count > 0)
+            ItemsCanvas.Children.Remove(_availablePhotoElements.Dequeue());
+
+        while (_availableHeaderElements.Count > 0)
+            ItemsCanvas.Children.Remove(_availableHeaderElements.Dequeue());
     }
 
     private void OnFlatCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
@@ -200,8 +213,10 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
     public VirtualizingPhotoGrid()
     {
         this.InitializeComponent();
+        UpdateThemeBrushes();
         this.Loaded += OnLoaded;
         this.SizeChanged += OnSizeChanged;
+        ScrollContainer.SizeChanged += OnSizeChanged;
         this.KeyDown += OnGridKeyDown;
         this.GotFocus += OnPhotoGridGotFocus;
         this.LostFocus += (_, _) =>
@@ -274,19 +289,9 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
             RecalculateFlatLayout();
             return;
         }
-        // Pre-create pools of elements
-        for (int i = 0; i < InitialPoolSize; i++)
-        {
-            _availablePhotoElements.Enqueue(CreatePhotoElement());
-        }
-        
-        // Pre-create fewer header elements (typically much fewer groups than items)
-        for (int i = 0; i < 20; i++)
-        {
-            _availableHeaderElements.Enqueue(CreateHeaderElement());
-        }
-        
-        DebugLog.WriteDebugLine($"[VIRTUAL] Created pool of {InitialPoolSize} photo elements and 20 header elements");
+        // Elements are created lazily on first viewport layout and kept collapsed on ItemsCanvas.
+        UpdateThemeBrushes();
+        DebugLog.WriteDebugLine("[VIRTUAL] Loaded with lazy element pooling");
     }
     
     /// <summary>
@@ -601,18 +606,32 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
     {
         if (_groups == null || _groups.Count == 0) return;
         
-        double scrollOffset = ScrollContainer.VerticalOffset;
-        double viewportHeight = ScrollContainer.ViewportHeight;
-        double viewportStart = scrollOffset - BufferZone;
-        double viewportEnd = scrollOffset + viewportHeight + BufferZone;
+        double viewportHeight = ScrollContainer.ViewportHeight > 0
+            ? ScrollContainer.ViewportHeight
+            : ScrollContainer.ActualHeight;
+        double maxScrollOffset = Math.Max(0, _totalContentHeight - viewportHeight);
+        double scrollOffset = Math.Clamp(ScrollContainer.VerticalOffset, 0, maxScrollOffset);
+        double visibleTop = scrollOffset;
+        double visibleBottom = scrollOffset + viewportHeight;
+        double viewportStart = visibleTop - BufferZone;
+        double viewportEnd = visibleBottom + BufferZone;
+        double viewportCenter = visibleTop + (viewportHeight / 2.0);
         
         DebugLog.WriteDebugLine($"[VIRTUAL] Viewport: {viewportStart:F0} - {viewportEnd:F0}");
         
         // Calculate which items are visible
         var visibleItems = CalculateVisibleItems(viewportStart, viewportEnd);
+        var visibleDataContexts = new HashSet<object>(visibleItems.Count);
+        foreach (var item in visibleItems)
+            visibleDataContexts.Add(item.dataContext);
         
         // Release elements no longer visible
-        var toRelease = _activeElements.Where(kvp => !visibleItems.Any(vi => vi.dataContext == kvp.Key)).ToList();
+        var toRelease = new List<KeyValuePair<object, FrameworkElement>>();
+        foreach (var kvp in _activeElements)
+        {
+            if (!visibleDataContexts.Contains(kvp.Key))
+                toRelease.Add(kvp);
+        }
         foreach (var kvp in toRelease)
         {
             ReleaseElement(kvp.Key, kvp.Value);
@@ -626,11 +645,27 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
         
         DebugLog.WriteDebugLine($"[VIRTUAL] Rendered {_activeElements.Count} elements ({toRelease.Count} released, {visibleItems.Count} visible)");
         
-        // Notify listeners of visible photo items (exclude headers)
-        var photoItems = visibleItems
-            .Where(vi => !vi.isHeader && vi.dataContext is ImageThumbnailViewModel)
-            .Select(vi => (ImageThumbnailViewModel)vi.dataContext)
-            .ToList();
+        // Prioritize strictly visible tiles (center-out) ahead of off-screen buffer tiles.
+        double itemHalf = ItemSize / 2.0;
+        var prioritizedPhotos = new List<(ImageThumbnailViewModel Item, bool IsBuffer, double Distance, double X)>(visibleItems.Count);
+        foreach (var vi in visibleItems)
+        {
+            if (vi.isHeader || vi.dataContext is not ImageThumbnailViewModel photo)
+                continue;
+            bool isStrictlyVisible = vi.y + ItemSize > visibleTop && vi.y < visibleBottom;
+            double distance = Math.Abs((vi.y + itemHalf) - viewportCenter);
+            prioritizedPhotos.Add((photo, !isStrictlyVisible, distance, vi.x));
+        }
+        prioritizedPhotos.Sort(static (a, b) =>
+        {
+            int tier = a.IsBuffer.CompareTo(b.IsBuffer);
+            if (tier != 0) return tier;
+            int dist = a.Distance.CompareTo(b.Distance);
+            return dist != 0 ? dist : a.X.CompareTo(b.X);
+        });
+        var photoItems = new List<ImageThumbnailViewModel>(prioritizedPhotos.Count);
+        foreach (var entry in prioritizedPhotos)
+            photoItems.Add(entry.Item);
         
         DebugLog.WriteDebugLine($"[VIRTUAL] Notifying {photoItems.Count} visible photos for thumbnail loading");
         VisibleItemsChanged?.Invoke(this, photoItems);
@@ -703,10 +738,9 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
     {
         double size = ItemSize;
         
-        // Get or create element
+        // Get or create element (pooled elements stay attached on ItemsCanvas with Visibility.Collapsed)
         if (!_activeElements.TryGetValue(item.dataContext, out var element))
         {
-            // Acquire from appropriate pool or create new
             if (item.isHeader)
             {
                 if (_availableHeaderElements.Count > 0)
@@ -716,8 +750,14 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
                 else
                 {
                     element = CreateHeaderElement();
-                    DebugLog.WriteDebugLine($"[VIRTUAL] Header pool exhausted, created new header");
+                    ItemsCanvas.Children.Add(element);
+                    DebugLog.WriteDebugLine("[VIRTUAL] Created new pooled header element");
                 }
+
+                if (element.Tag is HeaderTileVisual headerVisual && item.dataContext is PhotoGroup group)
+                    headerVisual.Bind(group);
+                else
+                    element.DataContext = item.dataContext;
             }
             else
             {
@@ -728,20 +768,30 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
                 else
                 {
                     element = CreatePhotoElement();
-                    DebugLog.WriteDebugLine($"[VIRTUAL] Photo pool exhausted, created new photo element");
+                    ItemsCanvas.Children.Add(element);
+                    DebugLog.WriteDebugLine("[VIRTUAL] Created new pooled photo element");
                 }
                 
                 // Size the photo element to current ItemSize
                 element.Width = size;
                 element.Height = size;
-                
-                // Apply selection visual if this is a selected item
-                ApplySelectionVisual(element, item.dataContext is ImageThumbnailViewModel selVm && _selectedItems.Contains(selVm));
+
+                if (element.Tag is PhotoTileVisual photoVisual && item.dataContext is ImageThumbnailViewModel vm)
+                {
+                    photoVisual.Bind(vm);
+                    ApplySelectionVisual(element, _selectedItems.Contains(vm));
+                    ApplyPhotoFocusVisual(element, vm);
+                }
+                else
+                {
+                    element.DataContext = item.dataContext;
+                    ApplySelectionVisual(element, item.dataContext is ImageThumbnailViewModel selVm && _selectedItems.Contains(selVm));
+                }
             }
-            
-            element.DataContext = item.dataContext;
+
+            element.Visibility = Visibility.Visible;
+            element.IsHitTestVisible = true;
             _activeElements[item.dataContext] = element;
-            ItemsCanvas.Children.Add(element);
         }
         
         // Set width for headers to span full canvas width
@@ -756,37 +806,43 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
     }
     
     /// <summary>
-    /// Releases an element back to the pool
+    /// Releases an element back to the pool without removing it from ItemsCanvas.
     /// </summary>
     private void ReleaseElement(object dataContext, FrameworkElement element)
     {
         _activeElements.Remove(dataContext);
-        ItemsCanvas.Children.Remove(element);
         RemovePhotoAutomation(dataContext);
-        
-        // Clear selection visual before returning to pool (selection state itself persists in _selectedItems)
-        if (element is Grid grid && dataContext is ImageThumbnailViewModel)
+
+        element.Visibility = Visibility.Collapsed;
+        element.IsHitTestVisible = false;
+
+        if (element.Tag is PhotoTileVisual photoVisual)
         {
-            ApplySelectionVisual(element, false);
-            GetFaceHighlightBorder(grid).Visibility = Visibility.Collapsed;
+            photoVisual.Unbind();
+            photoVisual.Root.BorderBrush = _transparentBrush;
+            photoVisual.FaceHighlight.Visibility = Visibility.Collapsed;
+            photoVisual.FocusBorder.Visibility = Visibility.Collapsed;
             if (ReferenceEquals(_faceHighlightElement, element)) _faceHighlightElement = null;
+            _availablePhotoElements.Enqueue(element);
         }
-        
-        element.DataContext = null;
-        
-        // Return to appropriate pool based on element type
-        if (element is Border) // Headers are Borders
+        else if (element.Tag is HeaderTileVisual headerVisual)
         {
+            headerVisual.Unbind();
             _availableHeaderElements.Enqueue(element);
         }
-        else // Photos are Grids
+        else
         {
-            _availablePhotoElements.Enqueue(element);
+            element.DataContext = null;
+            if (element is Border)
+                _availableHeaderElements.Enqueue(element);
+            else
+                _availablePhotoElements.Enqueue(element);
         }
     }
     
     /// <summary>
-    /// Creates a photo item element with click and double-click support
+    /// Creates a photo item element with cached visual handles, shared brushes, and direct
+    /// property updates (no per-recycle reflection bindings or animated ProgressRing churn).
     /// </summary>
     private FrameworkElement CreatePhotoElement()
     {
@@ -797,57 +853,47 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
             Width = size,
             Height = size,
             CornerRadius = new CornerRadius(4),
-            Background = new SolidColorBrush(Microsoft.UI.Colors.DarkGray),
+            Background = _photoBackgroundBrush,
             BorderThickness = new Thickness(3),
-            BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent)
+            BorderBrush = _transparentBrush
         };
         
         var image = new Image
         {
             Stretch = Stretch.Uniform
         };
-        image.SetBinding(Image.SourceProperty, new Microsoft.UI.Xaml.Data.Binding
-        {
-            Path = new PropertyPath("Thumbnail"),
-            Mode = Microsoft.UI.Xaml.Data.BindingMode.OneWay
-        });
         grid.Children.Add(image);
         
-        var loader = new ProgressRing
+        // Lightweight static placeholder icon avoids running 100+ animated ProgressRings during fast scroll.
+        var loadingPlaceholder = new FontIcon
         {
-            Width = 24,
-            Height = 24,
+            Glyph = "\uEB9F", // Segoe Fluent Icons: Photo2
+            FontSize = 24,
+            Opacity = 0.35,
+            Foreground = _photoForegroundBrush,
             HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed
         };
-        loader.SetBinding(ProgressRing.IsActiveProperty, new Microsoft.UI.Xaml.Data.Binding
-        {
-            Path = new PropertyPath("IsLoading"),
-            Mode = Microsoft.UI.Xaml.Data.BindingMode.OneWay
-        });
-        grid.Children.Add(loader);
+        grid.Children.Add(loadingPlaceholder);
         
         // File name overlay
         var overlay = new Border
         {
             VerticalAlignment = VerticalAlignment.Bottom,
             CornerRadius = new CornerRadius(0, 0, 4, 4),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(153, 0, 0, 0)), // #99000000
+            Background = _photoOverlayBrush,
             Padding = new Thickness(6, 3, 6, 3)
         };
         
         var fileName = new TextBlock
         {
             FontSize = 11,
-            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+            Foreground = _photoForegroundBrush,
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 1
         };
-        fileName.SetBinding(TextBlock.TextProperty, new Microsoft.UI.Xaml.Data.Binding
-        {
-            Path = new PropertyPath("FileName"),
-            Mode = Microsoft.UI.Xaml.Data.BindingMode.OneWay
-        });
         
         overlay.Child = fileName;
         grid.Children.Add(overlay);
@@ -859,20 +905,16 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(4),
             CornerRadius = new CornerRadius(3),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(180, 0, 0, 0)),
-            Padding = new Thickness(4, 2, 4, 2)
+            Background = _flagBadgeBackgroundBrush,
+            Padding = new Thickness(4, 2, 4, 2),
+            Visibility = Visibility.Collapsed
         };
         flagBadge.Child = new FontIcon
         {
             Glyph = "\uE129", // Segoe Fluent Icons: Flag
             FontSize = 12,
-            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 232, 17, 35)) // red
+            Foreground = _flagIconBrush
         };
-        flagBadge.SetBinding(FrameworkElement.VisibilityProperty, new Microsoft.UI.Xaml.Data.Binding
-        {
-            Path = new PropertyPath("FlagVisibility"),
-            Mode = Microsoft.UI.Xaml.Data.BindingMode.OneWay
-        });
         grid.Children.Add(flagBadge);
 
         // Face highlight overlay — hidden by default, positioned/shown by SetFaceHighlight
@@ -883,19 +925,31 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
             BorderThickness = new Thickness(3),
-            BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Yellow),
+            BorderBrush = _faceHighlightBrush,
             IsHitTestVisible = false,
             Visibility = Visibility.Collapsed
         };
         grid.Children.Add(faceHighlight);
-        grid.Children.Add(new Border
+
+        var focusBorder = new Border
         {
             Tag = "PhotoKeyboardFocus",
             BorderThickness = new Thickness(2),
+            BorderBrush = _photoForegroundBrush,
             IsHitTestVisible = false,
             Visibility = Visibility.Collapsed
-        });
-        ApplyPhotoColors(grid);
+        };
+        grid.Children.Add(focusBorder);
+
+        grid.Tag = new PhotoTileVisual(
+            grid,
+            image,
+            loadingPlaceholder,
+            overlay,
+            fileName,
+            flagBadge,
+            faceHighlight,
+            focusBorder);
 
         // Click and double-click handling
         grid.Tapped += OnPhotoTapped;
@@ -909,6 +963,141 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
         grid.DragStarting += OnPhotoDragStarting;
         
         return grid;
+    }
+
+    private sealed class PhotoTileVisual
+    {
+        public Grid Root { get; }
+        public Image ThumbnailImage { get; }
+        public FontIcon LoadingPlaceholder { get; }
+        public Border OverlayBorder { get; }
+        public TextBlock FileNameText { get; }
+        public Border FlagBadge { get; }
+        public Border FaceHighlight { get; }
+        public Border FocusBorder { get; }
+        private ImageThumbnailViewModel? _boundItem;
+
+        public PhotoTileVisual(
+            Grid root,
+            Image thumbnailImage,
+            FontIcon loadingPlaceholder,
+            Border overlayBorder,
+            TextBlock fileNameText,
+            Border flagBadge,
+            Border faceHighlight,
+            Border focusBorder)
+        {
+            Root = root;
+            ThumbnailImage = thumbnailImage;
+            LoadingPlaceholder = loadingPlaceholder;
+            OverlayBorder = overlayBorder;
+            FileNameText = fileNameText;
+            FlagBadge = flagBadge;
+            FaceHighlight = faceHighlight;
+            FocusBorder = focusBorder;
+        }
+
+        public void Bind(ImageThumbnailViewModel item)
+        {
+            if (ReferenceEquals(_boundItem, item))
+                return;
+            Unbind();
+            _boundItem = item;
+            Root.DataContext = item;
+            SyncAll(item);
+            item.PropertyChanged += OnItemPropertyChanged;
+        }
+
+        public void Unbind()
+        {
+            if (_boundItem is not null)
+            {
+                _boundItem.PropertyChanged -= OnItemPropertyChanged;
+                _boundItem = null;
+            }
+            Root.DataContext = null;
+            ThumbnailImage.Source = null;
+            LoadingPlaceholder.Visibility = Visibility.Collapsed;
+            FlagBadge.Visibility = Visibility.Collapsed;
+            FileNameText.Text = string.Empty;
+        }
+
+        private void SyncAll(ImageThumbnailViewModel item)
+        {
+            ThumbnailImage.Source = item.Thumbnail;
+            LoadingPlaceholder.Visibility = item.Thumbnail is null && item.IsLoading
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            FileNameText.Text = item.FileName;
+            FlagBadge.Visibility = item.FlagVisibility;
+        }
+
+        private void OnItemPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (_boundItem is null) return;
+            switch (e.PropertyName)
+            {
+                case nameof(ImageThumbnailViewModel.Thumbnail):
+                case nameof(ImageThumbnailViewModel.IsLoading):
+                    ThumbnailImage.Source = _boundItem.Thumbnail;
+                    LoadingPlaceholder.Visibility = _boundItem.Thumbnail is null && _boundItem.IsLoading
+                        ? Visibility.Visible
+                        : Visibility.Collapsed;
+                    break;
+                case nameof(ImageThumbnailViewModel.FileName):
+                    FileNameText.Text = _boundItem.FileName;
+                    break;
+                case nameof(ImageThumbnailViewModel.FlagVisibility):
+                case nameof(ImageThumbnailViewModel.IsFlagged):
+                    FlagBadge.Visibility = _boundItem.FlagVisibility;
+                    break;
+                case null or "":
+                    SyncAll(_boundItem);
+                    break;
+            }
+        }
+    }
+
+    private sealed class HeaderTileVisual
+    {
+        public Border Root { get; }
+        public TextBlock HeaderText { get; }
+        private PhotoGroup? _boundGroup;
+
+        public HeaderTileVisual(Border root, TextBlock headerText)
+        {
+            Root = root;
+            HeaderText = headerText;
+        }
+
+        public void Bind(PhotoGroup group)
+        {
+            if (ReferenceEquals(_boundGroup, group))
+                return;
+            Unbind();
+            _boundGroup = group;
+            Root.DataContext = group;
+            HeaderText.Text = group.Header;
+            group.PropertyChanged += OnGroupPropertyChanged;
+        }
+
+        public void Unbind()
+        {
+            if (_boundGroup is not null)
+            {
+                _boundGroup.PropertyChanged -= OnGroupPropertyChanged;
+                _boundGroup = null;
+            }
+            Root.DataContext = null;
+            HeaderText.Text = string.Empty;
+        }
+
+        private void OnGroupPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (_boundGroup is null) return;
+            if (e.PropertyName is nameof(PhotoGroup.Header) or null or "")
+                HeaderText.Text = _boundGroup.Header;
+        }
     }
 
     private const string FaceHighlightTag = "FaceHighlightBorder";
@@ -970,7 +1159,9 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
     }
 
     private static Border GetFaceHighlightBorder(Grid grid) =>
-        (Border)grid.Children.First(child => child is Border border && Equals(border.Tag, FaceHighlightTag));
+        grid.Tag is PhotoTileVisual tile
+            ? tile.FaceHighlight
+            : (Border)grid.Children.First(child => child is Border border && Equals(border.Tag, FaceHighlightTag));
     private void OnPhotoTapped(object sender, TappedRoutedEventArgs e)
     {
         if (sender is FrameworkElement element && element.DataContext is ImageThumbnailViewModel vm)
@@ -1048,7 +1239,7 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
     {
         if (sender is Grid grid && grid.DataContext is ImageThumbnailViewModel vm && !_selectedItems.Contains(vm))
         {
-            grid.BorderBrush = new SolidColorBrush(PhotoHoverColor);
+            grid.BorderBrush = _photoHoverBrush;
         }
     }
     
@@ -1056,7 +1247,7 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
     {
         if (sender is Grid grid && grid.DataContext is ImageThumbnailViewModel vm && !_selectedItems.Contains(vm))
         {
-            grid.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            grid.BorderBrush = _transparentBrush;
         }
     }
 
@@ -1184,9 +1375,9 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
     {
         if (element is Grid grid)
         {
-            var color = selected ? PhotoSelectionColor : Microsoft.UI.Colors.Transparent;
-            if (grid.BorderBrush is not SolidColorBrush brush || brush.Color != color)
-                grid.BorderBrush = new SolidColorBrush(color);
+            var desired = selected ? _photoSelectionBrush : _transparentBrush;
+            if (!ReferenceEquals(grid.BorderBrush, desired))
+                grid.BorderBrush = desired;
         }
     }
 
@@ -1398,7 +1589,7 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
     }
     
     /// <summary>
-    /// Creates a group header element
+    /// Creates a group header element with cached visual handle and shared theme brushes.
     /// </summary>
     private FrameworkElement CreateHeaderElement()
     {
@@ -1406,23 +1597,19 @@ public sealed partial class VirtualizingPhotoGrid : UserControl
         {
             Height = HeaderHeight,
             Padding = new Thickness(12, 8, 12, 8),
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Gray),
+            Background = _headerBackgroundBrush,
             CornerRadius = new CornerRadius(4)
         };
         
         var text = new TextBlock
         {
             FontSize = 16,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = _headerForegroundBrush
         };
-        text.SetBinding(TextBlock.TextProperty, new Microsoft.UI.Xaml.Data.Binding
-        {
-            Path = new PropertyPath("Header"),
-            Mode = Microsoft.UI.Xaml.Data.BindingMode.OneWay
-        });
         
         border.Child = text;
-        ApplyHeaderColors(border);
+        border.Tag = new HeaderTileVisual(border, text);
         return border;
     }
 }

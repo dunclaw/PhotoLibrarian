@@ -13,6 +13,8 @@ public sealed class ImageEntry
     public string? SourceIdentity { get; set; }
     public string? MetadataStamp { get; set; }
     public string? MetadataHash { get; set; }
+    public bool? HasPendingEditRecipe { get; set; }
+    public string? RecipeStamp { get; set; }
     public string? Caption { get; set; }
     public string? Title { get; set; }
     public bool SearchMetadataIndexed { get; set; }

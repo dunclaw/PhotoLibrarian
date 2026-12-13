@@ -345,11 +345,12 @@ public sealed class LibraryIndexingServiceTests
     }
 
     [Fact]
-    public async Task WatchedFolderChanges_PreservesIndexDataWhenImageIsDeleted()
+    public async Task WatchedFolderChanges_RemovesDeletedImageUnlessPendingExport()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"PhotoLibrarian-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         var imagePath = Path.Combine(directory, "copied.png");
+        var pendingPath = Path.Combine(directory, "pending.png");
         var databasePath = Path.Combine(directory, "cache.db");
 
         try
@@ -357,9 +358,10 @@ public sealed class LibraryIndexingServiceTests
             using var database = new CacheDatabase(databasePath);
             await database.InitializeAsync();
             var images = new ImageRepository(database);
+            var faces = new FaceRepository(database);
             using var scanner = new FolderScannerService();
             var indexer = new LibraryIndexingService(
-                database, images, new TagRepository(database), new FaceRepository(database),
+                database, images, new TagRepository(database), faces,
                 scanner, new MetadataReaderService(), new FaceMetadataStore());
             using var changes = new WatchedFolderChangeService(
                 scanner, indexer, images, TimeSpan.FromMilliseconds(200));
@@ -374,9 +376,18 @@ public sealed class LibraryIndexingServiceTests
             Assert.Equal(new FileInfo(imagePath).Length, entry.FileSize);
 
             changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            File.Delete(imagePath);
+            await WicTestImage.CreateAsync(pendingPath, 16, 12);
             await changed.Task.WaitAsync(TimeSpan.FromSeconds(15));
-            Assert.NotNull(await images.GetByPathAsync(imagePath));
+            var pendingEntry = await images.GetByPathAsync(pendingPath);
+            Assert.NotNull(pendingEntry);
+            await faces.SetFaceMetadataExportRequiredAsync(pendingEntry.Id, true);
+
+            changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            File.Delete(imagePath);
+            File.Delete(pendingPath);
+            await changed.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.Null(await images.GetByPathAsync(imagePath));
+            Assert.NotNull(await images.GetByPathAsync(pendingPath));
         }
         finally
         {
@@ -551,7 +562,7 @@ public sealed class LibraryIndexingServiceTests
             }
             var renamed = await changed.Task.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
             Assert.Contains(renamedPath, renamed.ChangedImagePaths);
-            Assert.NotNull(await images.GetByPathAsync(oldPath));
+            Assert.Null(await images.GetByPathAsync(oldPath));
             Assert.NotNull(await images.GetByPathAsync(renamedPath));
         }
         finally
@@ -562,7 +573,7 @@ public sealed class LibraryIndexingServiceTests
     }
 
     [Fact]
-    public async Task WatchedFolderChanges_PreservesRecordsWhenDirectoryMovesOut()
+    public async Task WatchedFolderChanges_RemovesMovedOutDirectoryRecordsUnlessPendingExport()
     {
         var root = Path.Combine(Path.GetTempPath(), $"PhotoLibrarian-{Guid.NewGuid():N}");
         var watched = Path.Combine(root, "watched");
@@ -570,16 +581,19 @@ public sealed class LibraryIndexingServiceTests
         Directory.CreateDirectory(watched);
         Directory.CreateDirectory(outside);
         var imagePath = Path.Combine(outside, "photo.jpg");
+        var pendingPath = Path.Combine(outside, "pending.jpg");
 
         try
         {
             await File.WriteAllBytesAsync(imagePath, [1, 2, 3]);
+            await File.WriteAllBytesAsync(pendingPath, [4, 5, 6]);
             using var database = new CacheDatabase(Path.Combine(root, "cache.db"));
             await database.InitializeAsync();
             var images = new ImageRepository(database);
+            var faces = new FaceRepository(database);
             using var scanner = new FolderScannerService();
             var indexer = new LibraryIndexingService(
-                database, images, new TagRepository(database), new FaceRepository(database),
+                database, images, new TagRepository(database), faces,
                 scanner, new MetadataReaderService(), new FaceMetadataStore());
             using var changes = new WatchedFolderChangeService(
                 scanner, indexer, images, TimeSpan.FromMilliseconds(250));
@@ -590,13 +604,18 @@ public sealed class LibraryIndexingServiceTests
             var imported = Path.Combine(watched, "imported");
             Directory.Move(outside, imported);
             imagePath = Path.Combine(imported, "photo.jpg");
+            pendingPath = Path.Combine(imported, "pending.jpg");
             await changed.Task.WaitAsync(TimeSpan.FromSeconds(15));
             Assert.NotNull(await images.GetByPathAsync(imagePath));
+            var pendingEntry = await images.GetByPathAsync(pendingPath);
+            Assert.NotNull(pendingEntry);
+            await faces.SetFaceMetadataExportRequiredAsync(pendingEntry.Id, true);
 
             changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             Directory.Move(imported, outside);
             await changed.Task.WaitAsync(TimeSpan.FromSeconds(15));
-            Assert.NotNull(await images.GetByPathAsync(imagePath));
+            Assert.Null(await images.GetByPathAsync(imagePath));
+            Assert.NotNull(await images.GetByPathAsync(pendingPath));
         }
         finally
         {

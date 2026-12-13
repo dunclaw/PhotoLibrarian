@@ -139,21 +139,65 @@ public sealed class ImageEditService
     }
 
     /// <summary>
+    /// Captures a fast, stat-only stamp covering the photo and both possible XMP sidecar paths
+    /// (<c>filename.ext.xmp</c> and <c>filename.xmp</c>) without opening files or parsing XMP.
+    /// </summary>
+    public static string CaptureFastRecipeStamp(string filePath)
+    {
+        var (fileLen, fileTicks) = StatFile(filePath);
+        var (qualLen, qualTicks) = StatFile(filePath + ".xmp");
+        var (legLen, legTicks) = StatFile(Path.ChangeExtension(filePath, ".xmp"));
+        return string.Create(
+            System.Globalization.CultureInfo.InvariantCulture,
+            $"{fileLen}:{fileTicks}|{qualLen}:{qualTicks}|{legLen}:{legTicks}");
+    }
+
+    private static (long Length, long WriteTicks) StatFile(string path)
+    {
+        var info = new FileInfo(path);
+        return info.Exists ? (info.Length, info.LastWriteTimeUtc.Ticks) : (-1L, 0L);
+    }
+
+    /// <summary>
     /// Reads pending edit parameters from the photo when supported, otherwise from its owned sidecar.
     /// </summary>
     public static EditParameters ReadEditParameters(string filePath) => ReadEditParameters(filePath, out _);
 
     internal static EditParameters ReadEditParameters(string filePath, out bool fromSidecar)
     {
-        MetadataWriterService.EnsureLegacyPhotoAccess(filePath);
-        var sidecar = MetadataSidecarLocator.ResolveReadPath(
-            filePath, MetadataSidecarLocator.OwnsPendingEditRecipe);
-        fromSidecar = sidecar is not null;
-        var xmp = sidecar is not null
-            ? LoadRecipeSidecar(sidecar)
-            : SupportsEmbeddedRecipe(filePath)
-                ? LoadEmbeddedXmp(filePath) ?? XmpMetaFactory.Create()
-                : XmpMetaFactory.Create();
+        var (embeddedXmp, loadedSidecars) = MetadataWriterService.EnsureLegacyPhotoAccessAndReadXmp(filePath);
+        IXmpMeta? sidecarXmp = null;
+        if (EmbeddedMetadataWriter.IsSupported(filePath))
+        {
+            foreach (var (_, candidateXmp) in loadedSidecars)
+            {
+                if (MetadataSidecarLocator.OwnsPendingEditRecipe(candidateXmp))
+                {
+                    sidecarXmp = candidateXmp;
+                    break;
+                }
+            }
+        }
+        else
+        {
+            var writePath = MetadataSidecarLocator.GetWritePath(filePath);
+            foreach (var (sidecarPath, candidateXmp) in loadedSidecars)
+            {
+                if (string.Equals(sidecarPath, writePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    sidecarXmp = candidateXmp;
+                    break;
+                }
+            }
+            if (sidecarXmp is null && File.Exists(writePath))
+                sidecarXmp = LoadRecipeSidecar(writePath);
+        }
+
+        fromSidecar = sidecarXmp is not null;
+        var xmp = sidecarXmp
+            ?? (SupportsEmbeddedRecipe(filePath)
+                ? embeddedXmp ?? XmpMetaFactory.Create()
+                : XmpMetaFactory.Create());
         if (RawToneMappingService.IsRaw(filePath) &&
             xmp.DoesPropertyExist(EditParameters.XmpNamespace, "pledit:RawToneMapping") &&
             xmp.GetPropertyString(EditParameters.XmpNamespace, "pledit:RawToneMapping") != RawToneMappingService.RecipeVersion)

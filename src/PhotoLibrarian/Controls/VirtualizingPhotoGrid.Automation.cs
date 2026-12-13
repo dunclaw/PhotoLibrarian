@@ -112,6 +112,18 @@ public sealed partial class VirtualizingPhotoGrid
             _photoPeers.Remove(photo);
     }
 
+    private readonly SolidColorBrush _photoBackgroundBrush = new(Microsoft.UI.Colors.DarkGray);
+    private readonly SolidColorBrush _photoOverlayBrush = new(Windows.UI.Color.FromArgb(153, 0, 0, 0));
+    private readonly SolidColorBrush _photoForegroundBrush = new(Microsoft.UI.Colors.White);
+    private readonly SolidColorBrush _photoSelectionBrush = new(SelectionColor);
+    private readonly SolidColorBrush _photoHoverBrush = new(Microsoft.UI.Colors.LightGray);
+    private readonly SolidColorBrush _transparentBrush = new(Microsoft.UI.Colors.Transparent);
+    private readonly SolidColorBrush _flagBadgeBackgroundBrush = new(Windows.UI.Color.FromArgb(180, 0, 0, 0));
+    private readonly SolidColorBrush _flagIconBrush = new(Windows.UI.Color.FromArgb(255, 232, 17, 35));
+    private readonly SolidColorBrush _faceHighlightBrush = new(Microsoft.UI.Colors.Yellow);
+    private readonly SolidColorBrush _headerBackgroundBrush = new(Microsoft.UI.Colors.Gray);
+    private readonly SolidColorBrush _headerForegroundBrush = new(Microsoft.UI.Colors.Black);
+
     private void UpdatePhotoAutomation()
     {
         if (FrameworkElementAutomationPeer.FromElement(this) is PhotoGridPeer peer)
@@ -121,7 +133,6 @@ public sealed partial class VirtualizingPhotoGrid
         if (_pendingPhotoContextMenu is not null &&
             _activeElements.ContainsKey(_pendingPhotoContextMenu))
             RequestPhotoContextMenu(_pendingPhotoContextMenu);
-        RefreshAllSelectionVisuals(notifyAutomation: false);
         RaisePhotoFocusChanged();
     }
 
@@ -209,7 +220,9 @@ public sealed partial class VirtualizingPhotoGrid
     private void ApplyPhotoFocusVisual(FrameworkElement element, ImageThumbnailViewModel item)
     {
         if (element is not Grid grid) return;
-        var border = grid.Children.OfType<Border>().First(child => Equals(child.Tag, "PhotoKeyboardFocus"));
+        var border = grid.Tag is PhotoTileVisual tile
+            ? tile.FocusBorder
+            : grid.Children.OfType<Border>().First(child => Equals(child.Tag, "PhotoKeyboardFocus"));
         border.Visibility = ReferenceEquals(item, _focusedItem) && FocusState != FocusState.Unfocused
             ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -219,26 +232,21 @@ public sealed partial class VirtualizingPhotoGrid
     private Windows.UI.Color PhotoHoverColor => _accessibilitySettings.HighContrast
         ? _uiSettings.GetColorValue(UIColorType.Foreground) : Microsoft.UI.Colors.LightGray;
 
-    private void ApplyPhotoColors(Grid grid)
+    private void UpdateThemeBrushes()
     {
         bool contrast = _accessibilitySettings.HighContrast;
         var background = contrast ? _uiSettings.GetColorValue(UIColorType.Background) : Microsoft.UI.Colors.DarkGray;
         var foreground = contrast ? _uiSettings.GetColorValue(UIColorType.Foreground) : Microsoft.UI.Colors.White;
-        grid.Background = new SolidColorBrush(background);
-        var overlay = grid.Children.OfType<Border>().First(child => child.Child is TextBlock);
-        overlay.Background = new SolidColorBrush(contrast ? background : Windows.UI.Color.FromArgb(153, 0, 0, 0));
-        ((TextBlock)overlay.Child).Foreground = new SolidColorBrush(foreground);
-        grid.Children.OfType<Border>().First(child => Equals(child.Tag, "PhotoKeyboardFocus"))
-            .BorderBrush = new SolidColorBrush(foreground);
-    }
-
-    private void ApplyHeaderColors(Border border)
-    {
-        border.Background = new SolidColorBrush(_accessibilitySettings.HighContrast
-            ? _uiSettings.GetColorValue(UIColorType.Background) : Microsoft.UI.Colors.Gray);
-        ((TextBlock)border.Child).Foreground = new SolidColorBrush(_accessibilitySettings.HighContrast
+        _photoBackgroundBrush.Color = background;
+        _photoOverlayBrush.Color = contrast ? background : Windows.UI.Color.FromArgb(153, 0, 0, 0);
+        _photoForegroundBrush.Color = foreground;
+        _photoSelectionBrush.Color = PhotoSelectionColor;
+        _photoHoverBrush.Color = PhotoHoverColor;
+        _headerBackgroundBrush.Color = contrast
+            ? _uiSettings.GetColorValue(UIColorType.Background) : Microsoft.UI.Colors.Gray;
+        _headerForegroundBrush.Color = contrast
             ? _uiSettings.GetColorValue(UIColorType.Foreground)
-            : ActualTheme == ElementTheme.Dark ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black);
+            : ActualTheme == ElementTheme.Dark ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black;
     }
 
     private void OnAccessibilityLoaded(object sender, RoutedEventArgs e)
@@ -275,11 +283,7 @@ public sealed partial class VirtualizingPhotoGrid
 
     private void RefreshPhotoColors()
     {
-        foreach (var element in _activeElements.Values.Concat(_availablePhotoElements).Concat(_availableHeaderElements))
-        {
-            if (element is Grid grid) ApplyPhotoColors(grid);
-            else if (element is Border border) ApplyHeaderColors(border);
-        }
+        UpdateThemeBrushes();
         RefreshAllSelectionVisuals(notifyAutomation: false);
     }
 
