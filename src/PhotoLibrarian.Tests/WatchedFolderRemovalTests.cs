@@ -323,6 +323,24 @@ public sealed class WatchedFolderRemovalTests
     }
 
     [Fact]
+    public async Task OnlineRoot_DeletedFilesAreHiddenFromGridAndPrunedFromIndex()
+    {
+        await using var library = await Library.CreateAsync();
+        await library.WatchAsync(library.Photos);
+        var kept = await library.AddVideoAsync(library.Photos, "kept.mp4");
+        var deleted = await library.AddVideoAsync(library.Photos, "deleted.mp4");
+
+        File.Delete(deleted.FilePath);
+        await library.Main.ImageGrid.FilterByFolderAsync(library.Photos);
+
+        Assert.Equal(kept.Id, Assert.Single(library.Main.ImageGrid.Images).Entry.Id);
+        var pruned = await library.Main.PruneConfirmedMissingAsync(TestContext.Current.CancellationToken);
+        Assert.Null(await library.Images.GetByPathAsync(deleted.FilePath));
+        Assert.NotNull(await library.Images.GetByPathAsync(kept.FilePath));
+        Assert.True(pruned >= 0);
+    }
+
+    [Fact]
     public async Task OverlappingRoots_CountTagsPeopleAndFlagsOnlyOnceAndRetainCachedAssignments()
     {
         await using var library = await Library.CreateAsync();

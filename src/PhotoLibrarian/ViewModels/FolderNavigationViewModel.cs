@@ -237,30 +237,40 @@ public partial class FolderNavigationViewModel : ObservableObject
         _indexCts?.Cancel();
         _indexCts = new CancellationTokenSource();
         var ct = _indexCts.Token;
+        var folders = RootFolders.ToList();
 
-        foreach (var folder in RootFolders)
+        _ = Task.Run(async () =>
         {
-            DebugLog.WriteLine($"RefreshAsync: Starting background indexing for '{folder.Path}'");
-            _ = Task.Run(async () =>
+            try
             {
-                try
+                var pruned = await _main.PruneConfirmedMissingAsync(ct);
+                if (pruned > 0)
+                    DebugLog.WriteLine($"RefreshAsync [Background]: Pruned {pruned} deleted file(s)");
+
+                foreach (var folder in folders)
                 {
+                    ct.ThrowIfCancellationRequested();
                     DebugLog.WriteLine($"RefreshAsync [Background]: Calling IndexFolderAsync for '{folder.Path}'");
                     await _indexingService.IndexFolderAsync(folder.Path, folder.IncludeSubfolders, ct, verifyContent: true);
                     DebugLog.WriteLine($"RefreshAsync [Background]: IndexFolderAsync completed for '{folder.Path}'");
-                    App.MainWindow?.DispatcherQueue.TryEnqueue(async () =>
-                    {
-                        await _main.RefreshAfterIndexAsync();
-                    });
                 }
-                catch (Exception ex)
+
+                App.MainWindow?.DispatcherQueue.TryEnqueue(async () =>
                 {
-                    DebugLog.WriteLine($"RefreshAsync [Background]: ERROR - {ex.Message}");
-                }
-            });
-        }
-        
-        DebugLog.WriteLine("RefreshAsync: All background tasks started");
+                    await _main.RefreshAfterIndexAsync();
+                });
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                DebugLog.WriteLine("RefreshAsync [Background]: Cancelled");
+            }
+            catch (Exception ex)
+            {
+                DebugLog.WriteLine($"RefreshAsync [Background]: ERROR - {ex.Message}");
+            }
+        }, ct);
+
+        DebugLog.WriteLine("RefreshAsync: Background refresh started");
     }
 
     partial void OnSelectedFolderChanged(FolderNode? value)

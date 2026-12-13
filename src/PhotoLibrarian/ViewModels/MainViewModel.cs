@@ -20,6 +20,7 @@ public partial class MainViewModel : ObservableObject
     private readonly FolderScannerService _scanner;
     private readonly MetadataReaderService _metadataReader;
     private readonly LibraryIndexingService _indexingService;
+    private readonly LibraryIndexMaintenanceService _indexMaintenanceService;
     private readonly WatchedFolderChangeService _watchedChanges;
     private CancellationTokenSource? _hierarchyCleanupCancellation;
     private bool _libraryFoldersChanging;
@@ -29,6 +30,7 @@ public partial class MainViewModel : ObservableObject
     private readonly FaceReviewService _faceReviewService;
     private readonly UserActivityGate _activityGate;
     private CancellationTokenSource? _indexingCts;
+    private Task? _indexingTask;
     private CancellationTokenSource? _recognitionCts;
     private Task? _recognitionTask;
     private readonly object _recognitionLock = new();
@@ -137,6 +139,10 @@ public partial class MainViewModel : ObservableObject
         _scanner = scanner;
         _metadataReader = metadataReader;
         _indexingService = indexingService;
+        _indexMaintenanceService = new LibraryIndexMaintenanceService(
+            db,
+            imageRepo,
+            indexingService);
         _watchedChanges = new WatchedFolderChangeService(scanner, indexingService, imageRepo);
         _watchedChanges.LibraryChanged += OnWatchedLibraryChanged;
         _watchedChanges.SyncFailed += OnWatchedSyncFailed;
@@ -199,10 +205,7 @@ public partial class MainViewModel : ObservableObject
             autoTaggingSettingsStore,
             autoTagModelManager,
             autoTagBenchmarkProcessor,
-            new LibraryIndexMaintenanceService(
-                db,
-                imageRepo,
-                indexingService));
+            _indexMaintenanceService);
         AutoTagReview = new AutoTagReviewViewModel(
             selectedPhotoAutoTagReviewProcessor,
             tagRepo,
@@ -304,6 +307,7 @@ public partial class MainViewModel : ObservableObject
     {
         await _db.InitializeAsync();
         await FolderNav.LoadWatchedFoldersAsync();
+        await RunStartupMissingPruneAsync();
         await FlagNav.LoadAsync();
         await ColorLabelNav.LoadAsync();
         await NotTaggedNav.LoadAsync();
@@ -317,6 +321,104 @@ public partial class MainViewModel : ObservableObject
         StartBackgroundIndexing();
         StartBackgroundFaceDetection();
         StartBackgroundAutoTagging();
+    }
+
+    private async Task RunStartupMissingPruneAsync()
+    {
+        if (_isShuttingDown || FolderNav.RootFolders.Count == 0)
+            return;
+
+        var pruneTask = Task.Run(async () =>
+        {
+            try
+            {
+                return await _indexMaintenanceService.PruneConfirmedMissingAsync();
+            }
+            catch (Exception ex)
+            {
+                DebugLog.WriteLine($"Startup missing-file prune failed: {ex.Message}");
+                return 0;
+            }
+        });
+
+        var completed = await Task.WhenAny(pruneTask, Task.Delay(TimeSpan.FromMilliseconds(1500)));
+        if (ReferenceEquals(completed, pruneTask))
+        {
+            var removed = await pruneTask;
+            if (removed > 0)
+                DebugLog.WriteLine($"Startup prune removed {removed} deleted file(s) from index.");
+            return;
+        }
+
+        // Slow storage (e.g. NAS): let startup continue and refresh once pruning finishes.
+        _ = pruneTask.ContinueWith(task =>
+        {
+            if (task.IsCompletedSuccessfully && task.Result > 0 && !_isShuttingDown)
+            {
+                DebugLog.WriteLine($"Deferred startup prune removed {task.Result} deleted file(s) from index.");
+                App.MainWindow?.DispatcherQueue.TryEnqueue(async () =>
+                {
+                    if (!_isShuttingDown)
+                        await RefreshAfterIndexAsync();
+                });
+            }
+        }, TaskScheduler.Default);
+    }
+
+    private readonly object _pruneLock = new();
+    private Task<int>? _activePruneTask;
+
+    public Task<int> PruneConfirmedMissingAsync(CancellationToken cancellationToken = default)
+    {
+        Task<int> task;
+        lock (_pruneLock)
+        {
+            if (_activePruneTask is { IsCompleted: false } existing)
+            {
+                task = existing;
+            }
+            else
+            {
+                task = _indexMaintenanceService.PruneConfirmedMissingAsync();
+                _activePruneTask = task;
+                _ = task.ContinueWith(completed =>
+                {
+                    lock (_pruneLock)
+                    {
+                        if (ReferenceEquals(_activePruneTask, completed))
+                            _activePruneTask = null;
+                    }
+                }, TaskScheduler.Default);
+            }
+        }
+        return cancellationToken.CanBeCanceled ? task.WaitAsync(cancellationToken) : task;
+    }
+
+    internal void TriggerMissingCleanupInBackground()
+    {
+        if (_isShuttingDown || FolderNav.RootFolders.Count == 0)
+            return;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var removed = await PruneConfirmedMissingAsync();
+                if (removed > 0 && !_isShuttingDown)
+                {
+                    DebugLog.WriteLine($"Background cleanup removed {removed} deleted file(s) from index.");
+                    App.MainWindow?.DispatcherQueue.TryEnqueue(async () =>
+                    {
+                        if (!_isShuttingDown)
+                            await RefreshAfterIndexAsync();
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLog.WriteLine($"Background missing-file cleanup failed: {ex.Message}");
+            }
+        });
     }
 
     public async Task EnsureImportDestinationWatchedAsync(string destinationPath)
@@ -533,6 +635,13 @@ public partial class MainViewModel : ObservableObject
         _indexingCts = null;
     }
 
+    public void DeferBackgroundIndexing()
+    {
+        if (_isShuttingDown || _libraryFoldersChanging || FolderNav.RootFolders.Count == 0)
+            return;
+        StartBackgroundIndexing(TimeSpan.FromSeconds(3));
+    }
+
     public void PauseRecognitionProcessing()
     {
         DebugLog.WriteLine("MainViewModel: Pausing background recognition");
@@ -655,22 +764,42 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    public void StartBackgroundIndexing()
+    public void StartBackgroundIndexing(TimeSpan? initialDelay = null)
     {
-        if (FolderNav.RootFolders.Count == 0) return;
+        if (_isShuttingDown || _libraryFoldersChanging || FolderNav.RootFolders.Count == 0) return;
 
         _indexingCts?.Cancel();
         _indexingCts = new CancellationTokenSource();
         var ct = _indexingCts.Token;
         var folders = FolderNav.RootFolders.ToList();
+        var delay = initialDelay ?? TimeSpan.FromSeconds(2);
 
-        _ = Task.Run(async () =>
+        _indexingTask = Task.Run(async () =>
         {
             // Wait a bit before starting to let UI settle
-            await Task.Delay(2000, ct);
+            await Task.Delay(delay, ct);
             
             DebugLog.WriteLine($"StartBackgroundIndexing: Starting scan of {folders.Count} folders");
             var libraryChanged = false;
+
+            try
+            {
+                var pruned = await _indexMaintenanceService.PruneConfirmedMissingAsync(ct);
+                if (pruned > 0)
+                {
+                    DebugLog.WriteLine($"StartBackgroundIndexing: Pruned {pruned} deleted file(s) from index");
+                    libraryChanged = true;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                DebugLog.WriteLine("  Indexing canceled during missing-file prune");
+                return;
+            }
+            catch (Exception ex)
+            {
+                DebugLog.WriteLine($"  ERROR pruning missing files: {ex.Message}");
+            }
 
             foreach (var folder in folders)
             {
@@ -1528,6 +1657,20 @@ public partial class MainViewModel : ObservableObject
         await _watchedChanges.DisposeAsync();
         _scanner.WatcherError -= OnWatcherError;
         _indexingCts?.Cancel();
+        if (_indexingTask is { } indexingTask)
+        {
+            try { await indexingTask; }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { DebugLog.WriteLine($"Indexing shutdown warning: {ex.Message}"); }
+        }
+        Task<int>? activePrune;
+        lock (_pruneLock)
+            activePrune = _activePruneTask;
+        if (activePrune is not null)
+        {
+            try { await activePrune; }
+            catch (Exception ex) { DebugLog.WriteLine($"Prune shutdown warning: {ex.Message}"); }
+        }
         _indexingCts?.Dispose();
         if (PeopleSuggestions is { } setup)
         {

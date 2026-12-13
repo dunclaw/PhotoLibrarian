@@ -167,6 +167,7 @@ public sealed class WatchedFolderChangeService : IDisposable, IAsyncDisposable
             var changed = false;
             var requiresGridReload = false;
             var changedImagePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var activeWatchedFolders = _scanner.GetActiveWatchedFolders();
             List<ImageEntry>? indexedImages = null;
             foreach (var directory in directories)
             {
@@ -182,18 +183,29 @@ public sealed class WatchedFolderChangeService : IDisposable, IAsyncDisposable
                         changed |= directoryChanged;
                         requiresGridReload |= directoryChanged;
                     }
-                    else
+                    else if (LibraryIndexMaintenanceService.IsWatchedRootAccessibleForPath(
+                                 directory, activeWatchedFolders, isDirectory: true))
                     {
-                        indexedImages ??= await _images.GetAllAsync(
-                            cancellationToken: _shutdown.Token);
-                        var prefix = Path.TrimEndingDirectorySeparator(directory);
-                        if (!Path.EndsInDirectorySeparator(prefix))
-                            prefix += Path.DirectorySeparatorChar;
-                        if (indexedImages.Any(image =>
-                            image.FilePath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+                        var removed = await _images.DeleteByDirectoryPrefixIfNoPendingExportAsync(
+                            directory, _shutdown.Token);
+                        if (removed > 0)
                         {
                             changed = true;
                             requiresGridReload = true;
+                        }
+                        else
+                        {
+                            indexedImages ??= await _images.GetAllAsync(
+                                cancellationToken: _shutdown.Token);
+                            var prefix = Path.TrimEndingDirectorySeparator(directory);
+                            if (!Path.EndsInDirectorySeparator(prefix))
+                                prefix += Path.DirectorySeparatorChar;
+                            if (indexedImages.Any(image =>
+                                image.FilePath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+                            {
+                                changed = true;
+                                requiresGridReload = true;
+                            }
                         }
                     }
                 }
@@ -215,7 +227,7 @@ public sealed class WatchedFolderChangeService : IDisposable, IAsyncDisposable
                     try
                     {
                         var wasIndexed = await _images.GetByPathAsync(imagePath) is not null;
-                        var fileChanged = await ProcessFileAsync(imagePath, _shutdown.Token);
+                        var fileChanged = await ProcessFileAsync(imagePath, activeWatchedFolders, _shutdown.Token);
                         var isIndexed = File.Exists(imagePath) &&
                                         await _images.GetByPathAsync(imagePath) is not null;
                         if (wasIndexed != isIndexed)
@@ -264,11 +276,21 @@ public sealed class WatchedFolderChangeService : IDisposable, IAsyncDisposable
 
     }
 
-    private async Task<bool> ProcessFileAsync(string path, CancellationToken cancellationToken)
+    private async Task<bool> ProcessFileAsync(
+        string path,
+        IReadOnlyList<(string Path, bool IncludeSubfolders)> activeWatchedFolders,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!File.Exists(path))
         {
+            if (LibraryIndexMaintenanceService.IsWatchedRootAccessibleForPath(
+                    path, activeWatchedFolders, isDirectory: false))
+            {
+                var removed = await _images.DeleteByPathIfNoPendingExportAsync(path, cancellationToken);
+                if (removed > 0)
+                    return true;
+            }
             return await _images.GetByPathAsync(path) is not null;
         }
 

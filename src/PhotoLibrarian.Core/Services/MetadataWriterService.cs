@@ -119,52 +119,77 @@ public static partial class MetadataWriterService
     internal static (PhotoVersionRecipeStatus Status, string? Value) ReadVersionFamily(
         string imagePath, CancellationToken cancellationToken = default)
     {
+        var (status, value, _, _) = ReadVersionFamilyWithXmp(imagePath, cancellationToken);
+        return (status, value);
+    }
+
+    internal static (
+        PhotoVersionRecipeStatus Status,
+        string? Value,
+        IXmpMeta? EmbeddedXmp,
+        IReadOnlyList<(string Path, IXmpMeta Xmp)> Sidecars) ReadVersionFamilyWithXmp(
+        string imagePath, CancellationToken cancellationToken = default)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         if (!File.Exists(imagePath))
-            return (PhotoVersionRecipeStatus.SourceMissing, null);
+            return (PhotoVersionRecipeStatus.SourceMissing, null, null, []);
 
         var values = new List<string>();
+        IXmpMeta? embedded = null;
         if (SupportsEmbeddedWrite(imagePath, MetadataWriteProperty.PhotoVersionFamily))
         {
-            var (readStatus, embedded) = ReadEmbeddedVersionXmp(imagePath, cancellationToken);
+            var (readStatus, embeddedXmp) = ReadEmbeddedVersionXmp(imagePath, cancellationToken);
             if (readStatus != PhotoVersionRecipeStatus.Success)
-                return (readStatus, null);
+                return (readStatus, null, null, []);
+            embedded = embeddedXmp;
             if (embedded?.DoesPropertyExist(PhotoLibrarianNamespace, VersionFamilyPropertyName) == true)
             {
                 if (embedded.GetProperty(PhotoLibrarianNamespace, VersionFamilyPropertyName).Options.HasQualifiers)
-                    return (PhotoVersionRecipeStatus.Unsupported, null);
+                    return (PhotoVersionRecipeStatus.Unsupported, null, embedded, []);
                 values.Add(embedded.GetPropertyString(PhotoLibrarianNamespace, VersionFamilyPropertyName));
             }
         }
-        var (sidecarStatus, sidecars) = GetVersionFamilySidecars(imagePath, cancellationToken);
+        var (sidecarStatus, sidecarPaths) = GetVersionFamilySidecars(imagePath, cancellationToken);
         if (sidecarStatus != PhotoVersionRecipeStatus.Success)
-            return (sidecarStatus, null);
-        foreach (var path in sidecars)
+            return (sidecarStatus, null, embedded, []);
+        var loadedSidecars = sidecarPaths.Count > 0
+            ? new List<(string Path, IXmpMeta Xmp)>(sidecarPaths.Count)
+            : null;
+        foreach (var path in sidecarPaths)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var sidecar = LoadOrCreateSidecar(path);
+            loadedSidecars!.Add((path, sidecar));
             if (sidecar.DoesPropertyExist(PhotoLibrarianNamespace, VersionFamilyPropertyName))
             {
                 if (sidecar.GetProperty(PhotoLibrarianNamespace, VersionFamilyPropertyName).Options.HasQualifiers)
-                    return (PhotoVersionRecipeStatus.Unsupported, null);
+                    return (PhotoVersionRecipeStatus.Unsupported, null, embedded, loadedSidecars);
                 values.Add(sidecar.GetPropertyString(PhotoLibrarianNamespace, VersionFamilyPropertyName));
             }
         }
+        IReadOnlyList<(string Path, IXmpMeta Xmp)> sidecarResult = loadedSidecars ?? [];
         if (values.Count == 0)
-            return (PhotoVersionRecipeStatus.VersionMissing, null);
+            return (PhotoVersionRecipeStatus.VersionMissing, null, embedded, sidecarResult);
         if (values.Count > 1)
-            return (PhotoVersionRecipeStatus.Conflict, null);
+            return (PhotoVersionRecipeStatus.Conflict, null, embedded, sidecarResult);
         if (string.IsNullOrWhiteSpace(values[0]))
-            return (PhotoVersionRecipeStatus.InvalidMetadata, null);
-        return (PhotoVersionRecipeStatus.Success, values[0]);
+            return (PhotoVersionRecipeStatus.InvalidMetadata, null, embedded, sidecarResult);
+        return (PhotoVersionRecipeStatus.Success, values[0], embedded, sidecarResult);
     }
 
     internal static void EnsureLegacyPhotoAccess(
         string imagePath, CancellationToken cancellationToken = default)
     {
-        var (status, value) = ReadVersionFamily(imagePath, cancellationToken);
+        _ = EnsureLegacyPhotoAccessAndReadXmp(imagePath, cancellationToken);
+    }
+
+    internal static (IXmpMeta? EmbeddedXmp, IReadOnlyList<(string Path, IXmpMeta Xmp)> Sidecars)
+        EnsureLegacyPhotoAccessAndReadXmp(
+            string imagePath, CancellationToken cancellationToken = default)
+    {
+        var (status, value, embedded, sidecars) = ReadVersionFamilyWithXmp(imagePath, cancellationToken);
         if (status is PhotoVersionRecipeStatus.VersionMissing or PhotoVersionRecipeStatus.SourceMissing)
-            return;
+            return (embedded, sidecars);
         if (status == PhotoVersionRecipeStatus.Success)
         {
             var familyStatus = PhotoVersionDocument.TryRead(value!, out _);
@@ -407,13 +432,13 @@ public static partial class MetadataWriterService
         GetVersionFamilySidecars(string imagePath, CancellationToken cancellationToken)
     {
         var paths = MetadataSidecarLocator.GetVersionFamilySidecarPaths(imagePath).ToList();
+        var legacy = Path.ChangeExtension(imagePath, ".xmp");
+        if (!File.Exists(legacy))
+            return (PhotoVersionRecipeStatus.Success, paths);
         if (!MetadataSidecarLocator.HasMediaCompanion(imagePath))
             return (PhotoVersionRecipeStatus.Success, paths);
 
-        var legacy = Path.ChangeExtension(imagePath, ".xmp");
         paths.RemoveAll(path => string.Equals(path, legacy, StringComparison.OrdinalIgnoreCase));
-        if (!File.Exists(legacy))
-            return (PhotoVersionRecipeStatus.Success, paths);
         var xmp = LoadOrCreateSidecar(legacy);
         if (!MetadataSidecarLocator.OwnsVersionFamily(xmp))
             return (PhotoVersionRecipeStatus.Success, paths);

@@ -1,3 +1,4 @@
+// Copyright (c) Duncan Lawler. All Rights Reserved.
 namespace PhotoLibrarian.Core.Services;
 
 /// <summary>
@@ -138,6 +139,9 @@ public sealed class FolderScannerService : IDisposable
             _watchers.Remove(watcher);
         }
     }
+
+    internal IReadOnlyList<(string Path, bool IncludeSubfolders)> GetActiveWatchedFolders() =>
+        _watchers.Select(w => (w.Path, w.IncludeSubdirectories)).ToArray();
 
     public static bool IsSupportedFile(string filePath)
     {

@@ -309,6 +309,8 @@ public sealed class CacheDatabase : IDisposable
         await AddColumnIfMissingAsync(conn, "images", "source_identity", "TEXT");
         await AddColumnIfMissingAsync(conn, "images", "metadata_stamp", "TEXT");
         await AddColumnIfMissingAsync(conn, "images", "metadata_hash", "TEXT");
+        await AddColumnIfMissingAsync(conn, "images", "has_pending_edit_recipe", "INTEGER");
+        await AddColumnIfMissingAsync(conn, "images", "recipe_stamp", "TEXT");
         await AddColumnIfMissingAsync(
             conn,
             "images",

@@ -83,6 +83,166 @@ public sealed class LibraryIndexMaintenanceService
         }
     }
 
+    /// <summary>
+    /// Fast background reconciliation that removes index rows confirmed deleted from online,
+    /// accessible watched folders while leaving offline/unreadable roots, reparse points, and
+    /// photos with pending unexported writes (<c>face_metadata_export_required</c>) untouched.
+    /// Returns 0 immediately if another maintenance check or repair is currently running.
+    /// </summary>
+    public async Task<int> PruneConfirmedMissingAsync(CancellationToken cancellationToken = default)
+    {
+        if (Interlocked.Exchange(ref _isRunning, 1) != 0)
+            return 0;
+
+        try
+        {
+            var watchedFolders = await GetWatchedFoldersAsync(cancellationToken);
+            if (watchedFolders.Count == 0)
+                return 0;
+
+            var indexedRows = new List<(long Id, string FilePath)>();
+            using (var connection = _database.CreateSnapshotConnection())
+            {
+                await connection.OpenAsync(cancellationToken);
+                using var select = connection.CreateCommand();
+                select.CommandText = "SELECT id, file_path FROM images WHERE face_metadata_export_required = 0";
+                using var reader = await select.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var filePath = reader.GetString(1);
+                    if (IsInWatchedFolders(filePath, watchedFolders))
+                        indexedRows.Add((reader.GetInt64(0), filePath));
+                }
+            }
+
+            if (indexedRows.Count == 0)
+                return 0;
+
+            var issues = new List<LibraryIndexMaintenanceIssue>();
+            var scan = ScanWatchedFolders(watchedFolders, issues, progress: null, cancellationToken);
+
+            var candidates = new List<(long Id, string FilePath)>();
+            foreach (var row in indexedRows)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (IsConfirmedMissing(row.FilePath, watchedFolders, scan))
+                    candidates.Add(row);
+            }
+
+            if (candidates.Count == 0)
+                return 0;
+
+            // Second scan confirms candidates did not return and storage stayed accessible.
+            var rescanIssues = new List<LibraryIndexMaintenanceIssue>();
+            var rescan = ScanWatchedFolders(watchedFolders, rescanIssues, progress: null, cancellationToken);
+            var removable = candidates
+                .Where(row => IsConfirmedMissing(row.FilePath, watchedFolders, rescan))
+                .ToList();
+            if (removable.Count == 0)
+                return 0;
+
+            using var writeConnection = _database.CreateConnection();
+            using var transaction = writeConnection.BeginTransaction();
+            using var delete = writeConnection.CreateCommand();
+            delete.Transaction = transaction;
+            delete.CommandText = """
+                DELETE FROM images
+                WHERE id = $id
+                  AND file_path = $path
+                  AND face_metadata_export_required = 0
+                  AND EXISTS (
+                      SELECT 1 FROM watched_folders w
+                      WHERE is_watched_file(images.file_path, w.path, w.include_sub)
+                  )
+                """;
+            var idParam = delete.CreateParameter();
+            idParam.ParameterName = "$id";
+            var pathParam = delete.CreateParameter();
+            pathParam.ParameterName = "$path";
+            delete.Parameters.Add(idParam);
+            delete.Parameters.Add(pathParam);
+
+            var removed = 0;
+            foreach (var (id, filePath) in removable)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                idParam.Value = id;
+                pathParam.Value = filePath;
+                removed += await delete.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            await transaction.CommitAsync(cancellationToken);
+            return removed;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return 0;
+        }
+        finally
+        {
+            Volatile.Write(ref _isRunning, 0);
+        }
+    }
+
+    /// <summary>
+    /// Verifies that <paramref name="targetPath"/> lies inside an online, accessible watched root
+    /// whose path components contain no reparse points. When <paramref name="isDirectory"/> is true,
+    /// the watched root itself is never treated as a removable subdirectory.
+    /// </summary>
+    internal static bool IsWatchedRootAccessibleForPath(
+        string targetPath,
+        IReadOnlyList<(string Path, bool IncludeSubfolders)> watchedFolders,
+        bool isDirectory = false)
+    {
+        if (string.IsNullOrWhiteSpace(targetPath) || watchedFolders.Count == 0)
+            return false;
+
+        var normalizedTarget = Path.TrimEndingDirectorySeparator(Path.GetFullPath(targetPath));
+        foreach (var (rootPath, includeSubfolders) in watchedFolders)
+        {
+            var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootPath));
+            if (isDirectory)
+            {
+                if (string.Equals(normalizedTarget, normalizedRoot, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!includeSubfolders || !IsDirectoryWithin(normalizedTarget, normalizedRoot))
+                    continue;
+            }
+            else
+            {
+                if (!WatchedFolderScope.ContainsFile(normalizedTarget, normalizedRoot, includeSubfolders))
+                    continue;
+            }
+
+            if (IsRootDirectoryAccessible(normalizedRoot))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsRootDirectoryAccessible(string watchedRoot)
+    {
+        try
+        {
+            if (!Directory.Exists(watchedRoot))
+                return false;
+            foreach (var component in GetWatchedRootComponents(watchedRoot))
+            {
+                var attrs = File.GetAttributes(component);
+                if ((attrs & FileAttributes.ReparsePoint) != 0)
+                    return false;
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     public async Task<LibraryIndexMaintenanceResult> ReconcileAsync(
         IProgress<LibraryIndexMaintenanceProgress>? progress = null,
         CancellationToken cancellationToken = default)
@@ -268,37 +428,38 @@ public sealed class LibraryIndexMaintenanceService
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var entry = removable[index];
-                    // The photo is absent, so portable copies cannot be verified.
-                    // Check current state under the cleanup transaction, not the scan snapshot.
+                    // Portable metadata lives in the photo/sidecar; only retain missing rows that
+                    // still have a pending unexported write. Check current state under the cleanup
+                    // transaction rather than the scan snapshot.
                     command.CommandText = """
-                        SELECT is_flagged != 0 OR rating IS NOT NULL
-                            OR NULLIF(color_label, '') IS NOT NULL
-                            OR NULLIF(caption, '') IS NOT NULL OR NULLIF(title, '') IS NOT NULL
-                            OR NULLIF(place_name, '') IS NOT NULL OR face_metadata_export_required != 0
-                            OR NULLIF(face_sidecar_path, '') IS NOT NULL
-                            OR EXISTS (SELECT 1 FROM tags WHERE image_id = images.id)
-                            OR EXISTS (SELECT 1 FROM tag_path_memberships WHERE image_id = images.id)
-                            OR EXISTS (SELECT 1 FROM face_regions WHERE image_id = images.id)
+                        SELECT face_metadata_export_required != 0
                         FROM images WHERE id = $id AND file_path = $path
-                        AND id IN (SELECT id FROM watched_images)
+                        AND EXISTS (
+                            SELECT 1 FROM watched_folders w
+                            WHERE is_watched_file(images.file_path, w.path, w.include_sub)
+                        )
                         """;
                     command.Parameters.Clear();
                     command.Parameters.AddWithValue("$id", entry.Id);
                     command.Parameters.AddWithValue("$path", entry.FilePath);
-                    var hasMetadata = await command.ExecuteScalarAsync(cancellationToken);
-                    if (hasMetadata is long and not 0)
+                    var hasPendingExport = await command.ExecuteScalarAsync(cancellationToken);
+                    if (hasPendingExport is long and not 0)
                     {
                         issues.Add(new LibraryIndexMaintenanceIssue(
                             LibraryIndexMaintenanceIssueKind.MissingMetadataRetained,
                             entry.FilePath,
-                            "The photo is confirmed missing, but its cached metadata was retained because portable copies cannot be verified. Restore the photo and associated sidecars, then retry repair."));
+                            "The photo is confirmed missing, but its cached metadata was retained because a pending people-metadata export has not been written yet. Restore the photo and associated sidecars, then retry repair."));
                     }
-                    else if (hasMetadata is long)
+                    else if (hasPendingExport is long)
                     {
                         // ID and path must still identify the scanned row, not a repaired move.
                         command.CommandText = """
                             DELETE FROM images WHERE id = $id AND file_path = $path
-                            AND id IN (SELECT id FROM watched_images)
+                            AND face_metadata_export_required = 0
+                            AND EXISTS (
+                                SELECT 1 FROM watched_folders w
+                                WHERE is_watched_file(images.file_path, w.path, w.include_sub)
+                            )
                             """;
                         command.Parameters.Clear();
                         command.Parameters.AddWithValue("$id", entry.Id);

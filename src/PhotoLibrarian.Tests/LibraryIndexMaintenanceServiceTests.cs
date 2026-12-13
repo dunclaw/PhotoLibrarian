@@ -273,6 +273,7 @@ public sealed class LibraryIndexMaintenanceServiceTests
             await library.IndexAsync(path);
             var image = (await library.Images.GetByPathAsync(path))!;
             await SeedDatabaseOnlyStateAsync(library, image.Id);
+            await MarkPendingMetadataExportAsync(library, image.Id);
             await SeedExactHashAsync(library, image, path);
             using (var connection = library.Database.CreateConnection())
             {
@@ -323,18 +324,8 @@ public sealed class LibraryIndexMaintenanceServiceTests
         }
     }
 
-    [Theory]
-    [InlineData("UPDATE images SET is_flagged = 1 WHERE id = $id")]
-    [InlineData("UPDATE images SET rating = 4 WHERE id = $id")]
-    [InlineData("UPDATE images SET color_label = 'red' WHERE id = $id")]
-    [InlineData("UPDATE images SET place_name = 'Local place' WHERE id = $id")]
-    [InlineData("UPDATE images SET caption = 'Local caption' WHERE id = $id")]
-    [InlineData("UPDATE images SET title = 'Local title' WHERE id = $id")]
-    [InlineData("UPDATE images SET face_metadata_export_required = 1 WHERE id = $id")]
-    [InlineData("UPDATE images SET face_sidecar_path = 'missing.xmp' WHERE id = $id")]
-    [InlineData("INSERT INTO tags (image_id, tag) VALUES ($id, 'metadata-only')")]
-    [InlineData("INSERT INTO face_regions (image_id, x, y, width, height) VALUES ($id, 0.1, 0.1, 0.2, 0.2)")]
-    public async Task Reconcile_ProtectsMetadataAddedAfterScan(string seedSql)
+    [Fact]
+    public async Task Reconcile_ProtectsPendingMetadataExportAddedAfterScan()
     {
         var root = CreateTemporaryDirectory();
         try
@@ -353,7 +344,7 @@ public sealed class LibraryIndexMaintenanceServiceTests
                     return;
                 using var connection = library.Database.CreateConnection();
                 using var command = connection.CreateCommand();
-                command.CommandText = seedSql;
+                command.CommandText = "UPDATE images SET face_metadata_export_required = 1 WHERE id = $id";
                 command.Parameters.AddWithValue("$id", image.Id);
                 command.ExecuteNonQuery();
             });
@@ -366,6 +357,55 @@ public sealed class LibraryIndexMaintenanceServiceTests
             Assert.Contains(result.Issues, issue =>
                 issue.Kind == LibraryIndexMaintenanceIssueKind.MissingMetadataRetained &&
                 issue.Path == path);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("UPDATE images SET rating = 0 WHERE id = $id")]
+    [InlineData("UPDATE images SET rating = 4, is_flagged = 1, color_label = 'red', caption = 'Local caption' WHERE id = $id")]
+    [InlineData("UPDATE images SET face_sidecar_path = 'missing.xmp' WHERE id = $id")]
+    [InlineData("INSERT INTO tags (image_id, tag, source) VALUES ($id, 'Auto/nature', 1)")]
+    [InlineData("INSERT INTO face_regions (image_id, x, y, width, height) VALUES ($id, 0.1, 0.1, 0.2, 0.2)")]
+    public async Task Reconcile_AndPruneRemoveConfirmedDeletedFilesWithoutPendingExport(string seedSql)
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            using var library = await TestLibrary.CreateAsync(root);
+            await library.AddWatchedFolderAsync(root);
+            var first = Path.Combine(root, "deleted-reconcile.png");
+            var second = Path.Combine(root, "deleted-prune.png");
+            await WicTestImage.CreateAsync(first, 16, 12);
+            await WicTestImage.CreateAsync(second, 16, 12);
+            await library.IndexAsync(first);
+            await library.IndexAsync(second);
+            var firstEntry = (await library.Images.GetByPathAsync(first))!;
+            var secondEntry = (await library.Images.GetByPathAsync(second))!;
+            using (var connection = library.Database.CreateConnection())
+            {
+                using var command = connection.CreateCommand();
+                command.CommandText = seedSql;
+                command.Parameters.AddWithValue("$id", firstEntry.Id);
+                await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+                command.Parameters["$id"].Value = secondEntry.Id;
+                await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+            }
+
+            File.Delete(second);
+            var pruned = await library.Maintenance.PruneConfirmedMissingAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(1, pruned);
+            Assert.Null(await library.Images.GetByPathAsync(second));
+            Assert.NotNull(await library.Images.GetByPathAsync(first));
+
+            File.Delete(first);
+            var result = await library.Maintenance.ReconcileAsync(cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(result.Succeeded);
+            Assert.Equal(1, result.RemovedFiles);
+            Assert.Null(await library.Images.GetByPathAsync(first));
         }
         finally
         {
@@ -393,6 +433,7 @@ public sealed class LibraryIndexMaintenanceServiceTests
             await library.IndexAsync(protectedPath);
             var protectedImage = (await library.Images.GetByPathAsync(protectedPath))!;
             await SeedDatabaseOnlyStateAsync(library, protectedImage.Id);
+            await MarkPendingMetadataExportAsync(library, protectedImage.Id);
             File.Delete(plainPath);
             File.Delete(protectedPath);
 
@@ -1093,6 +1134,7 @@ public sealed class LibraryIndexMaintenanceServiceTests
             await library.IndexAsync(retainedPath);
             var retained = (await library.Images.GetByPathAsync(retainedPath))!;
             await SeedDatabaseOnlyStateAsync(library, retained.Id);
+            await MarkPendingMetadataExportAsync(library, retained.Id);
             File.Delete(missingPath);
             File.Delete(retainedPath);
             var originalBytes = await File.ReadAllBytesAsync(availablePath);
@@ -1188,6 +1230,7 @@ public sealed class LibraryIndexMaintenanceServiceTests
             await library.IndexAsync(retainedPath);
             var retained = (await library.Images.GetByPathAsync(retainedPath))!;
             await SeedDatabaseOnlyStateAsync(library, retained.Id);
+            await MarkPendingMetadataExportAsync(library, retained.Id);
             File.Delete(missingPath);
             File.Delete(retainedPath);
             var originalBytes = await File.ReadAllBytesAsync(availablePath);
@@ -1308,6 +1351,17 @@ public sealed class LibraryIndexMaintenanceServiceTests
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    private static async Task MarkPendingMetadataExportAsync(
+        TestLibrary library,
+        long imageId)
+    {
+        using var connection = library.Database.CreateConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE images SET face_metadata_export_required = 1 WHERE id = $imageId";
+        command.Parameters.AddWithValue("$imageId", imageId);
+        await command.ExecuteNonQueryAsync();
     }
 
     private static async Task SeedDatabaseOnlyStateAsync(
