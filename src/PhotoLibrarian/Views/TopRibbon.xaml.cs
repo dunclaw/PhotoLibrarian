@@ -550,7 +550,7 @@ public sealed partial class TopRibbon : UserControl
         var moveFocus = HasFocusWithin(ViewerTools);
         ViewerTools.Visibility = Visibility.Collapsed;
         CropTools.Visibility = Visibility.Visible;
-        SetContextSubLabel("Drag the handles to set the crop (hold Ctrl to keep proportions), or drag on the photo to draw a new one");
+        SetContextSubLabel(ResourceStrings.Get("ViewerCropOutcome"));
         if (moveFocus) AspectCombo.Focus(FocusState.Keyboard);
     }
 
@@ -569,7 +569,7 @@ public sealed partial class TopRibbon : UserControl
         ViewerTools.Visibility = Visibility.Collapsed;
         CropTools.Visibility = Visibility.Collapsed;
         StraightenTools.Visibility = Visibility.Visible;
-        SetContextSubLabel("Drag along the horizon, fine-tune the angle, or use Auto");
+        SetContextSubLabel(ResourceStrings.Get("ViewerStraightenOutcome"));
         if (moveFocus) ApplyStraightenButton.Focus(FocusState.Keyboard);
     }
 
@@ -596,7 +596,7 @@ public sealed partial class TopRibbon : UserControl
     public void EnterRedEyeMode()
     {
         ViewerTools.Visibility = Visibility.Collapsed;
-        SetContextSubLabel("Drag a rectangle around both eyes (Esc to cancel)");
+        SetContextSubLabel(ResourceStrings.Get("ViewerRedEyeOutcome"));
     }
 
     public void ExitRedEyeMode()

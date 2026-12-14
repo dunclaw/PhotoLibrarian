@@ -8,6 +8,7 @@ using PhotoLibrarian.Services;
 namespace PhotoLibrarian.ViewModels;
 
 public enum PendingEditDecision { Cancel, Save, Discard }
+internal enum EditorSaveOutcome { None, RewritePixels, KeepRecipe, ClearRecipe, KeepRawRecipe }
 
 /// <summary>
 /// ViewModel for the image editor with real-time adjustment sliders.
@@ -133,6 +134,7 @@ public partial class ImageEditorViewModel : ObservableObject
 
     public IReadOnlyList<string> UndoHistory => _undoHistory.AsEnumerable().Reverse().Select(x => x.Label).ToArray();
     public IReadOnlyList<string> RedoHistory => _redoHistory.AsEnumerable().Reverse().Select(x => x.Label).ToArray();
+    internal bool HasPreviewHistory => IsOpen && (_undoHistory.Count > 0 || _redoHistory.Count > 0);
     public bool CanUndo => IsOpen && !IsBusy && _undoHistory.Count > 0;
     public bool CanRedo => IsOpen && !IsBusy && _redoHistory.Count > 0;
     public bool CanEditMonochromeMix =>
@@ -156,7 +158,7 @@ public partial class ImageEditorViewModel : ObservableObject
     public bool CanSavePixels => IsOpen && !IsBusy && !IsRawPreview;
     public bool CanExportRawDerivative => IsOpen && !IsBusy && IsRawPreview;
     public string SaveDisabledReason => IsRawPreview
-        ? "RAW originals cannot be overwritten. Use Export SDR derivative to create a separate JPEG or PNG."
+        ? ResourceStrings.Get("EditorRawOverwriteUnavailable")
         : "";
 
     partial void OnImagePathChanged(string? value)
@@ -351,6 +353,36 @@ public partial class ImageEditorViewModel : ObservableObject
         return true;
     }
 
+    internal EditorSaveOutcome SaveOutcome
+    {
+        get
+        {
+            if (!IsOpen) return EditorSaveOutcome.None;
+            if (IsRawPreview) return EditorSaveOutcome.KeepRawRecipe;
+
+            var hasAdjustments = _lastParameters.HasAdjustments;
+            if (GetRasterRecipeHistoryLabel(_lastParameters) is not null)
+                return hasAdjustments ? EditorSaveOutcome.KeepRecipe : EditorSaveOutcome.ClearRecipe;
+            return hasAdjustments ? EditorSaveOutcome.RewritePixels : EditorSaveOutcome.None;
+        }
+    }
+
+    private string? GetRasterRecipeHistoryLabel(EditParameters parameters)
+    {
+        if (parameters.Dehaze != 0 || parameters.Texture != 0 ||
+            _baseline.Dehaze != 0 || _baseline.Texture != 0 ||
+            !parameters.Vignette.IsDefault || !_baseline.Vignette.IsDefault)
+            return "adjustment recipe";
+
+        if (!parameters.ToneCurves.IsDefault || !_baseline.ToneCurves.IsDefault ||
+            !parameters.ColorAdjustments.IsDefault || !_baseline.ColorAdjustments.IsDefault ||
+            !parameters.MonochromeMix.IsDefault || !_baseline.MonochromeMix.IsDefault ||
+            parameters.Effect == PhotoEffect.BlackAndWhite || _baseline.Effect == PhotoEffect.BlackAndWhite)
+            return "color recipe";
+
+        return null;
+    }
+
     /// <summary>
     /// Saves the current adjustments as a portable recipe or bakes them into the image.
     /// The original is backed up before either write. Returns true when an edit was saved.
@@ -362,25 +394,17 @@ public partial class ImageEditorViewModel : ObservableObject
 
         EndEdit();
         var parameters = GetCurrentParameters();
-        var keepSourceDetail = parameters.Dehaze != 0 || parameters.Texture != 0 ||
-            _baseline.Dehaze != 0 || _baseline.Texture != 0;
-        var keepVignette = !parameters.Vignette.IsDefault || !_baseline.Vignette.IsDefault;
-        if (!parameters.HasAdjustments && _baseline.ToneCurves.IsDefault &&
-            _baseline.ColorAdjustments.IsDefault && _baseline.MonochromeMix.IsDefault &&
-            _baseline.Effect != PhotoEffect.BlackAndWhite && !keepSourceDetail && !keepVignette) return false;
+        var recipeLabel = GetRasterRecipeHistoryLabel(parameters);
+        if (!parameters.HasAdjustments && recipeLabel is null) return false;
 
         IsSaving = true;
         try
         {
-            if (!parameters.ToneCurves.IsDefault || !_baseline.ToneCurves.IsDefault ||
-                !parameters.ColorAdjustments.IsDefault || !_baseline.ColorAdjustments.IsDefault ||
-                !parameters.MonochromeMix.IsDefault || !_baseline.MonochromeMix.IsDefault ||
-                parameters.Effect == PhotoEffect.BlackAndWhite ||
-                _baseline.Effect == PhotoEffect.BlackAndWhite || keepSourceDetail || keepVignette)
+            if (recipeLabel is not null)
             {
                 if (PersistEditAsync is not null)
                 {
-                    var kept = await PersistEditAsync(keepSourceDetail || keepVignette ? "adjustment recipe" : "color recipe",
+                    var kept = await PersistEditAsync(recipeLabel,
                         _currentEntry.FilePath, _openedIdentity,
                         copy => ImageEditService.WritePendingRecipeAsync(copy, parameters));
                     if (!kept) return false;

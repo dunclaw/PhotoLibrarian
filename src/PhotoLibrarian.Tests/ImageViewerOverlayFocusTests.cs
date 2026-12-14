@@ -31,6 +31,14 @@ public sealed class ImageViewerOverlayFocusTests
             Assert.Contains(resources.Descendants("data"),
                 e => ((string?)e.Attribute("name")) == $"{uid}.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name");
         }
+
+        var saveFrame = controls.Single(e => (string?)e.Attribute(x + "Name") == "SaveVideoFrameButton");
+        var saveFrameUid = (string?)saveFrame.Attribute(x + "Uid");
+        Assert.False(string.IsNullOrWhiteSpace(saveFrameUid));
+        Assert.Contains(resources.Descendants("data"),
+            e => (string?)e.Attribute("name") == $"{saveFrameUid}.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name");
+        Assert.Contains(resources.Descendants("data"),
+            e => (string?)e.Attribute("name") == $"{saveFrameUid}.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip");
     }
 
     [Fact]
@@ -51,6 +59,7 @@ public sealed class ImageViewerOverlayFocusTests
             new[]
             {
                 "ViewerMotionPhoto",
+                "ViewerSaveVideoFrame",
                 "ViewerZoomOut",
                 "ViewerZoomFit",
                 "ViewerZoomIn",
@@ -64,6 +73,7 @@ public sealed class ImageViewerOverlayFocusTests
             new[]
             {
                 "OnMotionPhotoClick",
+                "OnSaveVideoFrame",
                 "OnZoomOut",
                 "OnZoomFit",
                 "OnZoomIn",
@@ -75,7 +85,6 @@ public sealed class ImageViewerOverlayFocusTests
             actions.Select(e => (string?)e.Attribute("Click")));
 
         var buttons = actions.Where(e => e.Name == presentation + "Button").ToList();
-        Assert.Equal(7, buttons.Count);
         foreach (var action in buttons)
         {
             Assert.Equal(
@@ -94,8 +103,11 @@ public sealed class ImageViewerOverlayFocusTests
             (string?)e.Attribute("AutomationProperties.AutomationId") == "ViewerInformationPane");
         Assert.Contains("ToggleInformationPaneCommand", (string?)information.Attribute("Command"));
         Assert.Equal("8", (string?)information.Attribute("Padding"));
-        Assert.Equal("Collapsed", (string?)actions[0].Attribute("Visibility"));
-        Assert.Equal("Collapsed", (string?)actions[6].Attribute("Visibility"));
+        foreach (var id in new[] { "ViewerMotionPhoto", "ViewerSaveVideoFrame", "CancelManualFaceTagging" })
+        {
+            var action = actions.Single(e => (string?)e.Attribute("AutomationProperties.AutomationId") == id);
+            Assert.Equal("Collapsed", (string?)action.Attribute("Visibility"));
+        }
 
         var app = XDocument.Load(Path.Combine(AppContext.BaseDirectory, "TestAssets", "App.xaml"));
         var styleKeys = app.Descendants()

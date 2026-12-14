@@ -9,18 +9,20 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <a class="skip-link" href="#top">Skip to content</a>
   <header class="site-header">
     <a class="brand" href="#top" aria-label="PhotoLibrarian home">
       <span class="brand-mark" aria-hidden="true">P</span>
       <span>PhotoLibrarian</span>
     </a>
     <nav class="header-nav" aria-label="Main navigation">
+      <a class="header-link" href="help/index.html">Help</a>
       <a class="header-link" href="privacy.html">Privacy</a>
       <a class="header-link" href="https://github.com/dunclaw/PhotoLibrarian">Project on GitHub <span aria-hidden="true">↗</span></a>
     </nav>
   </header>
 
-  <main id="top">
+  <main id="top" tabindex="-1">
     <section class="hero" aria-labelledby="hero-title">
       <div class="hero-copy">
         <p class="eyebrow"><span class="status-dot" aria-hidden="true"></span> A photo library that stays yours</p>
@@ -62,7 +64,7 @@
         <article class="feature-card">
           <span class="feature-icon feature-icon-green" aria-hidden="true">✦</span>
           <h3>Perform quick edits with confidence</h3>
-          <p>Make thoughtful adjustments, compare photos, and undo supported edits. Your originals are protected.</p>
+          <p>Make thoughtful adjustments, compare photos, and undo supported edits. Learn <a href="help/edit-photos.html">when edits change a file, save a recipe, or create a copy</a>.</p>
         </article>
         <article class="feature-card">
           <span class="feature-icon feature-icon-peach" aria-hidden="true">⌘</span>
@@ -105,6 +107,7 @@
     <a class="brand footer-brand" href="#top"><span class="brand-mark" aria-hidden="true">P</span><span>PhotoLibrarian</span></a>
     <p>Made for your photos. Kept on your computer.</p>
     <nav class="footer-nav" aria-label="Footer navigation">
+      <a class="footer-link" href="help/index.html">Help</a>
       <a class="footer-link" href="privacy.html">Privacy policy</a>
       <a class="footer-link" href="https://github.com/dunclaw/PhotoLibrarian">View the project on GitHub <span aria-hidden="true">↗</span></a>
     </nav>

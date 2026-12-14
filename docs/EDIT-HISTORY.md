@@ -52,7 +52,7 @@ One chronological history follows these operations across photos and navigation:
 
 - Viewer effect selections, including None, and quick Auto brightness,
   Auto color and Rotate left/right recipes.
-- Saved raster adjustments and spot-retouch strokes, Revert to original, and
+- Saved raster adjustments and spot-retouch strokes, Restore original, and
   RAW **Keep recipe**.
 - In-place rotation, crop, straighten, and red-eye removal.
 - Ratings, color labels, flags, captions, descriptive tag adds/removals, capture dates,
@@ -65,7 +65,7 @@ step for each pointer movement. The history controls operate on pending adjustme
 gestures while that adjustment transaction has undo or redo steps. Save/Keep
 compacts those gestures into one persisted application-history entry; Discard
 drops only the pending transaction. Resolve pending work before stepping back
-into earlier application history. Revert itself is an undoable persisted edit.
+into earlier application history. Restore original is itself an undoable persisted edit.
 Failed saves keep the editor and its pending changes open.
 
 A successful new persisted edit clears Redo. A failed operation, conflict, or

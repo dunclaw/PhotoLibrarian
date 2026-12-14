@@ -197,13 +197,13 @@ public sealed class BatchTagProcessorTests : IDisposable
     {
         public string? ProfileId { get; private set; }
 
-        public Task EnsureModelAsync(
+        public Task<AutoTagAssetAvailability> VerifyProfileAssetsAsync(
             string profileId,
             string? modelDirectory,
             CancellationToken cancellationToken = default)
         {
             ProfileId = profileId;
-            return Task.CompletedTask;
+            return Task.FromResult(AutoTagAssetAvailability.Ready);
         }
 
         public string GetAssetPath(

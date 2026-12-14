@@ -223,6 +223,7 @@ public sealed class LibraryIndexingService
         entry.SourceIdentity = sourceIdentity;
         entry.MetadataStamp = metadataStamp;
         entry.MetadataHash = metadataHash;
+        PopulatePendingRecipeCache(entry, filePath);
         var imageId = await _imageRepo.UpsertImageAsync(entry);
         await _faceRepo.SetFaceMetadataImportedAsync(imageId, false, cancellationToken: ct);
         var faceMetadata = _faceMetadataStore.Read(filePath);
@@ -307,6 +308,32 @@ public sealed class LibraryIndexingService
                 ? expectedMetadataHash : null, expectedImageMetadataHash: expectedMetadataHash);
         if (result == PhotoVersionIndexWriteStatus.Invalid)
             throw new InvalidDataException("The photo-version index rejected an invalid family.");
+    }
+
+    private static void PopulatePendingRecipeCache(ImageEntry entry, string filePath)
+    {
+        if (entry.MediaType == MediaType.Video)
+            return;
+        var extension = Path.GetExtension(filePath);
+        if (extension.ToLowerInvariant() is not (".jpg" or ".jpeg" or ".png" or ".tif" or ".tiff" or ".bmp"))
+            return;
+
+        try
+        {
+            var stamp = ImageEditService.CaptureFastRecipeStamp(filePath);
+            var recipe = ImageEditService.ReadEditParameters(filePath);
+            if (ImageEditService.CaptureFastRecipeStamp(filePath) == stamp)
+            {
+                entry.HasPendingEditRecipe = recipe.HasAdjustments;
+                entry.RecipeStamp = stamp;
+            }
+        }
+        catch
+        {
+            // Leave cache unknown so live validation runs on open/render.
+            entry.HasPendingEditRecipe = null;
+            entry.RecipeStamp = null;
+        }
     }
 
     private static IReadOnlyCollection<ImageTag> CreatePortableTagRows(

@@ -52,6 +52,15 @@ public partial class App : Application
                 if (!preview) await FinishAsync(null);
                 return;
             }
+            if (Environment.GetCommandLineArgs().Contains("--people-selection"))
+            {
+                _window = new Window { Title = "People selection regression", Content = new Grid() };
+                _window.AppWindow.Resize(new SizeInt32(920, 700));
+                _window.Activate();
+                await RunPeopleSelectionTestsAsync();
+                await FinishAsync(null);
+                return;
+            }
             if (Environment.GetCommandLineArgs().Contains("--feedback"))
             {
                 await RunFeedbackServiceTestsAsync();
@@ -194,6 +203,7 @@ public partial class App : Application
                 await Task.Delay(500);
                 if (Environment.GetCommandLineArgs().Contains("--preview")) return;
                 await RunTestsAsync(group, before, after);
+                await RunPeopleSelectionTestsAsync();
                 await RunViewerCommandTestsAsync();
                 if (Environment.GetCommandLineArgs().Contains("--viewer-preview"))
                 {

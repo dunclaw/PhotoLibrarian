@@ -508,11 +508,11 @@ public sealed class TagSidecarCompanionTests : IDisposable
 
     private sealed class FakeModelProvider : IAutoTagModelProvider
     {
-        public Task EnsureModelAsync(
+        public Task<AutoTagAssetAvailability> VerifyProfileAssetsAsync(
             string profileId,
             string? modelDirectory,
             CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
+            Task.FromResult(AutoTagAssetAvailability.Ready);
 
         public string GetAssetPath(
             string profileId,

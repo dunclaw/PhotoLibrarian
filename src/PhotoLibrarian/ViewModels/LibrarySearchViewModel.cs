@@ -77,7 +77,9 @@ public partial class LibrarySearchViewModel : ObservableObject
         }
     }
 
-    public async Task SubmitAsync(string text)
+    public Task SubmitAsync(string text) => SubmitAsync(text, clearRefinement: false);
+
+    internal async Task SubmitAsync(string text, bool clearRefinement)
     {
         _suggestionsCts?.Cancel();
         Suggestions = [];
@@ -95,7 +97,7 @@ public partial class LibrarySearchViewModel : ObservableObject
             ErrorMessage = "";
             IsError = false;
             _viewer.CloseCommand.Execute(null);
-            await _grid.ApplySearchAsync(text);
+            await _grid.ApplySearchAsync(text, clearRefinement);
         }
         catch (Exception exception)
         {
