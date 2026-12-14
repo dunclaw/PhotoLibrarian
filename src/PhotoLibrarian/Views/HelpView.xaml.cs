@@ -2,7 +2,6 @@
 
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using PhotoLibrarian.Services;
 
 namespace PhotoLibrarian.Views;
@@ -22,8 +21,7 @@ public sealed partial class HelpView : UserControl
     {
         var flyout = new Flyout
         {
-            Content = new HelpView(topic) { RequestedTheme = anchor.ActualTheme },
-            Placement = FlyoutPlacementMode.Auto
+            Content = new HelpView(topic) { RequestedTheme = anchor.ActualTheme }
         };
         flyout.ShowAt(anchor);
     }

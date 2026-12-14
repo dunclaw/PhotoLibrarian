@@ -3,6 +3,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using PhotoLibrarian.Services;
+using PhotoLibrarian.Views;
 
 namespace PhotoLibrarian.AccessibilityTests;
 
@@ -39,5 +40,13 @@ public partial class App
         service.Show(device, FeedbackSeverity.Informational, "Another device");
         Check(device.IsOpen && device.Message == "Another device" && ReferenceEquals(device.ActionButton, action),
             "A dismissed slot can be reused without losing its action");
+
+        await UntilAsync(() => action.IsLoaded);
+        HelpView.ShowAt(action, HelpTopic.Import);
+        await UntilAsync(() => FindDialogControl("HelpTopics") is ComboBox);
+        Check(FindDialogControl("HelpTopics") is ComboBox topics &&
+              Equals(topics.SelectedItem, ResourceStrings.Get("HelpImportTitle")) &&
+              FindDialogControl("HelpOnline") is HyperlinkButton,
+            "Contextual Help opens on the requested topic with a separate online action");
     }
 }
