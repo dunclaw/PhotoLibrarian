@@ -83,6 +83,14 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     public partial string StatusText { get; set; }
 
+    internal event EventHandler? StatusAnnouncementRequested;
+
+    internal void ReportStatusOutcome(string message)
+    {
+        StatusText = message;
+        StatusAnnouncementRequested?.Invoke(this, EventArgs.Empty);
+    }
+
     [ObservableProperty]
     public partial bool IsIndexing { get; set; }
 
@@ -731,10 +739,11 @@ public partial class MainViewModel : ObservableObject
 
                 if (request.IsFaceDetectionEnabled && IsCurrentPeopleScan(cancellationToken))
                     PeopleSuggestions?.SetScanState(PeopleScanState.Failed);
-                StatusText = $"Background recognition failed: {exception.Message}";
+                ReportStatusOutcome(ResourceStrings.Format("ShellRecognitionFailed", exception.Message));
                 Settings.SetAutoTaggingProgress(
                     $"Failed: {exception.Message}",
-                    false);
+                    false,
+                    announceStatus: false);
             });
         }
         finally
@@ -1204,6 +1213,42 @@ public partial class MainViewModel : ObservableObject
             isRunning && stage == RecognitionStage.AutoTagging;
     }
 
+    private string? GetTagPausedStatus(RecognitionProgressEventArgs e) =>
+        _autoTaggingEnabled && e.TagAssets != AutoTagAssetAvailability.Ready
+            ? ResourceStrings.Format("TagBackgroundAssetsUnavailable",
+                SettingsViewModel.DescribeModelAssets(e.TagAssets))
+            : null;
+
+    internal void ApplyRecognitionCompletion(RecognitionProgressEventArgs e)
+    {
+        var faceProblem = e.FaceOutcome switch
+        {
+            FaceScanOutcome.ModelsUnavailable => ResourceStrings.Get("PeopleBackgroundModelsUnavailable"),
+            FaceScanOutcome.Failed => ResourceStrings.Get("PeopleBackgroundScanFailed"),
+            _ => null
+        };
+        var tagProblem = GetTagPausedStatus(e);
+        var footerProblem = faceProblem ?? tagProblem;
+        if (footerProblem is not null)
+            ReportStatusOutcome(footerProblem);
+        else if (e.Total == 0)
+            StatusText = ResourceStrings.Get("ShellRecognitionUpToDate");
+        else
+            ReportStatusOutcome(e.Failed == 0
+                ? ResourceStrings.Format("ShellRecognitionCompleted", e.FacesFound, e.TagsAdded, e.Processed)
+                : ResourceStrings.Format("ShellRecognitionCompletedWithFailures",
+                    e.FacesFound, e.TagsAdded, e.Processed, e.Failed));
+
+        var tagStatus = !_autoTaggingEnabled
+            ? ResourceStrings.Get("TagBackgroundOff")
+            : tagProblem ?? ResourceStrings.Format("TagBackgroundPassFinished", e.TagsAdded);
+        // Settings can announce a distinct tagging outcome when the footer is reporting a face problem.
+        Settings.SetAutoTaggingProgress(
+            tagStatus, false, e.Processed, e.Total,
+            announceStatus: _autoTaggingEnabled && faceProblem is not null &&
+                (tagProblem is not null || e.Total > 0));
+    }
+
     /// <summary>
     /// Single status surface for the unified job: reports the active stage and
     /// the combined progress of the one background pass.
@@ -1237,42 +1282,20 @@ public partial class MainViewModel : ObservableObject
 
             if (e.IsCanceled)
             {
-                var pausedStatus = $"Recognition paused after {e.Processed:N0} photos";
-                StatusText = pausedStatus;
+                var pausedStatus = ResourceStrings.Format("ShellRecognitionPaused", e.Processed);
+                ReportStatusOutcome(pausedStatus);
                 Settings.SetAutoTaggingProgress(
                     pausedStatus,
                     false,
                     e.Processed,
-                    e.Total);
+                    e.Total,
+                    announceStatus: false);
                 return;
             }
 
-            var tagPausedStatus = _autoTaggingEnabled && e.TagAssets != AutoTagAssetAvailability.Ready
-                ? ResourceStrings.Format("TagBackgroundAssetsUnavailable",
-                    SettingsViewModel.DescribeModelAssets(e.TagAssets))
-                : null;
             if (e.IsComplete)
             {
-                var completeStatus = e.Total == 0
-                    ? "Faces and tags are up to date"
-                    : $"Recognition complete: {e.FacesFound:N0} faces and {e.TagsAdded:N0} tags across {e.Processed:N0} photos";
-                var faceProblem = e.FaceOutcome switch
-                {
-                    FaceScanOutcome.ModelsUnavailable => ResourceStrings.Get("PeopleBackgroundModelsUnavailable"),
-                    FaceScanOutcome.Failed => ResourceStrings.Get("PeopleBackgroundScanFailed"),
-                    _ => null
-                };
-                StatusText = faceProblem ?? tagPausedStatus ??
-                    (e.Failed == 0 ? completeStatus : $"{completeStatus} ({e.Failed:N0} photos failed)");
-
-                var tagStatus = !_autoTaggingEnabled
-                    ? ResourceStrings.Get("TagBackgroundOff")
-                    : tagPausedStatus ?? ResourceStrings.Format("TagBackgroundPassFinished", e.TagsAdded);
-                Settings.SetAutoTaggingProgress(
-                    tagStatus,
-                    false,
-                    e.Processed,
-                    e.Total);
+                ApplyRecognitionCompletion(e);
                 await RefreshTagsTreeAsync();
                 _lastAutoTagTreeRefresh = 0;
                 return;
@@ -1294,11 +1317,11 @@ public partial class MainViewModel : ObservableObject
                     $"{stageLabel}… {e.Processed:N0}/{e.Total:N0} photos, {e.FacesFound:N0} faces, {e.TagsAdded:N0} tags";
             }
 
-            if (tagPausedStatus is not null)
+            if (GetTagPausedStatus(e) is { } tagPausedStatus)
             {
                 if (e.Processed == 0)
                     StatusText = tagPausedStatus;
-                Settings.SetAutoTaggingProgress(tagPausedStatus, false);
+                Settings.SetAutoTaggingProgress(tagPausedStatus, false, announceStatus: false);
             }
             else if (_autoTaggingEnabled)
             {

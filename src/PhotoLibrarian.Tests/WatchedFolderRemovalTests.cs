@@ -19,6 +19,8 @@ public sealed class WatchedFolderRemovalTests
         await using var library = await Library.CreateAsync();
         var folders = library.Main.FolderNav;
         var grid = library.Main.ImageGrid;
+        var announcements = new List<string>();
+        library.Main.StatusAnnouncementRequested += (_, _) => announcements.Add(library.Main.StatusText);
         Assert.Equal(LibraryGridState.Hidden, grid.LibraryState);
         await folders.LoadWatchedFoldersAsync();
         Assert.Equal(LibraryGridState.FirstUse, grid.LibraryState);
@@ -27,6 +29,12 @@ public sealed class WatchedFolderRemovalTests
         Assert.Equal(LibraryGridState.FirstUse, grid.LibraryState);
         Assert.Empty(await library.WatchedFolders.GetAllAsync());
         Assert.False(folders.IsIndexingAddedFolder);
+        Assert.Empty(announcements);
+
+        const string pickerFailure = "synthetic folder picker failure";
+        await folders.AddFolderAsync(() => Task.FromException<string?>(new IOException(pickerFailure)));
+        Assert.Equal(ResourceStrings.Format("WatchedFolderUpdateFailed", pickerFailure), Assert.Single(announcements));
+        Assert.Equal(LibraryGridState.FirstUse, grid.LibraryState);
 
         await library.Main.Search.SubmitAsync("missing");
         Assert.Equal(LibraryGridState.NoMatches, grid.LibraryState);
@@ -45,6 +53,7 @@ public sealed class WatchedFolderRemovalTests
         Assert.Equal(library.Photos, Assert.Single(await library.WatchedFolders.GetAllAsync()).Path);
         Assert.Equal(1, await library.Images.GetCountAsync(watchedOnly: true));
         Assert.Equal(LibraryGridState.SelectFolder, grid.LibraryState);
+        Assert.Single(announcements); // The grid already announces its first-use state transitions.
         Assert.Equal(original, await File.ReadAllBytesAsync(path));
         Assert.Equal(path, Assert.Single(Directory.EnumerateFiles(library.Photos)));
 
@@ -243,6 +252,66 @@ public sealed class WatchedFolderRemovalTests
         Assert.Single(await library.Tags.GetTagsAsync(image.Id));
     }
 
+    [Fact]
+    public async Task RemovalFailure_AnnouncesFooterErrorButOrdinaryBrowseUpdatesStaySilent()
+    {
+        await using var library = await Library.CreateAsync();
+        var folder = await library.WatchAsync(library.Photos);
+        await library.AddVideoAsync(library.Photos);
+        var announcements = new List<string>();
+        library.Main.StatusAnnouncementRequested += (_, _) => announcements.Add(library.Main.StatusText);
+
+        await library.Main.ImageGrid.FilterByFolderAsync(library.Photos);
+        Assert.Single(library.Main.ImageGrid.Images);
+        Assert.Empty(announcements);
+
+        await library.RejectWatchedFolderRemovalsAsync();
+        await library.Main.FolderNav.RemoveWatchedFolderAsync(folder);
+
+        var announcement = Assert.Single(announcements);
+        Assert.Equal(library.Main.StatusText, announcement);
+        Assert.Contains("test removal failure", announcement);
+        Assert.Same(folder, Assert.Single(library.Main.FolderNav.RootFolders));
+    }
+
+    [Fact]
+    public async Task RecognitionCompletion_AnnouncesActionableZeroWorkButKeepsRoutineNoWorkSilent()
+    {
+        await using var library = await Library.CreateAsync(enableTagging: true);
+        var main = library.Main;
+        var announcements = new List<string>();
+        main.StatusAnnouncementRequested += (_, _) => announcements.Add(main.StatusText);
+
+        main.ApplyRecognitionCompletion(Completion(FaceScanOutcome.Complete, AutoTagAssetAvailability.Ready));
+        Assert.Equal(ResourceStrings.Get("ShellRecognitionUpToDate"), main.StatusText);
+        Assert.Empty(announcements);
+        Assert.False(main.Settings.AnnounceAutoTaggingStatus);
+
+        main.ApplyRecognitionCompletion(Completion(FaceScanOutcome.Complete, AutoTagAssetAvailability.Missing));
+        var tagProblem = ResourceStrings.Format("TagBackgroundAssetsUnavailable",
+            SettingsViewModel.DescribeModelAssets(AutoTagAssetAvailability.Missing));
+        Assert.Equal(tagProblem, Assert.Single(announcements));
+        Assert.Equal(tagProblem, main.Settings.AutoTaggingStatus);
+        Assert.False(main.Settings.AnnounceAutoTaggingStatus);
+
+        main.ApplyRecognitionCompletion(Completion(FaceScanOutcome.ModelsUnavailable, AutoTagAssetAvailability.Missing));
+        Assert.Equal(tagProblem, main.Settings.AutoTaggingStatus);
+        Assert.True(main.Settings.AnnounceAutoTaggingStatus);
+
+        main.ApplyRecognitionCompletion(Completion(FaceScanOutcome.Failed, AutoTagAssetAvailability.Ready));
+        Assert.Equal(ResourceStrings.Format("TagBackgroundPassFinished", 0), main.Settings.AutoTaggingStatus);
+        Assert.False(main.Settings.AnnounceAutoTaggingStatus);
+        Assert.Equal(new[]
+        {
+            tagProblem,
+            ResourceStrings.Get("PeopleBackgroundModelsUnavailable"),
+            ResourceStrings.Get("PeopleBackgroundScanFailed")
+        }, announcements);
+
+        static RecognitionProgressEventArgs Completion(FaceScanOutcome face, AutoTagAssetAvailability tags) =>
+            new(RecognitionStage.None, 0, 0, 0, 0, 0, isComplete: true) { FaceOutcome = face, TagAssets = tags };
+    }
+
     [Theory]
     [InlineData(true, true)]
     [InlineData(true, false)]
@@ -393,7 +462,7 @@ public sealed class WatchedFolderRemovalTests
         public WatchedFolderRepository WatchedFolders => new(_database);
         public MainViewModel Main { get; }
 
-        private Library()
+        private Library(bool enableTagging)
         {
             _database = new CacheDatabase(Path.Combine(Root, "cache.db"));
             Images = new ImageRepository(_database);
@@ -408,19 +477,28 @@ public sealed class WatchedFolderRemovalTests
             var tagger = new AutoTaggingService(sessions, models);
             var activity = new UserActivityGate();
             var pipeline = new RecognitionPipeline(faces, Tags, null!, null!, null!, models, tagger, activity, null!);
+            var settings = new AutoTaggingSettingsStore(Path.Combine(Root, "settings.json"));
+            if (enableTagging)
+            {
+                var profile = AutoTagModelCatalog.ForId(AutoTagModelCatalog.RamPlusProfileId);
+                settings.Save(new AutoTaggingSettings(IsEnabled: true, ProfileQualityStatuses: new()
+                {
+                    [profile.ApprovalKey] = AutoTagQualityStatus.Approved
+                }));
+            }
             Main = new MainViewModel(_database, Images, Tags, faces, scanner, reader, indexer,
                 new OriginalBackupService(Path.Combine(Root, "backups")), pipeline,
                 new FaceReviewService(faces, Images, new FaceClusteringService(),
                     new FaceRecognitionService(), metadata), sessions,
-                new AutoTaggingSettingsStore(Path.Combine(Root, "settings.json")), models,
+                settings, models,
                 new AutoTagBenchmarkProcessor(models, tagger),
                 new SelectedPhotoAutoTagReviewProcessor(models, tagger), activity,
                 new GridLayoutSettingsStore(Path.Combine(Root, "grid-layout.json")));
         }
 
-        public static async Task<Library> CreateAsync()
+        public static async Task<Library> CreateAsync(bool enableTagging = false)
         {
-            var library = new Library();
+            var library = new Library(enableTagging);
             await library._database.InitializeAsync();
             await library.Main.PauseFaceDetectionAsync();
             return library;
@@ -438,6 +516,20 @@ public sealed class WatchedFolderRemovalTests
             await command.ExecuteNonQueryAsync();
             await Main.FolderNav.LoadWatchedFoldersAsync();
             return Main.FolderNav.RootFolders.Single(folder => folder.Path == path);
+        }
+
+        public async Task RejectWatchedFolderRemovalsAsync()
+        {
+            using var connection = _database.CreateConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TRIGGER reject_watched_folder_removal
+                BEFORE DELETE ON watched_folders
+                BEGIN
+                    SELECT RAISE(ABORT, 'test removal failure');
+                END;
+                """;
+            await command.ExecuteNonQueryAsync();
         }
 
         public async Task<ImageEntry> AddVideoAsync(string directory, string name = "holiday.mp4")

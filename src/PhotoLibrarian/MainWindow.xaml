@@ -157,7 +157,8 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock x:Name="StatusBarText" 
+            <TextBlock x:Name="StatusBarText"
+                       AutomationProperties.LiveSetting="Polite"
                        Text="Ready"
                        Style="{StaticResource CaptionTextBlockStyle}"
                        VerticalAlignment="Center" />

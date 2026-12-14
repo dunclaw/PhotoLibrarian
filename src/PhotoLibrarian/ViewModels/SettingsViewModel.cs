@@ -86,6 +86,9 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial string AutoTaggingStatus { get; set; } = "";
 
+    private bool _announceAutoTaggingStatus = true;
+    internal bool AnnounceAutoTaggingStatus => _announceAutoTaggingStatus;
+
     [ObservableProperty]
     public partial bool IsAutoTaggingRunning { get; set; }
 
@@ -1012,13 +1015,17 @@ public partial class SettingsViewModel : ObservableObject
         }
     }
 
+    partial void OnAutoTaggingStatusChanged(string value) => _announceAutoTaggingStatus = true;
+
     public void SetAutoTaggingProgress(
         string status,
         bool isRunning,
         int processed = 0,
-        int total = 0)
+        int total = 0,
+        bool announceStatus = true)
     {
         AutoTaggingStatus = status;
+        SetProperty(ref _announceAutoTaggingStatus, announceStatus, nameof(AnnounceAutoTaggingStatus));
         IsAutoTaggingRunning = isRunning;
         AutoTaggingProcessed = processed;
         AutoTaggingTotal = total;

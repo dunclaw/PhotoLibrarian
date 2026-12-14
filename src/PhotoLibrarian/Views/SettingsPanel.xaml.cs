@@ -22,6 +22,7 @@ public sealed partial class SettingsPanel : UserControl
     private bool _focusInitialControlOnLoad;
     private bool _focusIndexMaintenanceOnLoad;
     private int _announcedModelProgress = -1;
+    private bool _wasTagAnnouncementDeferred;
 
     public event EventHandler? ManageFoldersRequested;
 
@@ -177,13 +178,17 @@ public sealed partial class SettingsPanel : UserControl
     private void OnManageFolders(object sender, RoutedEventArgs e) =>
         ManageFoldersRequested?.Invoke(this, EventArgs.Empty);
 
-    private void SetLiveStatus(TextBlock target, string status, bool announce = true)
+    private void SetLiveStatus(TextBlock target, string status, bool announce = true, bool announceUnchanged = false)
     {
-        if (target.Text == status) return;
+        var changed = target.Text != status;
+        if (changed)
+        {
+            target.Text = status;
+            target.Visibility = status.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
 
-        target.Text = status;
-        target.Visibility = status.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        if (!announce || status.Length == 0 || ViewModel?.IsOpen != true ||
+        if ((!changed && !announceUnchanged) || !announce ||
+            status.Length == 0 || ViewModel?.IsOpen != true ||
             !AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
             return;
 
@@ -307,7 +312,11 @@ public sealed partial class SettingsPanel : UserControl
                 !ViewModel.IsModelSetupBusy;
             ResetModelDirectoryButton.IsEnabled =
                 !ViewModel.IsModelSetupBusy;
-            SetLiveStatus(AutoTaggingStatusText, ViewModel.AutoTaggingStatus, !ViewModel.IsAutoTaggingRunning);
+            var announceTagStatus = ViewModel.AnnounceAutoTaggingStatus;
+            SetLiveStatus(AutoTaggingStatusText, ViewModel.AutoTaggingStatus,
+                announceTagStatus && !ViewModel.IsAutoTaggingRunning,
+                announceUnchanged: _wasTagAnnouncementDeferred && announceTagStatus);
+            _wasTagAnnouncementDeferred = !announceTagStatus;
             AutoTaggingProgress.Visibility =
                 ViewModel.IsAutoTaggingRunning
                     ? Visibility.Visible

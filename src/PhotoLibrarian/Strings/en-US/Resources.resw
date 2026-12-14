@@ -758,6 +758,27 @@ Backup: {3}
   <data name="WatchedFolderUpdateFailed" xml:space="preserve">
     <value>Could not update library folders: {0}</value>
   </data>
+  <data name="ShellBrowsePreferencesSaveFailed" xml:space="preserve">
+    <value>Could not save Browse preferences.</value>
+  </data>
+  <data name="ShellBrowsePreferencesRestoreFailed" xml:space="preserve">
+    <value>Could not restore Browse preferences.</value>
+  </data>
+  <data name="ShellRecognitionFailed" xml:space="preserve">
+    <value>Background recognition failed: {0}</value>
+  </data>
+  <data name="ShellRecognitionPaused" xml:space="preserve">
+    <value>Recognition paused after {0:N0} photos</value>
+  </data>
+  <data name="ShellRecognitionUpToDate" xml:space="preserve">
+    <value>Faces and tags are up to date</value>
+  </data>
+  <data name="ShellRecognitionCompleted" xml:space="preserve">
+    <value>Recognition complete: {0:N0} faces and {1:N0} tags across {2:N0} photos</value>
+  </data>
+  <data name="ShellRecognitionCompletedWithFailures" xml:space="preserve">
+    <value>Recognition complete: {0:N0} faces and {1:N0} tags across {2:N0} photos ({3:N0} photos failed)</value>
+  </data>
   <data name="FuseViewerLaunch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Photo Fuse</value></data>
   <data name="FuseViewerLaunch.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Replace a face or region from a nearby photo. Click again to save a new copy and exit.</value></data>
   <data name="FuseSaved" xml:space="preserve"><value>Saved Photo Fuse copy: {0}</value></data>

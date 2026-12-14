@@ -160,7 +160,7 @@ public partial class FolderNavigationViewModel : ObservableObject
     private void ReportAddFolderFailure(string resourceKey, Exception exception)
     {
         DebugLog.WriteLine($"AddFolderAsync failed: {exception}");
-        _main.StatusText = ResourceStrings.Format(resourceKey, exception.Message);
+        _main.ReportStatusOutcome(ResourceStrings.Format(resourceKey, exception.Message));
     }
 
     [RelayCommand]
@@ -219,9 +219,9 @@ public partial class FolderNavigationViewModel : ObservableObject
         catch (Exception ex)
         {
             DebugLog.WriteLine($"RemoveWatchedFolderAsync failed: {ex}");
-            _main.StatusText = string.Format(
+            _main.ReportStatusOutcome(string.Format(
                 System.Globalization.CultureInfo.CurrentCulture,
-                Resources.GetString("WatchedFolderUpdateFailed"), ex.Message);
+                Resources.GetString("WatchedFolderUpdateFailed"), ex.Message));
         }
         finally
         {
