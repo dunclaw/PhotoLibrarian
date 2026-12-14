@@ -212,13 +212,20 @@ public partial class App
     private static async Task BringIntoViewAsync(FrameworkElement target, ScrollViewer viewport)
     {
         viewport.UpdateLayout();
-        target.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+        var previous = LayoutBounds(target, viewport);
         var deadline = DateTime.UtcNow.AddSeconds(2);
         do
         {
+            // Expanding a section can invalidate a scroll request made during its first layout.
+            if (!FitsVertically(previous, viewport))
+                target.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0.5 });
             await Task.Delay(25);
             viewport.UpdateLayout();
-        } while (!FitsVertically(LayoutBounds(target, viewport), viewport) && DateTime.UtcNow < deadline);
+            var bounds = LayoutBounds(target, viewport);
+            if (FitsVertically(bounds, viewport) && bounds == previous) return;
+            previous = bounds;
+        } while (DateTime.UtcNow < deadline);
+        throw new TimeoutException($"Localization fixture could not bring {target.Name} into view: {previous}.");
     }
 
     private async Task ResizeLocalizationViewportAsync(Grid viewport, int width)
