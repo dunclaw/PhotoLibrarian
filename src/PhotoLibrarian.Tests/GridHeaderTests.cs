@@ -14,6 +14,7 @@ public sealed class GridHeaderTests
         var grid = XDocument.Load(Path.Combine(assets, "ImageGridView.xaml"));
         var resources = XDocument.Load(Path.Combine(assets, "Resources.resw"));
         var empty = grid.Descendants().Single(element => (string?)element.Attribute(xaml + "Name") == "EmptyState");
+        Assert.Equal("ScrollViewer", empty.Name.LocalName);
         var status = empty.Descendants().Single(element =>
             (string?)element.Attribute("AutomationProperties.AutomationId") == "LibraryGridStatus");
         Assert.Equal("Polite", (string?)status.Attribute("AutomationProperties.LiveSetting"));

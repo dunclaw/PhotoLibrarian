@@ -73,10 +73,11 @@ msbuild src\PhotoLibrarian.Tests\PhotoLibrarian.Tests.csproj /restore /m /p:Plat
 ```
 
 The checks compare English `x:Uid` resource groups in Settings, the photo grid, Manage Library
-Folders, and folder navigation with the compiled app PRI. They catch an orphaned UID, blank
-entries and PRI lookup failures, not every omitted property or untranslated literal. They also
-exercise English fallback using a private resource context and verify that the test-only pseudo
-expansion preserves format arguments, markup and access-key markers.
+Folders, and folder navigation with the compiled app PRI. They catch orphaned UIDs, blank
+entries, PRI lookup failures, and stale names used by the fixture, but not every omitted
+property or hard-coded string. They also exercise `en-US` fallback using a private resource
+context and verify that the test-only pseudo expansion preserves format arguments, markup,
+and access-key markers.
 
 Only on an approved isolated interactive desktop, build and run the existing WinUI test host:
 
@@ -86,26 +87,27 @@ msbuild src\PhotoLibrarian.AccessibilityTests\PhotoLibrarian.AccessibilityTests.
 .\tools\Test-PhotoGridAccessibility.ps1 -Localization -SkipBuild -Configuration Release -Preview
 ```
 
-The automated run mounts the real Settings and empty-library controls without the app shell,
-library, or model services. It compares one XAML header with the English PRI, expands locally
-declared text with no shipping language, and checks selected element bounds in English LTR,
-expanded LTR, and expanded RTL at **640 and 1000 DIPs**. Results go to
-`AppX\accessibility-results.json` under the host output. The preview lets you switch surfaces
-and direction in the same window and scroll Settings; production actions are disabled. Use a
-desktop that can fit the test window at its current scale. Inspect both widths for clipped or
-overlapping labels, especially the model setup links and empty-library guidance. Neither mode
-changes app or Windows language. RTL mirrors the test surface; pseudo text is not an Arabic or
-Hebrew translation. These checks don't cover popup contents, dynamic model states, or Narrator.
+The automated run mounts the production first-use and Settings views with no app shell,
+library, or model services. It checks that the Add and Import labels and accessible names
+match the PRI-backed copy, invokes both buttons, and observes the real Import event. It
+also exercises Recognition's Get latest Model button, synthetic progress/error copy, and
+Advanced model settings' folder and offline-import controls. Add and Get latest Model
+have no view model to start a picker or download. The simulated states do not exercise
+production state transitions, folder indexing, or installation.
 
-After [#345](https://github.com/dunclaw/PhotoLibrarian/issues/345),
-[#342](https://github.com/dunclaw/PhotoLibrarian/issues/342), and
-[#346](https://github.com/dunclaw/PhotoLibrarian/issues/346) land, rerun the resource checks
-and the layout and preview runs on the integrated revision. Point the fixture at any replaced
-controls and add synthetic no-folder, model setup/progress/error, and Settings section samples.
-Check one DIP below and above each
-introduced breakpoint, and manually verify wrap, action visibility, Tab/Shift+Tab focus and
-Narrator read order with synthetic data. The main shell status remains in
-[#344](https://github.com/dunclaw/PhotoLibrarian/issues/344).
+The fixture checks selected element bounds in English LTR, expanded LTR, and expanded RTL
+at **640 and 1000 DIPs**. Results go to `AppX\accessibility-results.json` under the host output.
+Preview switches between first-use and Settings, switches direction in the same window,
+and lets you open disclosures. Actions that can open dialogs or change data are disabled.
+Neither mode changes app or Windows language. RTL mirrors the test surface; pseudo text
+is not an Arabic or Hebrew translation.
+
+On the isolated desktop, run both modes and inspect wrapping, clipping and action visibility
+at both widths, plus both sides of any shell breakpoint when testing integrated workflows.
+Check Tab/Shift+Tab order, focus return, and Narrator speech/live announcements separately
+with disposable synthetic data. The fixture does not verify native pickers, the People or
+selected-photo setup flows, the full library toolbar and shell, or theme and scale combinations.
+The main shell status remains in [#344](https://github.com/dunclaw/PhotoLibrarian/issues/344).
 
 ## Contributing
 

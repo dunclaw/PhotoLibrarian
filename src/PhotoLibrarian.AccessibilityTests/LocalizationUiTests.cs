@@ -3,12 +3,16 @@
 using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using PhotoLibrarian.Services;
 using PhotoLibrarian.Views;
 using Windows.Foundation;
 using Windows.Graphics;
+using LibraryTarget = PhotoLibrarian.AccessibilityTests.LocalizationTargets.Library;
+using SettingsTarget = PhotoLibrarian.AccessibilityTests.LocalizationTargets.Settings;
 
 namespace PhotoLibrarian.AccessibilityTests;
 
@@ -16,6 +20,8 @@ public partial class App
 {
     private async Task RunLocalizationTestsAsync(bool preview)
     {
+        Check(PhotoLibrarian.App.ViewModel is null && PhotoLibrarian.App.MainWindow is null,
+            "Localization uses no production shell or view model");
         var viewport = new Grid
         {
             FlowDirection = FlowDirection.LeftToRight,
@@ -23,112 +29,193 @@ public partial class App
         };
         var host = new Grid();
         viewport.Children.Add(host);
-
-        // Only mount these controls, never the production app, shell or view model.
-        var settings = new SettingsPanel();
-        var library = new ImageGridView();
-        host.Children.Add(settings);
-        host.Children.Add(library);
-        ShowLocalizationSurface(settings, library, showSettings: true);
-        var copyElements = DeclaredElements(settings).Concat(DeclaredElements(library)).ToArray();
-        foreach (var element in copyElements)
-        {
-            if (element is ButtonBase or ComboBox or ToggleSwitch or NumberBox or Slider)
-                ((Control)element).IsEnabled = false;
-        }
-
-        var mapProvider = FindFixturePart<ComboBox>(settings, "MapProviderCombo");
-        var cacheSize = FindFixturePart<TextBlock>(settings, "CacheSizeText");
-        var close = FindFixturePart<ButtonBase>(settings, "CloseSettingsButton");
-        var modelLinks = new[]
-        {
-            FindFixturePart<HyperlinkButton>(settings, "ModelSetupLink"),
-            FindFixturePart<HyperlinkButton>(settings, "ModelSourceLink")
-        };
-        var emptyState = FindFixturePart<Panel>(library, "EmptyState");
-        var emptyCopy = emptyState.Children.OfType<TextBlock>().ToArray();
-
-        string mapHeader = ResourceStrings.Get("MapProviderCombo/Header");
-        string databaseSize = ResourceStrings.Get("IndexMaintenanceDatabaseSize");
-        cacheSize.Text = FormatDatabaseSize(databaseSize);
-
-        if (preview)
-        {
-            ExpandFixture();
-            AddLocalizationPreviewControls(viewport, host, settings, library);
-        }
-
         _window = new Window { Title = "Synthetic localization fixture", Content = viewport };
-        var loaded = new TaskCompletionSource();
-        viewport.Loaded += (_, _) => loaded.TrySetResult();
-        _window.Activate();
-        await loaded.Task.WaitAsync(TimeSpan.FromSeconds(10));
-
-        if (preview)
-        {
-            await ResizeLocalizationViewportAsync(viewport, 1000);
-            return;
-        }
-
-        Check(emptyCopy.Length >= 2 && emptyCopy.All(label => !string.IsNullOrWhiteSpace(label.Text)),
-            "Empty library has visible-copy samples to exercise");
-        Check(!string.IsNullOrWhiteSpace(mapHeader) && Equals(mapProvider.Header, mapHeader),
-            "Settings x:Uid header matches the resource loaded from the production PRI");
-
         var failures = new List<string>();
-        foreach (var (name, flow, pseudo) in new[]
+
+        foreach (bool pseudo in preview ? new[] { true } : new[] { false, true })
         {
-            ("English LTR", FlowDirection.LeftToRight, false),
-            ("Expanded LTR", FlowDirection.LeftToRight, true),
-            ("Expanded RTL", FlowDirection.RightToLeft, true)
-        })
-        {
-            if (pseudo && flow == FlowDirection.LeftToRight)
+            var settings = new SettingsPanel();
+            var library = new ImageGridView();
+            var firstUse = FindFixturePart<Panel>(library, LibraryTarget.FirstUseActions);
+            var empty = FindFixturePart<ScrollViewer>(library, LibraryTarget.EmptyState);
+            var firstUseStatus = FindFixturePart<TextBlock>(library, LibraryTarget.EmptyStateStatus);
+            var add = FindFixturePart<Button>(library, LibraryTarget.AddExistingFolderButton);
+            var import = FindFixturePart<Button>(library, LibraryTarget.FirstUseImportButton);
+            var close = FindFixturePart<Button>(settings, SettingsTarget.CloseSettingsButton);
+            var settingsScroll = FindFixturePart<ScrollViewer>(settings, SettingsTarget.SettingsScrollViewer);
+            var recognition = FindFixturePart<Panel>(settings, SettingsTarget.RecognitionSection);
+            var getLatest = FindFixturePart<Button>(settings, SettingsTarget.DownloadModelAssetsButton);
+            var disclosure = FindFixturePart<TextBlock>(settings, SettingsTarget.TagDownloadDisclosureText);
+            var cancel = FindFixturePart<Button>(settings, SettingsTarget.CancelModelDownloadButton);
+            var progress = FindFixturePart<ProgressBar>(settings, SettingsTarget.ModelDownloadProgressBar);
+            var message = FindFixturePart<TextBlock>(settings, SettingsTarget.ModelDownloadMessageText);
+            var advanced = FindFixturePart<Expander>(settings, SettingsTarget.AdvancedModelSettings);
+            var chooseFolder = FindFixturePart<Button>(settings, SettingsTarget.ChooseModelDirectoryButton);
+            var resetFolder = FindFixturePart<Button>(settings, SettingsTarget.ResetModelDirectoryButton);
+            var importGuidance = FindFixturePart<TextBlock>(settings, SettingsTarget.ModelImportGuidanceText);
+            var importModel = FindFixturePart<Button>(settings, SettingsTarget.ImportModelAssetsButton);
+
+            // Set pseudo text before Loading so production one-time x:Bind names read the expanded labels.
+            foreach (var element in DeclaredElements(settings).Concat(DeclaredElements(library)))
             {
-                ExpandFixture();
-                Check(Equals(mapProvider.Header, PseudoLocalization.Expand(mapHeader)),
-                    "Settings header uses expanded copy from the existing resource");
+                if (pseudo)
+                    ExpandLocalCopy(element);
+                if (element is ButtonBase or ComboBox or ToggleSwitch or NumberBox or Slider)
+                    ((Control)element).IsEnabled = !preview && (element == add || element == import || element == getLatest);
             }
 
-            host.FlowDirection = flow;
-            foreach (int width in new[] { 640, 1000 })
-            {
-                await ResizeLocalizationViewportAsync(viewport, width);
-                ShowLocalizationSurface(settings, library, showSettings: true);
-                viewport.UpdateLayout();
-                var closeBounds = LayoutBounds(close, viewport);
-                bool closeAtEnd = flow == FlowDirection.RightToLeft
-                    ? closeBounds.Right <= width / 2.0
-                    : closeBounds.Left >= width / 2.0;
-                Record(FitsHorizontally(closeBounds, width) && closeAtEnd &&
-                    closeBounds.Top >= 0 && closeBounds.Bottom <= viewport.ActualHeight + 1,
-                    $"{name}, {width} DIPs: Settings Close fits on the trailing side");
-                Record(modelLinks.All(link => FitsHorizontally(LayoutBounds(link, viewport), width)),
-                    $"{name}, {width} DIPs: model setup links stay within the Settings width");
+            ShowCopy(firstUseStatus, FixtureCopy("LibraryGridFirstUse", pseudo));
+            empty.Visibility = firstUse.Visibility = Visibility.Visible;
+            getLatest.Visibility = importModel.Visibility = Visibility.Visible;
+            ShowCopy(disclosure, FixtureCopy("TagModelDownloadDisclosure", pseudo,
+                "Fixture model", "32 MB", @"C:\Fixture\Recognition\Models"));
+            ShowCopy(importGuidance, FixtureCopy("TagModelImportGuidance", pseudo,
+                "fixture.onnx", "fixture-labels.txt"));
 
-                ShowLocalizationSurface(settings, library, showSettings: false);
-                viewport.UpdateLayout();
-                Record(emptyCopy.All(label => FitsHorizontally(LayoutBounds(label, viewport), width) &&
-                    !label.IsTextTrimmed && (!pseudo || label.Text.StartsWith('['))),
-                    $"{name}, {width} DIPs: empty-library prompt fits without ellipsis");
+            host.Children.Clear();
+            host.Children.Add(settings);
+            host.Children.Add(library);
+            ShowLocalizationSurface(settings, library, showSettings: preview);
+            if (!viewport.IsLoaded)
+            {
+                var loaded = new TaskCompletionSource();
+                viewport.Loaded += (_, _) => loaded.TrySetResult();
+                _window.Activate();
+                await loaded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            }
+
+            if (preview)
+            {
+                AddLocalizationPreviewControls(viewport, host, settings, library);
+                await ResizeLocalizationViewportAsync(viewport, 1000);
+                return;
+            }
+
+            foreach (var flow in pseudo
+                ? new[] { FlowDirection.LeftToRight, FlowDirection.RightToLeft }
+                : new[] { FlowDirection.LeftToRight })
+            {
+                host.FlowDirection = flow;
+                string mode = $"{(pseudo ? "Expanded" : "English")} {(flow == FlowDirection.RightToLeft ? "RTL" : "LTR")}";
+                foreach (int width in new[] { 640, 1000 })
+                {
+                    await ResizeLocalizationViewportAsync(viewport, width);
+                    string at = $"{mode}, {width} DIPs";
+                    ShowLocalizationSurface(settings, library, showSettings: false);
+                    viewport.UpdateLayout();
+                    Record(Fits(firstUseStatus, empty) && !firstUseStatus.IsTextTrimmed &&
+                        FitsFirstUseAction(add, empty, FixtureCopy("LibraryGridAddFolder/Text", pseudo)) &&
+                        FitsFirstUseAction(import, empty, FixtureCopy("LibraryGridImport/Text", pseudo)) &&
+                        LayoutBounds(add, empty).Bottom <= LayoutBounds(import, empty).Top + 1,
+                        $"{at}: first-use status, Add and Import fit in order with matching accessible labels");
+                    if (width == 640)
+                        await VerifyFirstUseActionsAsync(library, add, import);
+
+                    ShowLocalizationSurface(settings, library, showSettings: true);
+                    advanced.IsExpanded = false;
+                    viewport.UpdateLayout();
+                    var closeBounds = LayoutBounds(close, viewport);
+                    bool closeAtEnd = flow == FlowDirection.RightToLeft
+                        ? closeBounds.Right <= width / 2.0
+                        : closeBounds.Left >= width / 2.0;
+                    Record(Fits(close, viewport) && closeAtEnd,
+                        $"{at}: Settings Close fits on the trailing side");
+
+                    await BringIntoViewAsync(getLatest, settingsScroll);
+                    Record(recognition.Children.Contains(getLatest) && Fits(getLatest, settingsScroll) &&
+                        FitsHorizontally(disclosure, settingsScroll) && !disclosure.IsTextTrimmed &&
+                        Equals(getLatest.Content, FixtureCopy("GetLatestTagModelButton/Content", pseudo)),
+                        $"{at}: Recognition download and disclosure fit with Advanced closed");
+                    if (width == 640)
+                    {
+                        await InvokeFixtureButtonAsync(getLatest);
+                        _passed.Add($"{at}: Get latest Model accepts Invoke without a model service");
+                    }
+
+                    cancel.Visibility = progress.Visibility = Visibility.Visible;
+                    progress.Value = 37.5;
+                    ShowCopy(message, FixtureCopy("TagModelDownloading", pseudo, "Fixture model", "12 MB", "32 MB"));
+                    await BringIntoViewAsync(message, settingsScroll);
+                    Record(FitsHorizontally(cancel, settingsScroll) && FitsHorizontally(progress, settingsScroll) &&
+                        Fits(message, settingsScroll) && !message.IsTextTrimmed,
+                        $"{at}: setup progress, its message and Cancel fit");
+
+                    cancel.Visibility = progress.Visibility = Visibility.Collapsed;
+                    ShowCopy(message, FixtureCopy("TagModelDownloadFailed", pseudo, "Fixture error"));
+                    await BringIntoViewAsync(message, settingsScroll);
+                    Record(Fits(message, settingsScroll) && !message.IsTextTrimmed,
+                        $"{at}: setup error fits without ellipsis");
+                    ShowCopy(message, "");
+
+                    advanced.IsExpanded = true;
+                    await BringIntoViewAsync(importModel, settingsScroll);
+                    Record(FitsHorizontally(chooseFolder, settingsScroll) && FitsHorizontally(resetFolder, settingsScroll) &&
+                        Fits(importModel, settingsScroll) && FitsHorizontally(importGuidance, settingsScroll) &&
+                        !importGuidance.IsTextTrimmed,
+                        $"{at}: Advanced model folder, reset and offline import fit");
+                }
             }
         }
 
         if (failures.Count > 0)
             throw new InvalidOperationException(string.Join(Environment.NewLine, failures));
 
-        void ExpandFixture()
-        {
-            foreach (var element in copyElements)
-                ExpandLocalCopy(element);
-            cacheSize.Text = FormatDatabaseSize(PseudoLocalization.Expand(databaseSize));
-        }
-
         void Record(bool condition, string description)
         {
             if (condition) _passed.Add(description);
             else failures.Add(description);
         }
+    }
+
+    private async Task VerifyFirstUseActionsAsync(ImageGridView library, Button add, Button import)
+    {
+        var importRequested = new TaskCompletionSource<object?>();
+        RoutedEventHandler onImport = (sender, _) => importRequested.TrySetResult(sender);
+        library.ImportRequested += onImport;
+        try
+        {
+            await InvokeFixtureButtonAsync(add);
+            await InvokeFixtureButtonAsync(import);
+            Check(ReferenceEquals(await importRequested.Task.WaitAsync(TimeSpan.FromSeconds(5)), import),
+                "First-use Add and Import accept Invoke; Import reaches the production event with no shell attached");
+        }
+        finally
+        {
+            library.ImportRequested -= onImport;
+        }
+    }
+
+    private static async Task InvokeFixtureButtonAsync(Button button)
+    {
+        var peer = FrameworkElementAutomationPeer.FromElement(button) ??
+            FrameworkElementAutomationPeer.CreatePeerForElement(button);
+        if (peer?.GetPattern(PatternInterface.Invoke) is not IInvokeProvider invoke)
+            throw new InvalidOperationException($"Localization fixture action {button.Name} has no Invoke pattern.");
+
+        var clicked = new TaskCompletionSource();
+        RoutedEventHandler onClick = (_, _) => clicked.TrySetResult();
+        button.Click += onClick;
+        try
+        {
+            invoke.Invoke();
+            await clicked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            button.Click -= onClick;
+        }
+    }
+
+    private static async Task BringIntoViewAsync(FrameworkElement target, ScrollViewer viewport)
+    {
+        viewport.UpdateLayout();
+        target.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+        var deadline = DateTime.UtcNow.AddSeconds(2);
+        do
+        {
+            await Task.Delay(25);
+            viewport.UpdateLayout();
+        } while (!FitsVertically(LayoutBounds(target, viewport), viewport) && DateTime.UtcNow < deadline);
     }
 
     private async Task ResizeLocalizationViewportAsync(Grid viewport, int width)
@@ -170,8 +257,19 @@ public partial class App
             rtl.IsOn ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
     }
 
-    private static string FormatDatabaseSize(string template) =>
-        string.Format(CultureInfo.CurrentCulture, template, 1234);
+    private static string FixtureCopy(string key, bool pseudo, params object[] values)
+    {
+        string template = ResourceStrings.Get(key);
+        if (pseudo)
+            template = PseudoLocalization.Expand(template);
+        return values.Length == 0 ? template : string.Format(CultureInfo.CurrentCulture, template, values);
+    }
+
+    private static void ShowCopy(TextBlock text, string copy)
+    {
+        text.Text = copy;
+        text.Visibility = copy.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     private static void ShowLocalizationSurface(FrameworkElement settings, FrameworkElement library, bool showSettings)
     {
@@ -179,15 +277,33 @@ public partial class App
         library.Visibility = showSettings ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private static T FindFixturePart<T>(FrameworkElement surface, string name) where T : FrameworkElement =>
-        surface.FindName(name) as T ??
-        throw new InvalidOperationException($"Localization fixture could not find {surface.GetType().Name}.{name}.");
+    private static T FindFixturePart<T>(FrameworkElement surface, Enum target) where T : FrameworkElement =>
+        surface.FindName(target.ToString()) as T ??
+        throw new InvalidOperationException(
+            $"Localization fixture expected {surface.GetType().Name}.{target} to be {typeof(T).Name}.");
 
     private static Rect LayoutBounds(FrameworkElement element, FrameworkElement viewport) =>
         element.TransformToVisual(viewport).TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
 
-    private static bool FitsHorizontally(Rect bounds, int width) =>
-        bounds.Width > 0 && bounds.Height > 0 && bounds.Left >= -1 && bounds.Right <= width + 1;
+    private static bool FitsFirstUseAction(Button button, FrameworkElement viewport, string expectedLabel) =>
+        Fits(button, viewport) && button.Content is TextBlock label &&
+        Fits(label, viewport) && !label.IsTextTrimmed &&
+        label.Text == expectedLabel && AutomationProperties.GetName(button) == expectedLabel;
+
+    private static bool Fits(FrameworkElement element, FrameworkElement viewport)
+    {
+        var bounds = LayoutBounds(element, viewport);
+        return FitsHorizontally(bounds, viewport) && FitsVertically(bounds, viewport);
+    }
+
+    private static bool FitsHorizontally(FrameworkElement element, FrameworkElement viewport) =>
+        FitsHorizontally(LayoutBounds(element, viewport), viewport);
+
+    private static bool FitsHorizontally(Rect bounds, FrameworkElement viewport) =>
+        bounds.Width > 0 && bounds.Height > 0 && bounds.Left >= -1 && bounds.Right <= viewport.ActualWidth + 1;
+
+    private static bool FitsVertically(Rect bounds, FrameworkElement viewport) =>
+        bounds.Height > 0 && bounds.Top >= -1 && bounds.Bottom <= viewport.ActualHeight + 1;
 
     // Walk the declared content, not generated control templates or popup visuals.
     private static IEnumerable<FrameworkElement> DeclaredElements(FrameworkElement element)
@@ -217,6 +333,9 @@ public partial class App
         {
             case TextBlock:
                 ExpandLocal(TextBlock.TextProperty);
+                break;
+            case Expander:
+                ExpandLocal(Expander.HeaderProperty);
                 break;
             case ContentControl:
                 ExpandLocal(ContentControl.ContentProperty);

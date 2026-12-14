@@ -16,7 +16,7 @@ public sealed class ResourceStringsTests
     public void GetReturnsResourceValueAndPreservesMissingKeyException()
     {
         Assert.Equal("Share photos", ResourceStrings.Get("ShareTitle"));
-        Assert.Equal("Map provider", ResourceStrings.Get("MapProviderCombo/Header"));
+        Assert.Equal("Get latest Model", ResourceStrings.Get("GetLatestTagModelButton/Content"));
         Assert.False(string.IsNullOrWhiteSpace(ResourceStrings.Get(
             "GridImportButton/[using:Microsoft.UI.Xaml.Automation]AutomationProperties/Name")));
         Assert.Throws<COMException>(() => ResourceStrings.Get("ResourceStringsMissingKeyForTest"));
@@ -29,9 +29,9 @@ public sealed class ResourceStringsTests
         var context = manager.CreateResourceContext();
         context.QualifierValues["Language"] = "ar-SA";
 
-        var candidate = manager.MainResourceMap.GetValue("Resources/MapProviderCombo/Header", context);
+        var candidate = manager.MainResourceMap.GetValue("Resources/LibraryGridAddFolder/Text", context);
 
-        Assert.Equal("Map provider", candidate.ValueAsString);
+        Assert.Equal("Add existing folder", candidate.ValueAsString);
         Assert.Equal("en-US", candidate.QualifierValues["Language"], ignoreCase: true);
     }
 
@@ -74,6 +74,25 @@ public sealed class ResourceStringsTests
 
         Assert.True(missing.Count == 0,
             $"{fileName} is missing English resources: {string.Join(", ", missing)}");
+    }
+
+    [Fact]
+    public void WinUiLocalizationFixtureTargetsStillExistInProductionXaml()
+    {
+        XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
+        string assets = Path.Combine(AppContext.BaseDirectory, "TestAssets");
+        foreach (var (file, targets) in new[]
+        {
+            ("ImageGridView.xaml", Enum.GetNames<LocalizationTargets.Library>()),
+            ("SettingsPanel.xaml", Enum.GetNames<LocalizationTargets.Settings>())
+        })
+        {
+            var names = XDocument.Load(Path.Combine(assets, file)).Root!.DescendantsAndSelf()
+                .Attributes(xaml + "Name").Select(attribute => attribute.Value)
+                .ToHashSet(StringComparer.Ordinal);
+            var stale = targets.Where(target => !names.Contains(target)).ToArray();
+            Assert.True(stale.Length == 0, $"{file}: update stale localization fixture targets: {string.Join(", ", stale)}");
+        }
     }
 
     [Fact]
