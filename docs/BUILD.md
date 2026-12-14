@@ -63,6 +63,52 @@ references. Acquisition failures and checksum mismatches also stop the build.
 `.\tools\Test-RawDecoderBuildContract.ps1` checks corrupt-source rejection with
 both PowerShell hosts and the build-only native reference contract in CI.
 
+## Localization fixture
+
+From a Visual Studio Developer PowerShell, build and run the focused checks without opening a window:
+
+```powershell
+msbuild src\PhotoLibrarian.Tests\PhotoLibrarian.Tests.csproj /restore /m /p:Platform=x64 /p:Configuration=Release
+& .\src\PhotoLibrarian.Tests\bin\x64\Release\net8.0-windows10.0.22621.0\PhotoLibrarian.Tests.exe -class PhotoLibrarian.Tests.ResourceStringsTests
+```
+
+The checks compare English `x:Uid` resource groups in Settings, the photo grid, Manage Library
+Folders, and folder navigation with the compiled app PRI. They catch orphaned UIDs, blank
+entries, PRI lookup failures, and stale names used by the fixture, but not every omitted
+property or hard-coded string. They also exercise `en-US` fallback using a private resource
+context and verify that the test-only pseudo expansion preserves format arguments, markup,
+and access-key markers.
+
+Only on an approved isolated interactive desktop, build and run the existing WinUI test host:
+
+```powershell
+msbuild src\PhotoLibrarian.AccessibilityTests\PhotoLibrarian.AccessibilityTests.csproj /restore /m /p:Platform=x64 /p:Configuration=Release
+.\tools\Test-PhotoGridAccessibility.ps1 -Localization -SkipBuild -Configuration Release
+.\tools\Test-PhotoGridAccessibility.ps1 -Localization -SkipBuild -Configuration Release -Preview
+```
+
+The automated run mounts the production first-use and Settings views with no app shell,
+library, or model services. It checks that the Add and Import labels and accessible names
+match the PRI-backed copy, invokes both buttons, and observes the real Import event. It
+also exercises Recognition's Get latest Model button, synthetic progress/error copy, and
+Advanced model settings' folder and offline-import controls. Add and Get latest Model
+have no view model to start a picker or download. The simulated states do not exercise
+production state transitions, folder indexing, or installation.
+
+The fixture checks selected element bounds in English LTR, expanded LTR, and expanded RTL
+at **640 and 1000 DIPs**. Results go to `AppX\accessibility-results.json` under the host output.
+Preview switches between first-use and Settings, switches direction in the same window,
+and lets you open disclosures. Actions that can open dialogs or change data are disabled.
+Neither mode changes app or Windows language. RTL mirrors the test surface; pseudo text
+is not an Arabic or Hebrew translation.
+
+On the isolated desktop, run both modes and inspect wrapping, clipping and action visibility
+at both widths, plus both sides of any shell breakpoint when testing integrated workflows.
+Check Tab/Shift+Tab order, focus return, and Narrator speech/live announcements separately
+with disposable synthetic data. The fixture does not verify native pickers, the People or
+selected-photo setup flows, the full library toolbar and shell, or theme and scale combinations.
+The main shell status remains in [#344](https://github.com/dunclaw/PhotoLibrarian/issues/344).
+
 ## Contributing
 
 This is a personal project but PRs are welcome. Please keep changes scoped, run the existing solution build (`msbuild PhotoLibrarian.slnx /restore /m /p:Configuration=Release /p:Platform=x64`), and follow the existing style — small files, clear separation between `Core` services and UI viewmodels.

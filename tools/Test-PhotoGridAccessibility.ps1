@@ -16,10 +16,14 @@ param(
     [switch]$EditorComparison,
     [switch]$EditorClipping,
     [switch]$Recovery,
-    [string]$MotionPhotoValidationPath
+    [string]$MotionPhotoValidationPath,
+    [switch]$Localization
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Localization -and ($Recovery -or $EditorClipping -or $EditorComparison -or $Comparison -or $EditHistory -or $Slideshow -or $ViewerContextMenu -or $MotionPhoto -or $ViewerPreview -or $ViewerFocus -or $Dialogs)) {
+    throw '-Localization cannot be combined with another suite.'
+}
 if ($Recovery -and ($EditorClipping -or $EditorComparison -or $Comparison -or $EditHistory -or $Slideshow -or $ViewerContextMenu -or $MotionPhoto -or $ViewerPreview -or $ViewerFocus -or $Dialogs)) {
     throw '-Recovery cannot be combined with another suite.'
 }
@@ -81,6 +85,9 @@ try {
         }
         $arguments += @('--args', $testArguments)
     }
+    elseif ($Localization) {
+        $arguments += @('--args', $(if ($Preview) { '--localization --preview' } else { '--localization' }))
+    }
     elseif ($Recovery) {
         $arguments += @('--args', $(if ($Preview) { '--recovery --preview' } else { '--recovery' }))
     }
@@ -109,7 +116,7 @@ try {
         $result = Get-Content -LiteralPath $resultPath -Raw | ConvertFrom-Json
         $result.passed | ForEach-Object { Write-Host "PASS: $_" }
         if ($result.failure) { throw $result.failure }
-        $suite = if ($Recovery) { 'edit recovery' } elseif ($ViewerFocus) { 'viewer keyboard focus' } elseif ($EditorClipping) { 'editor clipping' } elseif ($EditorComparison) { 'editor before/after' } elseif ($Comparison) { 'compare and survey' } elseif ($Dialogs) { 'dialog service' } elseif ($Slideshow) { 'slideshow' } elseif ($MotionPhoto) { 'motion-photo lifecycle' } elseif ($ViewerContextMenu) { 'viewer context menu' } elseif ($EditHistory) { 'unified edit history' } else { 'grid and viewer command accessibility' }
+        $suite = if ($Localization) { 'localization layout' } elseif ($Recovery) { 'edit recovery' } elseif ($ViewerFocus) { 'viewer keyboard focus' } elseif ($EditorClipping) { 'editor clipping' } elseif ($EditorComparison) { 'editor before/after' } elseif ($Comparison) { 'compare and survey' } elseif ($Dialogs) { 'dialog service' } elseif ($Slideshow) { 'slideshow' } elseif ($MotionPhoto) { 'motion-photo lifecycle' } elseif ($ViewerContextMenu) { 'viewer context menu' } elseif ($EditHistory) { 'unified edit history' } else { 'grid and viewer command accessibility' }
         Write-Host "Passed $($result.passed.Count) $suite checks."
     }
 }
