@@ -46,7 +46,7 @@
 
             <!-- Center: Image Grid with Viewer Overlay -->
             <Grid Grid.Column="2">
-                <views:ImageGridView x:Name="ImageGridPanel" />
+                <views:ImageGridView x:Name="ImageGridPanel" PrintRequested="OnPrintPhotosClicked" />
                 
                 <!-- Overlay: Image Viewer (only over grid area) -->
                 <views:ImageViewerOverlay x:Name="ViewerOverlay" 
@@ -96,16 +96,8 @@
         <!-- Overlay: Settings Panel -->
         <Border x:Name="SettingsOverlay" Grid.Row="0" Grid.RowSpan="2" Visibility="Collapsed"
                 Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
-            <Border Background="{ThemeResource LayerFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1"
-                    CornerRadius="{ThemeResource OverlayCornerRadius}"
-                    MaxWidth="760"
-                    Margin="24"
-                    VerticalAlignment="Stretch"
-                    HorizontalAlignment="Center">
-                <views:SettingsPanel x:Name="SettingsPanel" />
-            </Border>
+            <views:SettingsPanel x:Name="SettingsPanel"
+                                 ManageFoldersRequested="OnSettingsManageFoldersRequested" />
         </Border>
 
         <Border x:Name="PeopleReviewOverlay"
@@ -183,14 +175,13 @@
                 <FontIcon Glyph="&#xE713;" FontSize="14" />
             </Button>
             <Button x:Name="FaceDetectionButton"
+                    x:Uid="PeopleSuggestionsShortcut"
                     AutomationProperties.AutomationId="FaceDetectionButton"
-                    AutomationProperties.Name="Stop face detection"
                     Grid.Column="2"
                     Margin="0,0,8,0"
                     Padding="8,4"
-                    Command="{x:Bind ViewModel.ToggleFaceDetectionCommand}"
-                    ToolTipService.ToolTip="Stop face detection">
-                <FontIcon x:Name="FaceDetectionIcon" Glyph="&#xE769;" FontSize="14" />
+                    Click="OnPeopleSuggestionsClick">
+                <FontIcon Glyph="&#xE716;" FontSize="14" />
             </Button>
         </Grid>
         <ContentControl x:Name="ComparisonOverlay" Grid.RowSpan="4"

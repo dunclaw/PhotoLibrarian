@@ -7,6 +7,35 @@ namespace PhotoLibrarian.Tests;
 public sealed class GridHeaderTests
 {
     [Fact]
+    public void FirstUseActionsFollowLiveStatusAndExposeTheirLocalizedLabels()
+    {
+        XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var assets = Path.Combine(AppContext.BaseDirectory, "TestAssets");
+        var grid = XDocument.Load(Path.Combine(assets, "ImageGridView.xaml"));
+        var resources = XDocument.Load(Path.Combine(assets, "Resources.resw"));
+        var empty = grid.Descendants().Single(element => (string?)element.Attribute(xaml + "Name") == "EmptyState");
+        var status = empty.Descendants().Single(element =>
+            (string?)element.Attribute("AutomationProperties.AutomationId") == "LibraryGridStatus");
+        Assert.Equal("Polite", (string?)status.Attribute("AutomationProperties.LiveSetting"));
+        var actions = empty.Descendants().Where(element => element.Name.LocalName == "Button").ToArray();
+        Assert.Equal(new[] { "AddExistingFolder", "FirstUseImport", "LibraryGridEmptyAction" },
+            actions.Select(button => (string?)button.Attribute("AutomationProperties.AutomationId")));
+        Assert.All(actions, button =>
+        {
+            var label = Assert.Single(button.Elements());
+            Assert.Equal("Wrap", (string?)label.Attribute("TextWrapping"));
+            Assert.Contains($"{(string?)label.Attribute(xaml + "Name")}.Text",
+                (string)button.Attribute("AutomationProperties.Name")!);
+            if ((string?)label.Attribute(xaml + "Uid") is { } uid)
+            {
+                Assert.Contains(resources.Descendants("data"), resource =>
+                    (string?)resource.Attribute("name") == $"{uid}.Text" &&
+                    !string.IsNullOrWhiteSpace(resource.Element("value")?.Value));
+            }
+        });
+    }
+
+    [Fact]
     public void ColorFilterUsesTheSameLabeledGridLayoutAsFlagFilter()
     {
         XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";

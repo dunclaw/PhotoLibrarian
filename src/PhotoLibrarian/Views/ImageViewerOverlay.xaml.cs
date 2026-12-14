@@ -318,6 +318,7 @@ public sealed partial class ImageViewerOverlay : UserControl
 
         if (ViewModel.IsOpen && ViewModel.IsAnimatedGif && ViewModel.CurrentEntry is { } current)
             StartAnimatedGif(current.FilePath);
+        UpdateVideoFrameAction();
     }
 
     private static readonly TimeSpan FocusGuardInterval = TimeSpan.FromMilliseconds(50);
@@ -402,6 +403,8 @@ public sealed partial class ImageViewerOverlay : UserControl
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(ImageViewerViewModel.IsOpen) or nameof(ImageViewerViewModel.VideoPath))
+            _playback?.Frames.Invalidate();
         var preserveViewer = e.PropertyName == nameof(ImageViewerViewModel.CurrentImage) &&
             ViewModel?.IsEffectImageUpdate == true;
         DispatcherQueue.TryEnqueue(() =>
@@ -469,7 +472,10 @@ public sealed partial class ImageViewerOverlay : UserControl
                     VideoPlayer.Visibility = ViewModel.IsVideo ? Visibility.Visible : Visibility.Collapsed;
                     VideoPlaybackSpeed.Visibility = ViewModel.IsVideo ? Visibility.Visible : Visibility.Collapsed;
                     if (ViewModel.IsVideo)
+                    {
                         StopAnimatedGif();
+                        UpdateVideoFrameAction();
+                    }
                     else
                         StopVideo();
                     break;
@@ -507,7 +513,8 @@ public sealed partial class ImageViewerOverlay : UserControl
 
             var info = new System.IO.FileInfo(path);
             _playback = new PlaybackDiagnostics(path, version, info.Length, info.LastWriteTimeUtc,
-                DateTime.UtcNow, resumePosition, isRetry, isEditPreview, shouldPlay);
+                DateTime.UtcNow, resumePosition, isRetry, isEditPreview, shouldPlay, expectedSourcePath);
+            UpdateVideoFrameAction();
             DebugLog.WriteLine($"Video: opening {path} ({info.Length:N0} bytes, last written " +
                 $"{info.LastWriteTime:HH:mm:ss.fff}){(isRetry ? $", retry resuming at {resumePosition}" : "")}");
 
@@ -521,10 +528,9 @@ public sealed partial class ImageViewerOverlay : UserControl
             }
             playbackSource.Source.OpenOperationCompleted += OnVideoSourceOpenCompleted;
             _videoSource = playbackSource;
+            ObserveMediaPlayer(VideoPlayer.MediaPlayer);
             VideoPlayer.Source = playbackSource.Source;
             ObserveMediaPlayer(VideoPlayer.MediaPlayer);
-            if (_playback is { } playback)
-                _playback = playback with { ExpectedSourcePath = expectedSourcePath };
         }
         catch (Exception ex)
         {
@@ -540,6 +546,7 @@ public sealed partial class ImageViewerOverlay : UserControl
         string? ExpectedSourcePath = null)
     {
         public int FailureReported;
+        public VideoFramePlaybackState Frames { get; } = new();
     }
 
     private PlaybackDiagnostics? _playback;
@@ -552,12 +559,20 @@ public sealed partial class ImageViewerOverlay : UserControl
         {
             previous.MediaOpened -= OnMediaOpened;
             previous.MediaFailed -= OnMediaFailed;
+            previous.MediaEnded -= OnVideoEnded;
+            previous.CommandManager.PositionReceived -= OnVideoSystemSeek;
             previous.PlaybackSession.PlaybackStateChanged -= OnPlaybackStateChanged;
+            previous.PlaybackSession.PositionChanged -= OnVideoPositionChanged;
+            previous.PlaybackSession.SeekCompleted -= OnVideoSeekCompleted;
         }
         _observedPlayer = player;
         player.MediaOpened += OnMediaOpened;
         player.MediaFailed += OnMediaFailed;
+        player.MediaEnded += OnVideoEnded;
+        player.CommandManager.PositionReceived += OnVideoSystemSeek;
         player.PlaybackSession.PlaybackStateChanged += OnPlaybackStateChanged;
+        player.PlaybackSession.PositionChanged += OnVideoPositionChanged;
+        player.PlaybackSession.SeekCompleted += OnVideoSeekCompleted;
     }
 
     private void OnVideoSourceOpenCompleted(Windows.Media.Core.MediaSource sender,
@@ -570,20 +585,25 @@ public sealed partial class ImageViewerOverlay : UserControl
     private void OnMediaOpened(Windows.Media.Playback.MediaPlayer sender, object args)
     {
         var playback = _playback;
-        if (playback is null || playback.Version != _playbackVersion ||
-            !ReferenceEquals(sender.Source, _videoSource?.Source))
+        if (playback is null || playback.Version != _playbackVersion || _videoSource is not { } source ||
+            !ReferenceEquals(sender.Source, source.Source))
             return;
         var session = sender.PlaybackSession;
-        DebugLog.WriteLine($"Video: opened {System.IO.Path.GetFileName(playback?.Path)} " +
+        DebugLog.WriteLine($"Video: opened {System.IO.Path.GetFileName(playback.Path)} " +
             $"{session.NaturalVideoWidth}x{session.NaturalVideoHeight}, duration {session.NaturalDuration}");
         DispatcherQueue.TryEnqueue(() =>
         {
             if (playback.Version == _playbackVersion &&
-                ReferenceEquals(sender.Source, _videoSource?.Source))
+                ReferenceEquals(sender.Source, source.Source))
                 ApplyVideoPlaybackRate(sender);
         });
-        if (playback is { ResumePosition: var resume } && resume > TimeSpan.Zero && resume < session.NaturalDuration)
+        var resume = playback.ResumePosition;
+        if (resume > TimeSpan.Zero && resume < session.NaturalDuration)
+        {
+            ObserveFramePlayback(session, VideoFramePlaybackEvent.SeekStarted);
             session.Position = resume;
+        }
+        ObserveFramePlayback(session, VideoFramePlaybackEvent.Opened);
         if (playback is { ShouldPlay: false })
             sender.Pause();
     }
@@ -615,6 +635,7 @@ public sealed partial class ImageViewerOverlay : UserControl
     private void OnPlaybackStateChanged(Windows.Media.Playback.MediaPlaybackSession sender, object args)
     {
         DebugLog.WriteLine($"Video: {sender.PlaybackState} at {sender.Position}");
+        ObserveFramePlayback(sender, VideoFramePlaybackEvent.StateChanged);
     }
 
     private void OnMediaFailed(Windows.Media.Playback.MediaPlayer sender,
@@ -642,6 +663,7 @@ public sealed partial class ImageViewerOverlay : UserControl
 
         DispatcherQueue.TryEnqueue(async () =>
         {
+            UpdateVideoFrameAction();
             if (playback is null || playback.Version != _playbackVersion) return;
             if (playback.IsRetry || !System.IO.File.Exists(playback.Path))
             {
@@ -667,7 +689,9 @@ public sealed partial class ImageViewerOverlay : UserControl
 
     public void SetVideoEditingMode(bool editing)
     {
+        _playback?.Frames.Invalidate();
         _isVideoEditing = editing;
+        UpdateVideoFrameAction();
         var navigationVisibility = editing || IsCropping || IsStraightening ||
             IsRedEyeRemoving || IsManualFaceTagging ? Visibility.Collapsed : Visibility.Visible;
         PreviousButton.Visibility = navigationVisibility;
@@ -713,9 +737,15 @@ public sealed partial class ImageViewerOverlay : UserControl
         if (_videoSource is { } source) source.Source.OpenOperationCompleted -= OnVideoSourceOpenCompleted;
         _videoSource?.Dispose();
         _videoSource = null;
+        UpdateVideoFrameAction();
     }
 
-    private void OnUnloaded(object sender, RoutedEventArgs e) => StopAnimatedGif();
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        StopAnimatedGif();
+        _playback?.Frames.Invalidate();
+        _frameSave?.Cancellation.Cancel();
+    }
 
     private void StartAnimatedGif(string path)
     {

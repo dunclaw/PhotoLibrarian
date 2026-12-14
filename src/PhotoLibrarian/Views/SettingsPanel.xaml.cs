@@ -1,5 +1,6 @@
 // Copyright (c) Duncan Lawler. All Rights Reserved.
 
+using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
@@ -18,13 +19,17 @@ public sealed partial class SettingsPanel : UserControl
     private SettingsViewModel? ViewModel =>
         App.ViewModel?.Settings;
     private bool _isUpdatingDisplay;
-    private bool _isBenchmarkVisible;
     private bool _focusInitialControlOnLoad;
     private bool _focusIndexMaintenanceOnLoad;
+    private int _announcedModelProgress = -1;
+    private bool _wasTagAnnouncementDeferred;
+
+    public event EventHandler? ManageFoldersRequested;
 
     public SettingsPanel()
     {
         InitializeComponent();
+        AppVersionText.Text = ResourceStrings.Format("SettingsAppVersion", GetAppVersion());
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -62,11 +67,22 @@ public sealed partial class SettingsPanel : UserControl
             return;
         }
 
+        if (ViewModel?.IsOpen != true) return;
+
+        IndexMaintenanceSection.IsExpanded = true;
         DispatcherQueue.TryEnqueue(() =>
         {
             if (ViewModel?.IsOpen != true) return;
+            if (!CheckLibraryIndexButton.IsEnabled)
+            {
+                IndexMaintenanceSection.StartBringIntoView();
+                if (!CancelIndexMaintenanceButton.Focus(FocusState.Keyboard))
+                    CloseSettingsButton.Focus(FocusState.Keyboard);
+                return;
+            }
             CheckLibraryIndexButton.StartBringIntoView();
-            CheckLibraryIndexButton.Focus(FocusState.Programmatic);
+            if (!CheckLibraryIndexButton.Focus(FocusState.Keyboard))
+                CloseSettingsButton.Focus(FocusState.Keyboard);
         });
     }
 
@@ -84,9 +100,31 @@ public sealed partial class SettingsPanel : UserControl
     private void FocusInitialControlIfOpen()
     {
         if (ViewModel?.IsOpen != true) return;
-        if (!MapProviderCombo.Focus(FocusState.Programmatic))
-            CloseSettingsButton.Focus(FocusState.Programmatic);
+        SettingsScrollViewer.ChangeView(null, 0, null, disableAnimation: true);
+        CloseSettingsButton.Focus(FocusState.Keyboard);
     }
+
+    private static string GetAppVersion()
+    {
+        const int errorInsufficientBuffer = 122;
+        const int appModelErrorNoPackage = 15700;
+        uint length = 0;
+        var result = GetCurrentPackageFullName(ref length, IntPtr.Zero);
+        if (result == errorInsufficientBuffer)
+        {
+            var version = Windows.ApplicationModel.Package.Current.Id.Version;
+            return $"{version.Major}.{version.Minor}.{version.Build}.{version.Revision}";
+        }
+
+        if (result != appModelErrorNoPackage)
+            PhotoLibrarian.Diagnostics.DebugLog.WriteLine($"[SETTINGS] Package identity lookup returned {result}.");
+
+        return typeof(App).Assembly.GetName().Version?.ToString() ??
+            ResourceStrings.Get("SettingsVersionUnavailable");
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern int GetCurrentPackageFullName(ref uint packageFullNameLength, IntPtr packageFullName);
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
@@ -109,13 +147,38 @@ public sealed partial class SettingsPanel : UserControl
         try
         {
             ViewModel.SetMapProvider((MapProvider)MapProviderCombo.SelectedIndex);
+            FeedbackService.Instance.Dismiss(MapProviderError);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             PhotoLibrarian.Diagnostics.DebugLog.WriteLine($"[MAP] Could not save preferences: {ex.Message}");
-            App.ViewModel.StatusText = MapStrings.Format("MapProviderSaveFailed", ex.Message);
+            var message = MapStrings.Format("MapProviderSaveFailed", ex.Message);
+            FeedbackService.Instance.Show(MapProviderError, FeedbackSeverity.Error, message);
+            App.ViewModel.StatusText = message;
             UpdateDisplay();
         }
+    }
+
+    private void OnManageFolders(object sender, RoutedEventArgs e) =>
+        ManageFoldersRequested?.Invoke(this, EventArgs.Empty);
+
+    private void SetLiveStatus(TextBlock target, string status, bool announce = true, bool announceUnchanged = false)
+    {
+        var changed = target.Text != status;
+        if (changed)
+        {
+            target.Text = status;
+            target.Visibility = status.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        if ((!changed && !announceUnchanged) || !announce ||
+            status.Length == 0 || ViewModel?.IsOpen != true ||
+            !AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+            return;
+
+        var peer = FrameworkElementAutomationPeer.FromElement(target) ??
+            FrameworkElementAutomationPeer.CreatePeerForElement(target);
+        peer?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     private void UpdateDisplay()
@@ -132,8 +195,7 @@ public sealed partial class SettingsPanel : UserControl
             MapProviderCombo.SelectedIndex = (int)ViewModel.MapProvider;
             var isProfileEditable =
                 !ViewModel.IsBenchmarkRunning &&
-                !ViewModel.IsModelImportRunning &&
-                !ViewModel.IsModelDownloadRunning;
+                !ViewModel.IsModelSetupBusy;
             var calibratedThresholdsVisibility =
                 profile.UsesCalibratedThresholds
                     ? Visibility.Visible
@@ -167,37 +229,32 @@ public sealed partial class SettingsPanel : UserControl
                 ViewModel.IndexMaintenanceProgress;
             IndexMaintenanceDiagnosticsText.Text =
                 ViewModel.IndexMaintenanceDiagnostics;
-            if (IndexMaintenanceStatusText.Text != ViewModel.IndexMaintenanceStatus)
-            {
-                IndexMaintenanceStatusText.Text = ViewModel.IndexMaintenanceStatus;
-                var peer = FrameworkElementAutomationPeer.FromElement(IndexMaintenanceStatusText) ??
-                    FrameworkElementAutomationPeer.CreatePeerForElement(IndexMaintenanceStatusText);
-                peer?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
-            }
+            IndexMaintenanceDiagnosticsText.Visibility = ViewModel.IndexMaintenanceDiagnostics.Length == 0
+                ? Visibility.Collapsed : Visibility.Visible;
+            SetLiveStatus(IndexMaintenanceStatusText, ViewModel.IndexMaintenanceStatus);
             AutoTaggingToggle.IsOn =
                 ViewModel.IsAutoTaggingEnabled;
             AutoTaggingToggle.IsEnabled =
-                ViewModel.IsSelectedProfileApproved;
+                ViewModel.IsAutoTaggingEnabled || ViewModel.CanEnableBackgroundTagging;
             ModelProfileCombo.SelectedItem =
                 ViewModel.Profiles.First(candidate =>
                     candidate.Id == ViewModel.SelectedProfileId);
             ModelProfileCombo.IsEnabled = isProfileEditable;
             ModelPurposeText.Text = ViewModel.ModelPurpose;
-            ModelSizeText.Text =
-                $"Asset size: {ViewModel.ModelDownloadSize}";
             ModelDownloadStatusText.Text =
                 ViewModel.ModelDownloadStatus;
-            ModelDownloadMessageText.Text =
-                ViewModel.ModelDownloadMessage;
+            var progressStep = ViewModel.IsModelDownloadRunning ? (int)ViewModel.ModelDownloadProgress / 10 : -1;
+            var announceModelProgress = progressStep < 0 || _announcedModelProgress != progressStep;
+            _announcedModelProgress = progressStep;
+            SetLiveStatus(ModelDownloadMessageText, ViewModel.ModelDownloadMessage, announceModelProgress);
             ModelDownloadProgressBar.Value =
-                ViewModel.ModelDownloadProgress;
+                ViewModel.IsModelDownloadRunning ? ViewModel.ModelDownloadProgress : 0;
             ModelDownloadProgressBar.Visibility =
-                ViewModel.IsModelDownloadRunning
+                ViewModel.IsModelSetupBusy
                     ? Visibility.Visible
                     : Visibility.Collapsed;
             ModelDownloadProgressBar.IsIndeterminate =
-                ViewModel.IsModelDownloadRunning &&
-                ViewModel.ModelDownloadProgress == 0;
+                ModelDownloadProgressBar.Value == 0;
             QualityStatusText.Text = ViewModel.QualityStatus;
             MaximumTagsNumberBox.Maximum =
                 profile.MaximumSupportedTags;
@@ -216,22 +273,17 @@ public sealed partial class SettingsPanel : UserControl
                 isTinyClip ? Visibility.Visible : Visibility.Collapsed;
             TinyClipOpennessSlider.Value = ViewModel.TinyClipOpenness;
             TinyClipOpennessSlider.IsEnabled = isProfileEditable;
-            ConfidenceNumberBox.Header = isTinyClip
-                ? "Minimum cosine similarity (%)"
-                : "Minimum confidence (%)";
+            ConfidenceNumberBox.Header = ResourceStrings.Get(
+                isTinyClip ? "SettingsMinSimilarity" : "SettingsMinConfidence");
             AutomationProperties.SetName(
                 ConfidenceNumberBox,
-                isTinyClip
-                    ? "Minimum TinyCLIP cosine similarity percentage"
-                    : "Minimum confidence percentage");
+                ResourceStrings.Get(isTinyClip ? "SettingsMinSimilarityName" : "SettingsMinConfidenceName"));
             TinyClipLimitationsText.Visibility =
                 isTinyClip
                     ? Visibility.Visible
                     : Visibility.Collapsed;
-            TaggingBehaviorHelpText.Text =
-                profile.UsesFixedThresholds
-                    ? "Changing the maximum tag count clears trust. Review and trust the profile again to enable automatic tagging."
-                    : "Changing either value clears trust. Review and trust the profile again to enable automatic tagging.";
+            TaggingBehaviorHelpText.Text = ResourceStrings.Get(
+                profile.UsesFixedThresholds ? "SettingsFixedTaggingHelp" : "SettingsTaggingHelp");
             CalibratedThresholdsText.Visibility =
                 calibratedThresholdsVisibility;
             BenchmarkScoreHelpText.Visibility = calibratedThresholdsVisibility;
@@ -241,13 +293,14 @@ public sealed partial class SettingsPanel : UserControl
                 binaryTagMaskVisibility;
             ModelDirectoryText.Text = ViewModel.ModelDirectory;
             ChooseModelDirectoryButton.IsEnabled =
-                !ViewModel.IsModelDownloadRunning &&
-                !ViewModel.IsModelImportRunning;
+                !ViewModel.IsModelSetupBusy;
             ResetModelDirectoryButton.IsEnabled =
-                !ViewModel.IsModelDownloadRunning &&
-                !ViewModel.IsModelImportRunning;
-            AutoTaggingStatusText.Text =
-                ViewModel.AutoTaggingStatus;
+                !ViewModel.IsModelSetupBusy;
+            var announceTagStatus = ViewModel.AnnounceAutoTaggingStatus;
+            SetLiveStatus(AutoTaggingStatusText, ViewModel.AutoTaggingStatus,
+                announceTagStatus && !ViewModel.IsAutoTaggingRunning,
+                announceUnchanged: _wasTagAnnouncementDeferred && announceTagStatus);
+            _wasTagAnnouncementDeferred = !announceTagStatus;
             AutoTaggingProgress.Visibility =
                 ViewModel.IsAutoTaggingRunning
                     ? Visibility.Visible
@@ -264,8 +317,7 @@ public sealed partial class SettingsPanel : UserControl
 
             RunBenchmarkButton.IsEnabled =
                 !ViewModel.IsBenchmarkRunning &&
-                !ViewModel.IsModelImportRunning &&
-                !ViewModel.IsModelDownloadRunning;
+                !ViewModel.IsModelSetupBusy;
             BenchmarkProgressRing.IsActive =
                 ViewModel.IsBenchmarkRunning;
             BenchmarkProgressRing.Visibility =
@@ -274,88 +326,45 @@ public sealed partial class SettingsPanel : UserControl
                     : Visibility.Collapsed;
             BenchmarkFolderText.Text =
                 ViewModel.BenchmarkFolder;
-            BenchmarkSummaryText.Text =
-                ViewModel.BenchmarkSummary;
-            ApproveProfileButton.IsEnabled =
-                !ViewModel.IsBenchmarkRunning &&
-                !ViewModel.IsModelImportRunning &&
-                !ViewModel.IsModelDownloadRunning &&
-                (ViewModel.ModelDownloadStatus.StartsWith(
-                     "Imported", StringComparison.Ordinal) ||
-                 ViewModel.ModelDownloadStatus.StartsWith(
-                     "Downloaded", StringComparison.Ordinal));
-            var requiresImport = profile.RequiresLocalImport;
-            var supportsLocalImport = requiresImport ||
-                profile.ManifestUri is not null;
-            var supportsDownload = profile.ManifestUri is not null ||
-                profile.ModelAsset.DownloadUri is not null &&
-                profile.LabelsAsset.DownloadUri is not null;
-            DownloadModelAssetsButton.Visibility = supportsDownload
-                ? Visibility.Visible
-                : Visibility.Collapsed;
-            DownloadModelAssetsButton.IsEnabled =
-                supportsDownload &&
-                !ViewModel.IsModelDownloadRunning &&
-                !ViewModel.IsModelImportRunning &&
-                !ViewModel.IsBenchmarkRunning &&
-                !ViewModel.IsAutoTaggingRunning;
+            SetLiveStatus(BenchmarkSummaryText, ViewModel.BenchmarkSummary);
+            ApproveProfileButton.IsEnabled = ViewModel.CanTrustSelectedProfile;
+            var supportsLocalImport = ViewModel.SupportsModelImport;
+            var hostedVisibility = ViewModel.SupportsHostedModelDownload ? Visibility.Visible : Visibility.Collapsed;
+            TagDownloadDisclosureText.Visibility = hostedVisibility;
+            TagDownloadDisclosureText.Text = ViewModel.ModelDownloadDisclosure;
+            VerifyModelAssetsButton.IsEnabled = ViewModel.CanPrepareModel &&
+                ViewModel.ModelAssetsOnDisk == AutoTagDownloadState.Downloaded;
+            DownloadModelAssetsButton.Visibility = hostedVisibility;
+            DownloadModelAssetsButton.IsEnabled = ViewModel.CanPrepareModel;
+            var legacyVisibility = ViewModel.SupportsLegacyModelDownload ? Visibility.Visible : Visibility.Collapsed;
+            LegacyModelDownloadDisclosureText.Visibility = legacyVisibility;
+            LegacyModelDownloadDisclosureText.Text = ViewModel.ModelDownloadDisclosure;
+            DownloadLegacyModelButton.Visibility = legacyVisibility;
+            DownloadLegacyModelButton.IsEnabled = ViewModel.CanPrepareModel;
             CancelModelDownloadButton.Visibility =
-                ViewModel.IsModelDownloadRunning
+                ViewModel.IsModelSetupBusy
                     ? Visibility.Visible
                     : Visibility.Collapsed;
             ImportModelAssetsButton.Visibility =
                 supportsLocalImport
                     ? Visibility.Visible
                     : Visibility.Collapsed;
-            ImportModelAssetsButton.Content =
-                $"Import {profile.DisplayName} assets";
             ImportModelAssetsButton.IsEnabled =
-                supportsLocalImport &&
-                !ViewModel.IsModelImportRunning &&
-                !ViewModel.IsBenchmarkRunning &&
-                !ViewModel.IsModelDownloadRunning &&
-                !ViewModel.IsAutoTaggingRunning;
-            ModelImportProgressRing.IsActive =
-                ViewModel.IsModelImportRunning;
-            ModelImportProgressRing.Visibility =
-                ViewModel.IsModelImportRunning
-                    ? Visibility.Visible
-                    : Visibility.Collapsed;
-            ModelImportInfoBar.Visibility =
-                supportsLocalImport
-                    ? Visibility.Visible
-                    : Visibility.Collapsed;
-            ModelImportInfoBar.IsOpen = supportsLocalImport;
-            ModelImportInfoBar.Title = supportsDownload
-                ? $"Download or import — {profile.DisplayName}"
-                : $"Local assets — {profile.DisplayName}";
-            ModelImportInfoBar.Message =
-                ViewModel.ModelImportMessage;
-            ModelImportInfoBar.Severity =
-                ViewModel.ModelImportHasError
-                    ? InfoBarSeverity.Error
-                    : InfoBarSeverity.Informational;
-            ModelSetupLink.NavigateUri =
-                AutoTagModelCatalog.ModelSetupInstructionsUri;
+                supportsLocalImport && ViewModel.CanPrepareModel;
+            ModelImportGuidanceText.Visibility = ImportModelAssetsButton.Visibility;
+            ModelImportGuidanceText.Text = ViewModel.ModelImportMessage;
             ModelSourceLink.NavigateUri =
                 AutoTagModelCatalog.SourceUriFor(profile.Id);
             DeleteSelectedModelButton.IsEnabled =
-                !ViewModel.IsAutoTaggingRunning &&
-                !ViewModel.IsBenchmarkRunning &&
-                !ViewModel.IsModelImportRunning &&
-                !ViewModel.IsModelDownloadRunning;
+                ViewModel.CanPrepareModel;
             DeleteAllModelsButton.IsEnabled =
-                !ViewModel.IsAutoTaggingRunning &&
-                !ViewModel.IsBenchmarkRunning &&
-                !ViewModel.IsModelImportRunning &&
-                !ViewModel.IsModelDownloadRunning;
+                ViewModel.CanPrepareModel;
             RemoveAutoTagsButton.IsEnabled =
                 ViewModel.CanStartIndexMaintenance &&
                 !ViewModel.IsBenchmarkRunning &&
-                !ViewModel.IsModelImportRunning &&
-                !ViewModel.IsModelDownloadRunning;
+                !ViewModel.IsModelSetupBusy;
             HierarchyCleanupButton.IsEnabled = ViewModel.CanStartIndexMaintenance;
-            HierarchyCleanupStatusText.Text = ViewModel.HierarchyTagCleanupStatus;
+            SetLiveStatus(HierarchyCleanupStatusText, ViewModel.HierarchyTagCleanupStatus);
             var hierarchyCleanupVisibility = ViewModel.IsHierarchyTagCleanupRunning
                 ? Visibility.Visible
                 : Visibility.Collapsed;
@@ -479,7 +488,7 @@ public sealed partial class SettingsPanel : UserControl
         if (!_isUpdatingDisplay &&
             ViewModel is not null &&
             !ViewModel.IsBenchmarkRunning &&
-            !ViewModel.IsModelImportRunning &&
+            !ViewModel.IsModelSetupBusy &&
             !double.IsNaN(args.NewValue))
         {
             ViewModel.MaximumTags = (int)args.NewValue;
@@ -493,7 +502,7 @@ public sealed partial class SettingsPanel : UserControl
         if (!_isUpdatingDisplay &&
             ViewModel is not null &&
             !ViewModel.IsBenchmarkRunning &&
-            !ViewModel.IsModelImportRunning &&
+            !ViewModel.IsModelSetupBusy &&
             !ViewModel.SelectedProfile.UsesFixedThresholds &&
             !double.IsNaN(args.NewValue))
         {
@@ -508,7 +517,7 @@ public sealed partial class SettingsPanel : UserControl
         if (!_isUpdatingDisplay &&
             ViewModel is not null &&
             !ViewModel.IsBenchmarkRunning &&
-            !ViewModel.IsModelImportRunning)
+            !ViewModel.IsModelSetupBusy)
         {
             ViewModel.TinyClipOpenness = args.NewValue;
         }
@@ -518,11 +527,12 @@ public sealed partial class SettingsPanel : UserControl
         KeyboardAccelerator sender,
         KeyboardAcceleratorInvokedEventArgs args)
     {
-        _isBenchmarkVisible = !_isBenchmarkVisible;
-        BenchmarkSection.Visibility = _isBenchmarkVisible
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-        BenchmarkDivider.Visibility = BenchmarkSection.Visibility;
+        if (ViewModel?.IsOpen != true) return;
+
+        BenchmarkSection.IsExpanded = !BenchmarkSection.IsExpanded;
+        BenchmarkSection.StartBringIntoView();
+        if (BenchmarkSection.IsExpanded)
+            RunBenchmarkButton.Focus(FocusState.Keyboard);
         args.Handled = true;
     }
 
@@ -562,15 +572,27 @@ public sealed partial class SettingsPanel : UserControl
     {
         if (ViewModel is not null)
         {
-            await ViewModel.DownloadSelectedModelAssetsAsync();
+            await ViewModel.GetLatestModelAsync();
         }
+    }
+
+    private async void OnDownloadLegacyModel(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is { } viewModel)
+            await viewModel.DownloadLegacyModelAssetsAsync();
     }
 
     private void OnCancelModelDownload(
         object sender,
         RoutedEventArgs e)
     {
-        ViewModel?.CancelModelDownload();
+        ViewModel?.CancelModelSetup();
+    }
+
+    private async void OnVerifyModelAssets(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is { } viewModel)
+            await viewModel.VerifySelectedModelAssetsAsync();
     }
 
     private async void OnDeleteSelectedModel(
@@ -579,9 +601,9 @@ public sealed partial class SettingsPanel : UserControl
     {
         if (ViewModel is null ||
             !await ConfirmAsync(
-                "Delete selected model?",
-                "The selected profile's managed model and vocabulary files will be deleted. Imported source files are not changed.",
-                "Delete"))
+                ResourceStrings.Get("SettingsDeleteModelTitle"),
+                ResourceStrings.Get("SettingsDeleteModelMessage"),
+                ResourceStrings.Get("SettingsDeleteModelPrimary")))
         {
             return;
         }
@@ -609,9 +631,9 @@ public sealed partial class SettingsPanel : UserControl
     {
         if (ViewModel is null ||
             !await ConfirmAsync(
-                "Remove all automatic tags?",
-                "Automatic tagging will be turned off and every generated Auto tag will be removed from the library. Manual, imported, and metadata tags will not be changed.",
-                "Remove automatic tags"))
+                ResourceStrings.Get("SettingsRemoveAutoTagsTitle"),
+                ResourceStrings.Get("SettingsRemoveAutoTagsMessage"),
+                ResourceStrings.Get("SettingsRemoveAutoTagsPrimary")))
         {
             return;
         }
@@ -625,9 +647,9 @@ public sealed partial class SettingsPanel : UserControl
     {
         if (ViewModel is null ||
             !await ConfirmAsync(
-                "Delete all model downloads?",
-                "All automatic-tagging model assets in the current model location will be deleted. Imported source files, other files, and previous model locations are not changed.",
-                "Delete all"))
+                ResourceStrings.Get("SettingsDeleteAllModelsTitle"),
+                ResourceStrings.Get("SettingsDeleteAllModelsMessage"),
+                ResourceStrings.Get("SettingsDeleteAllModelsPrimary")))
         {
             return;
         }
@@ -656,11 +678,12 @@ public sealed partial class SettingsPanel : UserControl
         }
     }
 
-    private void OnApproveProfile(
+    private async void OnApproveProfile(
         object sender,
         RoutedEventArgs e)
     {
-        ViewModel?.ApproveSelectedProfile();
+        if (ViewModel is { } viewModel)
+            await viewModel.ApproveSelectedProfileAsync();
     }
 
     private async Task<bool> ConfirmAsync(
@@ -669,7 +692,7 @@ public sealed partial class SettingsPanel : UserControl
         string primaryButtonText)
     {
         var result = await DialogService.Instance.ConfirmDestructiveAsync(
-            this, title, message, primaryButtonText, "Cancel");
+            this, title, message, primaryButtonText, ResourceStrings.Get("SettingsCancelConfirmation"));
         return result == ContentDialogResult.Primary;
     }
 }

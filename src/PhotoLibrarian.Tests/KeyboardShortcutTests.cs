@@ -103,6 +103,44 @@ public sealed class KeyboardShortcutTests
     }
 
     [Fact]
+    public void GridPrintButtonAndShortcutUseTheSameGuardAndSelectionRoute()
+    {
+        var assets = Path.Combine(AppContext.BaseDirectory, "TestAssets");
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var grid = XDocument.Load(Path.Combine(assets, "ImageGridView.xaml"));
+        var print = Assert.Single(grid.Descendants(), element => (string?)element.Attribute("Click") == "OnPrintClick");
+        Assert.Equal("GridPrintButton", (string?)print.Attribute("AutomationProperties.AutomationId"));
+        Assert.Equal("GridPrintButton", (string?)print.Attribute(x + "Uid"));
+        var resources = XDocument.Load(Path.Combine(assets, "Resources.resw"));
+        Assert.Contains(resources.Root!.Elements("data"), element =>
+            (string?)element.Attribute("name") ==
+                "GridPrintButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" &&
+            !string.IsNullOrWhiteSpace(element.Element("value")?.Value));
+
+        var gridSource = File.ReadAllText(Path.Combine(assets, "ImageGridView.xaml.cs"));
+        Assert.Contains("PrintRequested?.Invoke(sender, e)", gridSource);
+        var window = XDocument.Load(Path.Combine(assets, "MainWindow.xaml"));
+        Assert.Contains(window.Descendants(), element =>
+            (string?)element.Attribute(x + "Name") == "ImageGridPanel" &&
+            (string?)element.Attribute("PrintRequested") == "OnPrintPhotosClicked");
+
+        var source = File.ReadAllText(Path.Combine(assets, "MainWindow.xaml.cs"));
+        var click = source[source.IndexOf("private async void OnPrintPhotosClicked", StringComparison.Ordinal)..
+            source.IndexOf("private async void OnPrintPhotosInvoked", StringComparison.Ordinal)];
+        var shortcut = source[source.IndexOf("private async void OnPrintPhotosInvoked", StringComparison.Ordinal)..
+            source.IndexOf("private bool CanPrintPhotos", StringComparison.Ordinal)];
+        foreach (var handler in new[] { click, shortcut })
+        {
+            Assert.Contains("CanPrintPhotos()", handler);
+            Assert.Contains("await PrintSelectedPhotosAsync()", handler);
+        }
+
+        var selection = source[source.IndexOf("private IReadOnlyList<Core.Models.ImageEntry> GetPhotosForPrinting", StringComparison.Ordinal)..
+            source.IndexOf("private async Task ShowPrintErrorAsync", StringComparison.Ordinal)];
+        Assert.Matches(@"(?s)grid\.SelectedImages\.Count > 0.*ImageViewer\.CurrentEntry.*grid\.SelectedImage is.*OrderSelection\(\s*grid\.DisplayedEntries", selection);
+    }
+
+    [Fact]
     public void PreviewRouterGuardsInputAndModalContextsBeforePhotoActions()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "TestAssets", "MainWindow.xaml.cs");

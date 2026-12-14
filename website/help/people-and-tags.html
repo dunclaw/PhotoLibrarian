@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f4ed">
+  <meta name="description" content="Name people, review suggested content tags, and set up optional local tagging in PhotoLibrarian.">
+  <title>People and suggested tags — PhotoLibrarian Help</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  <header class="site-header">
+    <a class="brand" href="../index.html" aria-label="PhotoLibrarian home">
+      <span class="brand-mark" aria-hidden="true">P</span>
+      <span>PhotoLibrarian</span>
+    </a>
+    <nav class="header-nav" aria-label="Main navigation">
+      <a class="header-link" href="../index.html">Product</a>
+      <a class="header-link" href="index.html">Help</a>
+      <a class="header-link" href="../privacy.html">Privacy</a>
+    </nav>
+  </header>
+
+  <main class="help-main" id="main-content" tabindex="-1">
+    <div class="help-heading">
+      <h1>People and suggested tags</h1>
+      <p>People tags name someone in a photo. Descriptive tags describe what's in it. You can add both by hand without a model or internet connection.</p>
+    </div>
+    <article class="help-content">
+      <nav class="help-outline" aria-label="On this page">
+        <p><strong>On this page</strong></p>
+        <ul>
+          <li><a href="#people">Name people and review matches</a></li>
+          <li><a href="#suggested-tags">Review suggested content tags</a></li>
+          <li><a href="#offline-setup">Set up a model or work offline</a></li>
+        </ul>
+      </nav>
+      <section>
+        <h2 id="people">Name people and review matches</h2>
+        <p>Open a photo, choose <strong>Add people tags</strong> in the information pane, and draw a box around a face. Choose an existing person or enter a name, then choose <strong>Save</strong>. Find named photos under <strong>Browse &gt; People</strong>.</p>
+        <p>To check suggested matches, use <strong>Review people suggestions</strong> in the grid toolbar. It works with the photos currently displayed. Select matches and choose <strong>Confirm</strong>, <strong>Not this person</strong>, or <strong>Tag as...</strong> as appropriate. A suggested face match can be wrong.</p>
+      </section>
+      <section>
+        <h2 id="suggested-tags">Review suggested content tags</h2>
+        <p>With a compatible, approved content-tagging model installed, select one or more photos and choose <strong>Suggest</strong> beside <strong>Descriptive tags</strong> in the information pane. Nothing from that review is saved until you choose <strong>Add suggestions</strong>. This adds the displayed suggestions together; close the review without adding them if you would rather enter your own tags.</p>
+        <p>That review is separate from background tagging. Background tagging is off by default; when enabled it can write model-generated tags under <strong>Auto</strong> while the app is idle.</p>
+      </section>
+      <section>
+        <h2 id="offline-setup">Set up a model or work offline</h2>
+        <ol>
+          <li>In <strong>Settings &gt; Automatic content tags</strong>, pick a <strong>Model profile</strong>.</li>
+          <li>In <strong>Model storage</strong>, choose <strong>Download and verify model</strong> if available and online. If you already have the exact compatible files on a local drive, use <strong>Import model assets</strong> and select their folder. PhotoLibrarian verifies the files and copies them without changing the source.</li>
+          <li>Review the profile before choosing <strong>Trust and enable selected profile</strong>. This also turns on background tagging. If you only want on-demand suggestions, turn <strong>Automatically tag photos</strong> off afterward.</li>
+        </ol>
+        <p>Face scanning uses separate models, which the app may need to fetch the first time it scans. Model processing runs on your PC, not on a server. If models are missing and you are offline, you can still add people and <a href="find-and-organize.html#organize">descriptive tags by hand</a>.</p>
+        <p>For maintainers: <a href="https://github.com/dunclaw/PhotoLibrarian/blob/master/MODEL-ASSETS.md#preparing-and-publishing-a-release">developer model preparation and release documentation</a>. These steps are not needed to tag photos.</p>
+      </section>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <a class="brand footer-brand" href="../index.html"><span class="brand-mark" aria-hidden="true">P</span><span>PhotoLibrarian</span></a>
+    <nav class="footer-nav" aria-label="Footer navigation">
+      <a class="footer-link" href="index.html">Help home</a>
+      <a class="footer-link" href="../privacy.html">Privacy policy</a>
+    </nav>
+  </footer>
+</body>
+</html>

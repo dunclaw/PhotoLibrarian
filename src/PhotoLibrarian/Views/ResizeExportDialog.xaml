@@ -2,9 +2,7 @@
     x:Class="PhotoLibrarian.Views.ResizeExportDialog"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="Resize and export"
-    PrimaryButtonText="Export"
-    CloseButtonText="Cancel"
+    x:Uid="ResizeExportCopiesDialog"
     DefaultButton="Primary"
     PrimaryButtonClick="OnExportClick">
     <ContentDialog.Resources>
@@ -40,13 +38,10 @@
                 <Button AutomationProperties.AutomationId="ExportBrowseFolder"
                         Content="Browse..." Click="OnBrowseClick" />
             </StackPanel>
-            <CheckBox x:Name="StripMetadataBox"
-                      AutomationProperties.AutomationId="ExportStripMetadata"
-                      Content="Strip metadata from exported copies" />
-            <TextBlock Text="Exports JPEG copies without enlarging images. Transparency becomes white; only the first frame is exported. Originals and existing files are never overwritten."
-                       TextWrapping="Wrap" />
-            <TextBlock Text="Unless stripped, copies retain embedded captions, tags, ratings, capture date, author, copyright and camera name. Other metadata (including GPS and face regions) and sidecars are not copied."
-                       TextWrapping="Wrap" />
+            <CheckBox x:Name="StripMetadataBox" x:Uid="ResizeExportStripMetadata"
+                      AutomationProperties.AutomationId="ExportStripMetadata" />
+            <TextBlock x:Uid="ResizeExportOutcome" TextWrapping="Wrap" />
+            <TextBlock x:Uid="ResizeExportPrivacy" TextWrapping="Wrap" />
             <InfoBar x:Name="ErrorBar" Severity="Error" IsClosable="False" />
         </StackPanel>
     </ScrollViewer>

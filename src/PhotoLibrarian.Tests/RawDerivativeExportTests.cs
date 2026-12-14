@@ -98,11 +98,13 @@ public sealed class RawDerivativeExportTests : IDisposable
         var export = editor.Descendants().Single(element => (string?)element.Attribute(xaml + "Name") == "ExportRawBtn");
         Assert.Equal("OnExportRaw", (string?)export.Attribute("Click"));
         Assert.Equal("EditorExportRawDerivative", (string?)export.Attribute("AutomationProperties.AutomationId"));
-        Assert.Contains("separate", (string?)export.Attribute("AutomationProperties.Name"));
+        Assert.Equal("EditorExportRawCopy", (string?)export.Attribute(xaml + "Uid"));
+        Assert.Contains("copy", ResourceStrings.Get("EditorExportRawCopy/Content"));
         Assert.Contains(editor.Descendants(), element => (string?)element.Attribute(xaml + "Name") == "CancelRawExportBtn");
         Assert.Contains(editor.Descendants(), element => (string?)element.Attribute("Click") == "OnSave");
         var dialog = XDocument.Load(Path.Combine(AppContext.BaseDirectory, "TestAssets", "RawDerivativeExportDialog.xaml"));
-        Assert.Equal("Export SDR derivative", (string?)dialog.Root!.Attribute("Title"));
+        Assert.Equal("RawExportCopyDialog", (string?)dialog.Root!.Attribute(xaml + "Uid"));
+        Assert.Equal("Export developed copy", ResourceStrings.Get("RawExportCopyDialog/Title"));
         foreach (var name in new[] { "FormatBox", "FolderBox" })
         {
             var control = dialog.Descendants().Single(element => (string?)element.Attribute(xaml + "Name") == name);

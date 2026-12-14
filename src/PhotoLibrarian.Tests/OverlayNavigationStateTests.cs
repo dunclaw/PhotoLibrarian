@@ -57,9 +57,8 @@ public sealed class OverlayNavigationStateTests
             (string?)element.Attribute(x + "Name") == "SettingsOverlay");
         Assert.Equal("0", (string?)settings.Attribute("Grid.Row"));
         Assert.Equal("2", (string?)settings.Attribute("Grid.RowSpan"));
-        var settingsCard = settings.Descendants()
-            .FirstOrDefault(element => element.Name.LocalName == "Border");
-        Assert.Equal("760", (string?)settingsCard?.Attribute("MaxWidth"));
+        var settingsPanel = Assert.Single(settings.Elements());
+        Assert.Equal("SettingsPanel", settingsPanel.Name.LocalName);
 
         foreach (var name in new[] { "PeopleReviewOverlay", "DuplicateReviewOverlay" })
         {
@@ -85,12 +84,14 @@ public sealed class OverlayNavigationStateTests
         var duplicates = XDocument.Load(Path.Combine(assets, "DuplicateReviewView.xaml"));
         var hostCode = File.ReadAllText(Path.Combine(assets, "MainWindow.xaml.cs"));
 
-        AssertNamedElement(settings, x, "MapProviderCombo");
+        Assert.Equal("Cycle", (string?)settings.Root?.Attribute("TabFocusNavigation"));
+        AssertNamedElement(settings, x, "CloseSettingsButton");
         AssertNamedElement(people, x, "ModeSelector");
         AssertNamedElement(duplicates, x, "ScanButton");
         AssertNamedElement(mainWindow, x, "PeopleReviewPanel");
         AssertNamedElement(mainWindow, x, "DuplicateReviewPanel");
         Assert.Contains("SettingsPanel.FocusInitialControl()", hostCode);
+        Assert.Contains("case OverlaySurface.Settings when IsWithin(GetFocusedElement(), SettingsPanel):", hostCode);
         Assert.Contains("PeopleReviewPanel.FocusInitialControl()", hostCode);
         Assert.Contains("DuplicateReviewPanel.FocusInitialControl()", hostCode);
     }

@@ -161,10 +161,16 @@ public partial class AutoTagReviewViewModel : ObservableObject
     public void SetAfterApplyCallback(Func<Task> afterApplyAsync) =>
         _afterApplyAsync = afterApplyAsync;
 
-    public async Task OpenForImagesAsync(IReadOnlyList<ImageEntry> selectedImages)
+    public Task OpenForImagesAsync(IReadOnlyList<ImageEntry> selectedImages) =>
+        OpenForImagesAsync(selectedImages, _settingsProvider(), isTrial: false);
+
+    internal async Task<AutoTagAssetAvailability?> OpenForImagesAsync(
+        IReadOnlyList<ImageEntry> selectedImages,
+        AutoTaggingSettings settings,
+        bool isTrial)
     {
         if (IsOpen || IsBusy || IsApplying)
-            return;
+            return null;
 
         var images = selectedImages
             .Where(image => image.MediaType == MediaType.Image)
@@ -173,7 +179,7 @@ public partial class AutoTagReviewViewModel : ObservableObject
         if (images.Length == 0)
         {
             StatusMessage = AutoTagReviewStrings.Get("AutoTagReviewNoSelection");
-            return;
+            return null;
         }
 
         _reviewImageIds = images.Select(image => image.Id).Order().ToArray();
@@ -182,10 +188,10 @@ public partial class AutoTagReviewViewModel : ObservableObject
         _generationCancellation = new CancellationTokenSource();
         try
         {
-            var settings = _settingsProvider();
             _scanVersion = settings.GetScanVersion();
             Photos.Clear();
             ErrorMessage = "";
+            StatusMessage = ResourceStrings.Get("TagModelVerifying");
             ProgressValue = 0;
             ProgressMaximum = Math.Max(1, images.Length);
 
@@ -200,16 +206,20 @@ public partial class AutoTagReviewViewModel : ObservableObject
             var progress = new Progress<SelectedPhotoAutoTagReviewProgress>(
                 UpdateProgress);
             _generationTask = Task.Run(
-                () => _processor.GenerateAsync(
-                    images,
-                    settings,
-                    progress,
-                    token),
+                () => isTrial
+                    ? _processor.GenerateTrialAsync(images, settings, progress, token)
+                    : _processor.GenerateAsync(images, settings, progress, token),
                 token);
             var result = await _generationTask;
 
             if (!IsOpen)
-                return;
+                return null;
+
+            if (result.Assets != AutoTagAssetAvailability.Ready)
+            {
+                Close();
+                return result.Assets;
+            }
 
             foreach (var item in result.Items)
                 Photos.Add(new AutoTagReviewPhotoViewModel(item));
@@ -250,6 +260,8 @@ public partial class AutoTagReviewViewModel : ObservableObject
                 ResumeRecognition();
             NotifyCanApplyChanged();
         }
+
+        return null;
     }
 
     [RelayCommand]

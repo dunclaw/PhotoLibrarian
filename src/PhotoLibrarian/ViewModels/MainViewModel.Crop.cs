@@ -32,7 +32,7 @@ public partial class MainViewModel
             if (result.CopyPath is not { } copyPath)
                 throw new InvalidOperationException("The crop did not produce a copy.");
             await IndexCroppedCopyAsync(copyPath);
-            StatusText = "Created a cropped copy. Undo does not delete exported copies.";
+            StatusText = ResourceStrings.Get("ViewerCroppedCopyCreated");
             return;
         }
 

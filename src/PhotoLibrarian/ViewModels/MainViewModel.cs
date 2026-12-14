@@ -20,6 +20,7 @@ public partial class MainViewModel : ObservableObject
     private readonly FolderScannerService _scanner;
     private readonly MetadataReaderService _metadataReader;
     private readonly LibraryIndexingService _indexingService;
+    private readonly LibraryIndexMaintenanceService _indexMaintenanceService;
     private readonly WatchedFolderChangeService _watchedChanges;
     private CancellationTokenSource? _hierarchyCleanupCancellation;
     private bool _libraryFoldersChanging;
@@ -29,16 +30,20 @@ public partial class MainViewModel : ObservableObject
     private readonly FaceReviewService _faceReviewService;
     private readonly UserActivityGate _activityGate;
     private CancellationTokenSource? _indexingCts;
+    private Task? _indexingTask;
     private CancellationTokenSource? _recognitionCts;
     private Task? _recognitionTask;
     private readonly object _recognitionLock = new();
-    private bool _faceDetectionEnabled = true;
+    private bool _faceDetectionPaused;
+    private bool FaceDetectionRequested => !_faceDetectionPaused && PeopleSuggestions?.CanScan == true;
     private bool _autoTaggingEnabled;
     private bool _recognitionRescanRequested;
     private bool _duplicateScanActive;
     private bool _autoTagReviewActive;
     private bool _photoFuseRecognitionPaused;
     private int _lastAutoTagTreeRefresh;
+    private string? _requestedBackgroundTagVersion;
+    private int _backgroundTagSettingsRevision;
     private volatile bool _isShuttingDown;
 
     public FolderNavigationViewModel FolderNav { get; }
@@ -53,6 +58,7 @@ public partial class MainViewModel : ObservableObject
     public ImageEditorViewModel ImageEditor { get; }
     public MetadataPanelViewModel MetadataPanel { get; }
     public PeopleReviewViewModel PeopleReview { get; }
+    internal PeopleSuggestionsViewModel? PeopleSuggestions { get; }
     public DuplicateReviewViewModel DuplicateReview { get; }
     public AutoTagReviewViewModel AutoTagReview { get; }
     public SettingsViewModel Settings { get; }
@@ -131,7 +137,8 @@ public partial class MainViewModel : ObservableObject
         SelectedPhotoAutoTagReviewProcessor selectedPhotoAutoTagReviewProcessor,
         UserActivityGate activityGate,
         Services.GridLayoutSettingsStore? gridLayoutSettingsStore = null,
-        FaceLibraryProcessor? photoFuseFaces = null)
+        FaceLibraryProcessor? photoFuseFaces = null,
+        FaceModelProvider? faceModelSetup = null)
     {
         _db = db;
         _imageRepo = imageRepo;
@@ -140,6 +147,10 @@ public partial class MainViewModel : ObservableObject
         _scanner = scanner;
         _metadataReader = metadataReader;
         _indexingService = indexingService;
+        _indexMaintenanceService = new LibraryIndexMaintenanceService(
+            db,
+            imageRepo,
+            indexingService);
         _watchedChanges = new WatchedFolderChangeService(scanner, indexingService, imageRepo);
         _watchedChanges.LibraryChanged += OnWatchedLibraryChanged;
         _watchedChanges.SyncFailed += OnWatchedSyncFailed;
@@ -191,15 +202,18 @@ public partial class MainViewModel : ObservableObject
         MetadataPanel = new MetadataPanelViewModel();
         MetadataPanel.Initialize(imageRepo, tagRepo, faceRepo, this, backupService);
         PeopleReview = new PeopleReviewViewModel(faceReviewService);
+        if (faceModelSetup is not null)
+        {
+            PeopleSuggestions = new PeopleSuggestionsViewModel(faceModelSetup,
+                AppDataPaths.SettingsFile("people-suggestions.json"));
+            PeopleSuggestions.ScanPreferenceChanged += OnPeopleScanPreferenceChanged;
+        }
         Settings = new SettingsViewModel(
             db,
             autoTaggingSettingsStore,
             autoTagModelManager,
             autoTagBenchmarkProcessor,
-            new LibraryIndexMaintenanceService(
-                db,
-                imageRepo,
-                indexingService));
+            _indexMaintenanceService);
         AutoTagReview = new AutoTagReviewViewModel(
             selectedPhotoAutoTagReviewProcessor,
             tagRepo,
@@ -215,6 +229,8 @@ public partial class MainViewModel : ObservableObject
         AutoTagReview.StatusUpdated += status => StatusText = status;
         _autoTaggingEnabled =
             Settings.CurrentAutoTaggingSettings.CanRun;
+        if (_autoTaggingEnabled)
+            _requestedBackgroundTagVersion = Settings.CurrentAutoTaggingSettings.GetScanVersion();
         PhotoOps = new Services.PhotoOperationsService(imageRepo, backupService);
         DuplicateReview = new DuplicateReviewViewModel(
             new DuplicateDetectionService(imageRepo, watchedOnly: true),
@@ -225,6 +241,7 @@ public partial class MainViewModel : ObservableObject
         _indexingService.Progress += OnIndexingProgress;
         _recognitionPipeline.Progress += OnRecognitionProgress;
         Settings.AutoTaggingSettingsChanged += OnAutoTaggingSettingsChanged;
+        Settings.ModelAssetsPrepared += StartBackgroundAutoTagging;
         ImageViewer.CurrentEntryChanged += OnViewerEntryChanged;
         ImageGrid.ResultsChanged += OnGridResultsChanged;
         ImageEditor.EditsApplied += OnEditsApplied;
@@ -298,6 +315,7 @@ public partial class MainViewModel : ObservableObject
     {
         await _db.InitializeAsync();
         await FolderNav.LoadWatchedFoldersAsync();
+        await RunStartupMissingPruneAsync();
         await FlagNav.LoadAsync();
         await ColorLabelNav.LoadAsync();
         await NotTaggedNav.LoadAsync();
@@ -305,12 +323,110 @@ public partial class MainViewModel : ObservableObject
         // Don't load images on startup - wait for user to select a folder
         // This prevents showing all 535 indexed images in random order
         TotalImages = await _imageRepo.GetCountAsync(watchedOnly: true);
-        StatusText = TotalImages > 0 ? "Select a folder to view photos" : "Add folders to get started";
+        StatusText = TotalImages > 0 ? "Select a folder to view photos" : "";
 
         // Start background indexing to populate metadata (tags, dates)
         StartBackgroundIndexing();
         StartBackgroundFaceDetection();
         StartBackgroundAutoTagging();
+    }
+
+    private async Task RunStartupMissingPruneAsync()
+    {
+        if (_isShuttingDown || FolderNav.RootFolders.Count == 0)
+            return;
+
+        var pruneTask = Task.Run(async () =>
+        {
+            try
+            {
+                return await _indexMaintenanceService.PruneConfirmedMissingAsync();
+            }
+            catch (Exception ex)
+            {
+                DebugLog.WriteLine($"Startup missing-file prune failed: {ex.Message}");
+                return 0;
+            }
+        });
+
+        var completed = await Task.WhenAny(pruneTask, Task.Delay(TimeSpan.FromMilliseconds(1500)));
+        if (ReferenceEquals(completed, pruneTask))
+        {
+            var removed = await pruneTask;
+            if (removed > 0)
+                DebugLog.WriteLine($"Startup prune removed {removed} deleted file(s) from index.");
+            return;
+        }
+
+        // Slow storage (e.g. NAS): let startup continue and refresh once pruning finishes.
+        _ = pruneTask.ContinueWith(task =>
+        {
+            if (task.IsCompletedSuccessfully && task.Result > 0 && !_isShuttingDown)
+            {
+                DebugLog.WriteLine($"Deferred startup prune removed {task.Result} deleted file(s) from index.");
+                App.MainWindow?.DispatcherQueue.TryEnqueue(async () =>
+                {
+                    if (!_isShuttingDown)
+                        await RefreshAfterIndexAsync();
+                });
+            }
+        }, TaskScheduler.Default);
+    }
+
+    private readonly object _pruneLock = new();
+    private Task<int>? _activePruneTask;
+
+    public Task<int> PruneConfirmedMissingAsync(CancellationToken cancellationToken = default)
+    {
+        Task<int> task;
+        lock (_pruneLock)
+        {
+            if (_activePruneTask is { IsCompleted: false } existing)
+            {
+                task = existing;
+            }
+            else
+            {
+                task = _indexMaintenanceService.PruneConfirmedMissingAsync();
+                _activePruneTask = task;
+                _ = task.ContinueWith(completed =>
+                {
+                    lock (_pruneLock)
+                    {
+                        if (ReferenceEquals(_activePruneTask, completed))
+                            _activePruneTask = null;
+                    }
+                }, TaskScheduler.Default);
+            }
+        }
+        return cancellationToken.CanBeCanceled ? task.WaitAsync(cancellationToken) : task;
+    }
+
+    internal void TriggerMissingCleanupInBackground()
+    {
+        if (_isShuttingDown || FolderNav.RootFolders.Count == 0)
+            return;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var removed = await PruneConfirmedMissingAsync();
+                if (removed > 0 && !_isShuttingDown)
+                {
+                    DebugLog.WriteLine($"Background cleanup removed {removed} deleted file(s) from index.");
+                    App.MainWindow?.DispatcherQueue.TryEnqueue(async () =>
+                    {
+                        if (!_isShuttingDown)
+                            await RefreshAfterIndexAsync();
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLog.WriteLine($"Background missing-file cleanup failed: {ex.Message}");
+            }
+        });
     }
 
     public async Task EnsureImportDestinationWatchedAsync(string destinationPath)
@@ -527,6 +643,13 @@ public partial class MainViewModel : ObservableObject
         _indexingCts = null;
     }
 
+    public void DeferBackgroundIndexing()
+    {
+        if (_isShuttingDown || _libraryFoldersChanging || FolderNav.RootFolders.Count == 0)
+            return;
+        StartBackgroundIndexing(TimeSpan.FromSeconds(3));
+    }
+
     public void PauseRecognitionProcessing()
     {
         DebugLog.WriteLine("MainViewModel: Pausing background recognition");
@@ -556,7 +679,7 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        if (!_faceDetectionEnabled && !_autoTaggingEnabled)
+        if (!FaceDetectionRequested && !_autoTaggingEnabled)
         {
             return;
         }
@@ -576,9 +699,11 @@ public partial class MainViewModel : ObservableObject
             _recognitionRescanRequested = false;
 
             var request = new RecognitionRequest(
-                _faceDetectionEnabled,
+                FaceDetectionRequested,
                 _autoTaggingEnabled ? Settings.CurrentAutoTaggingSettings : null);
 
+            if (request.IsFaceDetectionEnabled)
+                PeopleSuggestions?.SetScanState(PeopleScanState.Waiting);
             IsRecognitionRunning = true;
             _recognitionTask = Task.Run(
                 () => RunRecognitionAsync(request, cancellationToken),
@@ -593,9 +718,14 @@ public partial class MainViewModel : ObservableObject
         try
         {
             var watchedFolders = await new WatchedFolderRepository(_db).GetAllAsync();
-            await _recognitionPipeline.ProcessLibraryAsync(
+            var result = await _recognitionPipeline.ProcessLibraryAsync(
                 request with { WatchedFolders = watchedFolders },
                 cancellationToken);
+            if (request.IsFaceDetectionEnabled)
+            {
+                App.MainWindow?.DispatcherQueue.TryEnqueue(async () =>
+                    await UpdatePeopleScanOutcomeAsync(result.FaceOutcome, cancellationToken));
+            }
         }
         catch (OperationCanceledException)
             when (cancellationToken.IsCancellationRequested)
@@ -607,10 +737,13 @@ public partial class MainViewModel : ObservableObject
             {
                 if (_isShuttingDown) return;
 
+                if (request.IsFaceDetectionEnabled && IsCurrentPeopleScan(cancellationToken))
+                    PeopleSuggestions?.SetScanState(PeopleScanState.Failed);
                 ReportStatusOutcome(ResourceStrings.Format("ShellRecognitionFailed", exception.Message));
                 Settings.SetAutoTaggingProgress(
                     $"Failed: {exception.Message}",
-                    false);
+                    false,
+                    announceStatus: false);
             });
         }
         finally
@@ -640,22 +773,42 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    public void StartBackgroundIndexing()
+    public void StartBackgroundIndexing(TimeSpan? initialDelay = null)
     {
-        if (FolderNav.RootFolders.Count == 0) return;
+        if (_isShuttingDown || _libraryFoldersChanging || FolderNav.RootFolders.Count == 0) return;
 
         _indexingCts?.Cancel();
         _indexingCts = new CancellationTokenSource();
         var ct = _indexingCts.Token;
         var folders = FolderNav.RootFolders.ToList();
+        var delay = initialDelay ?? TimeSpan.FromSeconds(2);
 
-        _ = Task.Run(async () =>
+        _indexingTask = Task.Run(async () =>
         {
             // Wait a bit before starting to let UI settle
-            await Task.Delay(2000, ct);
+            await Task.Delay(delay, ct);
             
             DebugLog.WriteLine($"StartBackgroundIndexing: Starting scan of {folders.Count} folders");
             var libraryChanged = false;
+
+            try
+            {
+                var pruned = await _indexMaintenanceService.PruneConfirmedMissingAsync(ct);
+                if (pruned > 0)
+                {
+                    DebugLog.WriteLine($"StartBackgroundIndexing: Pruned {pruned} deleted file(s) from index");
+                    libraryChanged = true;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                DebugLog.WriteLine("  Indexing canceled during missing-file prune");
+                return;
+            }
+            catch (Exception ex)
+            {
+                DebugLog.WriteLine($"  ERROR pruning missing files: {ex.Message}");
+            }
 
             foreach (var folder in folders)
             {
@@ -694,22 +847,47 @@ public partial class MainViewModel : ObservableObject
         }, ct);
     }
 
-    [RelayCommand]
-    private void ToggleFaceDetection()
-    {
-        if (IsFaceDetectionRunning)
-        {
-            StopBackgroundFaceDetection();
-            return;
-        }
+    private bool IsCurrentPeopleScan(CancellationToken token) =>
+        !_isShuttingDown && !token.IsCancellationRequested && _recognitionCts?.Token == token;
 
-        _faceDetectionEnabled = true;
-        StartBackgroundFaceDetection();
+    private async Task UpdatePeopleScanOutcomeAsync(FaceScanOutcome outcome, CancellationToken token)
+    {
+        if (!IsCurrentPeopleScan(token) || PeopleSuggestions is not { IsEnabled: true } setup)
+            return;
+
+        switch (outcome)
+        {
+            case FaceScanOutcome.ModelsUnavailable:
+                setup.SetScanState(PeopleScanState.ModelsUnavailable);
+                await setup.CheckModelsAsync();
+                break;
+            case FaceScanOutcome.Failed:
+                setup.SetScanState(PeopleScanState.Failed);
+                break;
+            case FaceScanOutcome.Complete:
+                try
+                {
+                    if (PeopleReview.IsOpen)
+                        await PeopleReview.RefreshAsync(token);
+                    if (IsCurrentPeopleScan(token) && FaceDetectionRequested)
+                        setup.SetScanState(PeopleScanState.Complete);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                }
+                catch (Exception exception)
+                {
+                    DebugLog.WriteLine($"People suggestions could not be refreshed: {exception}");
+                    if (IsCurrentPeopleScan(token))
+                        setup.SetScanState(PeopleScanState.Failed);
+                }
+                break;
+        }
     }
 
     public void StartBackgroundFaceDetection()
     {
-        if (_isShuttingDown || _duplicateScanActive || !_faceDetectionEnabled || TotalImages == 0)
+        if (_isShuttingDown || _duplicateScanActive || !FaceDetectionRequested || TotalImages == 0)
         {
             return;
         }
@@ -717,17 +895,11 @@ public partial class MainViewModel : ObservableObject
         StartRecognitionProcessing();
     }
 
-    private void StopBackgroundFaceDetection()
-    {
-        _faceDetectionEnabled = false;
-        StatusText = "Stopping face detection…";
-        RestartRecognitionAfterStageChange();
-    }
-
     public async Task<bool> PauseFaceDetectionAsync()
     {
-        var shouldResume = _faceDetectionEnabled;
-        _faceDetectionEnabled = false;
+        var shouldResume = FaceDetectionRequested;
+        if (shouldResume)
+            _faceDetectionPaused = true;
         await StopRecognitionAsync();
         return shouldResume;
     }
@@ -751,7 +923,7 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        _faceDetectionEnabled = true;
+        _faceDetectionPaused = false;
         StartBackgroundFaceDetection();
     }
 
@@ -781,6 +953,8 @@ public partial class MainViewModel : ObservableObject
         }
 
         SetRecognitionStage(RecognitionStage.None, false);
+        if (PeopleSuggestions is { ScanState: PeopleScanState.Scanning } setup)
+            setup.SetScanState(PeopleScanState.Waiting);
     }
 
     public async Task PauseRecognitionForFolderChangeAsync()
@@ -804,23 +978,20 @@ public partial class MainViewModel : ObservableObject
     private void ResumeRecognitionAfterAutoTagReview()
     {
         _autoTagReviewActive = false;
-        if (!_isShuttingDown && (_faceDetectionEnabled || _autoTaggingEnabled))
+        if (!_isShuttingDown && (FaceDetectionRequested || _autoTaggingEnabled))
         {
             StartRecognitionProcessing();
         }
     }
 
     /// <summary>
-    /// Applies an enable/disable change to the running job by restarting it
-    /// with the new stage set.
+    /// Cancel an active face pass on opt-out without leaving descriptive tagging stopped.
     /// </summary>
-    private async void RestartRecognitionAfterStageChange()
+    private async void OnPeopleScanPreferenceChanged()
     {
-        await StopRecognitionAsync();
-        if (!_isShuttingDown && (_faceDetectionEnabled || _autoTaggingEnabled))
-        {
-            StartRecognitionProcessing();
-        }
+        if (PeopleSuggestions?.IsEnabled == false)
+            await StopRecognitionAsync();
+        StartRecognitionProcessing();
     }
 
     public void NotifyUserActivity()
@@ -842,11 +1013,20 @@ public partial class MainViewModel : ObservableObject
         object? sender,
         AutoTaggingSettingsChangedEventArgs e)
     {
+        var requestedVersion = e.Settings.CanRun ? e.Settings.GetScanVersion() : null;
+        if (requestedVersion == _requestedBackgroundTagVersion)
+            return;
+
+        _requestedBackgroundTagVersion = requestedVersion;
+        var revision = ++_backgroundTagSettingsRevision;
         _autoTaggingEnabled = false;
         await StopRecognitionAsync();
 
+        if (revision != _backgroundTagSettingsRevision)
+            return;
+
         _autoTaggingEnabled = e.Settings.CanRun;
-        if (_autoTaggingEnabled || _faceDetectionEnabled)
+        if (_autoTaggingEnabled || FaceDetectionRequested)
         {
             StartRecognitionProcessing();
         }
@@ -854,7 +1034,7 @@ public partial class MainViewModel : ObservableObject
         if (!_autoTaggingEnabled)
         {
             Settings.SetAutoTaggingProgress(
-                "Automatic tagging is off",
+                ResourceStrings.Get("TagBackgroundOff"),
                 false);
         }
     }
@@ -1033,6 +1213,42 @@ public partial class MainViewModel : ObservableObject
             isRunning && stage == RecognitionStage.AutoTagging;
     }
 
+    private string? GetTagPausedStatus(RecognitionProgressEventArgs e) =>
+        _autoTaggingEnabled && e.TagAssets != AutoTagAssetAvailability.Ready
+            ? ResourceStrings.Format("TagBackgroundAssetsUnavailable",
+                SettingsViewModel.DescribeModelAssets(e.TagAssets))
+            : null;
+
+    internal void ApplyRecognitionCompletion(RecognitionProgressEventArgs e)
+    {
+        var faceProblem = e.FaceOutcome switch
+        {
+            FaceScanOutcome.ModelsUnavailable => ResourceStrings.Get("PeopleBackgroundModelsUnavailable"),
+            FaceScanOutcome.Failed => ResourceStrings.Get("PeopleBackgroundScanFailed"),
+            _ => null
+        };
+        var tagProblem = GetTagPausedStatus(e);
+        var footerProblem = faceProblem ?? tagProblem;
+        if (footerProblem is not null)
+            ReportStatusOutcome(footerProblem);
+        else if (e.Total == 0)
+            StatusText = ResourceStrings.Get("ShellRecognitionUpToDate");
+        else
+            ReportStatusOutcome(e.Failed == 0
+                ? ResourceStrings.Format("ShellRecognitionCompleted", e.FacesFound, e.TagsAdded, e.Processed)
+                : ResourceStrings.Format("ShellRecognitionCompletedWithFailures",
+                    e.FacesFound, e.TagsAdded, e.Processed, e.Failed));
+
+        var tagStatus = !_autoTaggingEnabled
+            ? ResourceStrings.Get("TagBackgroundOff")
+            : tagProblem ?? ResourceStrings.Format("TagBackgroundPassFinished", e.TagsAdded);
+        // Settings can announce a distinct tagging outcome when the footer is reporting a face problem.
+        Settings.SetAutoTaggingProgress(
+            tagStatus, false, e.Processed, e.Total,
+            announceStatus: _autoTaggingEnabled && faceProblem is not null &&
+                (tagProblem is not null || e.Total > 0));
+    }
+
     /// <summary>
     /// Single status surface for the unified job: reports the active stage and
     /// the combined progress of the one background pass.
@@ -1048,6 +1264,8 @@ public partial class MainViewModel : ObservableObject
             if (_isShuttingDown) return;
 
             SetRecognitionStage(e.Stage, e.IsRunning);
+            if (e.IsRunning && e.IncludesFaceWork && FaceDetectionRequested)
+                PeopleSuggestions?.SetScanState(PeopleScanState.Scanning);
 
             if (e.IsPreparing)
             {
@@ -1070,30 +1288,14 @@ public partial class MainViewModel : ObservableObject
                     pausedStatus,
                     false,
                     e.Processed,
-                    e.Total);
+                    e.Total,
+                    announceStatus: false);
                 return;
             }
 
             if (e.IsComplete)
             {
-                var completeStatus = e.Total == 0
-                    ? ResourceStrings.Get("ShellRecognitionUpToDate")
-                    : ResourceStrings.Format(
-                        "ShellRecognitionCompleted", e.FacesFound, e.TagsAdded, e.Processed);
-                // Automatic rescans with no work should not interrupt browsing.
-                if (e.Total == 0)
-                    StatusText = completeStatus;
-                else
-                    ReportStatusOutcome(e.Failed == 0
-                        ? completeStatus
-                        : ResourceStrings.Format(
-                            "ShellRecognitionCompletedWithFailures",
-                            e.FacesFound, e.TagsAdded, e.Processed, e.Failed));
-                Settings.SetAutoTaggingProgress(
-                    _autoTaggingEnabled ? completeStatus : "Automatic tagging is off",
-                    false,
-                    e.Processed,
-                    e.Total);
+                ApplyRecognitionCompletion(e);
                 await RefreshTagsTreeAsync();
                 _lastAutoTagTreeRefresh = 0;
                 return;
@@ -1115,7 +1317,13 @@ public partial class MainViewModel : ObservableObject
                     $"{stageLabel}… {e.Processed:N0}/{e.Total:N0} photos, {e.FacesFound:N0} faces, {e.TagsAdded:N0} tags";
             }
 
-            if (_autoTaggingEnabled)
+            if (GetTagPausedStatus(e) is { } tagPausedStatus)
+            {
+                if (e.Processed == 0)
+                    StatusText = tagPausedStatus;
+                Settings.SetAutoTaggingProgress(tagPausedStatus, false, announceStatus: false);
+            }
+            else if (_autoTaggingEnabled)
             {
                 Settings.SetAutoTaggingProgress(
                     $"Recognizing photos… {e.Processed:N0}/{e.Total:N0} ({e.TagsAdded:N0} tag suggestions)",
@@ -1331,7 +1539,7 @@ public partial class MainViewModel : ObservableObject
         StatusText = $"Original is read-only; saved cropped copy as {Path.GetFileName(path)}";
     }
 
-    public async Task IndexRawDerivativeAsync(string path)
+    internal async Task IndexDerivativeAsync(string path)
     {
         await _indexingService.IndexFileAsync(path);
         if (await _imageRepo.GetByPathAsync(path) is null)
@@ -1427,7 +1635,7 @@ public partial class MainViewModel : ObservableObject
             viewerEntries.Add(copyEntry);
         }
         ImageViewer.OpenImage(copyEntry, viewerEntries);
-        StatusText = $"Created copy {copyEntry.FileName}; edits will not change the original";
+        StatusText = ResourceStrings.Format("ViewerCopyCreated", copyEntry.FileName);
     }
 
     public async Task RefreshAfterIndexAsync()
@@ -1472,8 +1680,26 @@ public partial class MainViewModel : ObservableObject
         await _watchedChanges.DisposeAsync();
         _scanner.WatcherError -= OnWatcherError;
         _indexingCts?.Cancel();
+        if (_indexingTask is { } indexingTask)
+        {
+            try { await indexingTask; }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { DebugLog.WriteLine($"Indexing shutdown warning: {ex.Message}"); }
+        }
+        Task<int>? activePrune;
+        lock (_pruneLock)
+            activePrune = _activePruneTask;
+        if (activePrune is not null)
+        {
+            try { await activePrune; }
+            catch (Exception ex) { DebugLog.WriteLine($"Prune shutdown warning: {ex.Message}"); }
+        }
         _indexingCts?.Dispose();
-        _faceDetectionEnabled = false;
+        if (PeopleSuggestions is { } setup)
+        {
+            setup.ScanPreferenceChanged -= OnPeopleScanPreferenceChanged;
+            setup.CancelTransfer();
+        }
         _autoTaggingEnabled = false;
         await StopRecognitionAsync();
         lock (_recognitionLock)
@@ -1484,6 +1710,7 @@ public partial class MainViewModel : ObservableObject
 
         _recognitionPipeline.Progress -= OnRecognitionProgress;
         Settings.AutoTaggingSettingsChanged -= OnAutoTaggingSettingsChanged;
+        Settings.ModelAssetsPrepared -= StartBackgroundAutoTagging;
         _faceResources.Dispose();
         EditHistory.Clear();
         _scanner.Dispose();

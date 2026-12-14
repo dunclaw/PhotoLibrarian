@@ -57,10 +57,13 @@ public sealed class AutoTagBenchmarkProcessor
             .ToArray();
 
         var stopwatch = Stopwatch.StartNew();
-        await _modelProvider.EnsureModelAsync(
+        var availability = await _modelProvider.VerifyProfileAssetsAsync(
             settings.ProfileId,
             settings.ModelDirectory,
             cancellationToken);
+        if (availability != AutoTagAssetAvailability.Ready)
+            return new AutoTagBenchmarkResult(stopwatch.Elapsed, 0, 0, []) { Assets = availability };
+
         _autoTagger.LoadModel(
             settings.ProfileId,
             settings.ModelDirectory);
@@ -116,7 +119,10 @@ public sealed record AutoTagBenchmarkResult(
     TimeSpan Elapsed,
     int Processed,
     int Failed,
-    IReadOnlyList<AutoTagBenchmarkExample> Examples);
+    IReadOnlyList<AutoTagBenchmarkExample> Examples)
+{
+    public AutoTagAssetAvailability Assets { get; init; } = AutoTagAssetAvailability.Ready;
+}
 
 public sealed record AutoTagBenchmarkExample(
     string FileName,

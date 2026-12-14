@@ -54,6 +54,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
@@ -155,7 +156,29 @@
                              Text="Excluded faces" />
         </SelectorBar>
 
-        <Grid Grid.Row="2" ColumnSpacing="16">
+        <InfoBar x:Name="PeopleSuggestionsNotice"
+                 x:Uid="PeopleSuggestionsNotice"
+                 Grid.Row="2"
+                 IsClosable="False">
+            <InfoBar.Content>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <ProgressRing x:Name="PeopleModelProgress" Width="20" Height="20"
+                                  AutomationProperties.LiveSetting="Polite" />
+                    <Button x:Name="PeopleSuggestionsAction"
+                            AutomationProperties.AutomationId="PeopleSuggestionsAction"
+                            Click="OnPeopleSuggestionsAction" />
+                    <Button x:Name="PeopleModelImport"
+                            x:Uid="PeopleModelImport"
+                            AutomationProperties.AutomationId="PeopleModelImport"
+                            Click="OnPeopleModelImport" />
+                    <Button x:Name="PeopleSuggestionsOff"
+                            AutomationProperties.AutomationId="PeopleSuggestionsOff"
+                            Click="OnPeopleSuggestionsOff" />
+                </StackPanel>
+            </InfoBar.Content>
+        </InfoBar>
+
+        <Grid Grid.Row="3" ColumnSpacing="16">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="320" />
                 <ColumnDefinition Width="*" />
@@ -206,7 +229,7 @@
                                 VerticalAlignment="Center"
                                 Spacing="8">
                         <FontIcon Glyph="&#xE77B;" FontSize="40" />
-                        <TextBlock Text="No face suggestions need review."
+                        <TextBlock x:Uid="PeopleReviewEmptyText"
                                    Style="{StaticResource SubtitleTextBlockStyle}" />
                     </StackPanel>
                 </Grid>
@@ -327,7 +350,7 @@
         </Grid>
 
         <Grid x:Name="ReviewFooter"
-              Grid.Row="3"
+              Grid.Row="4"
               ColumnSpacing="16">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
@@ -412,7 +435,7 @@
         </Grid>
 
         <Grid x:Name="PeopleFooter"
-              Grid.Row="3"
+              Grid.Row="4"
               ColumnSpacing="16"
               Visibility="Collapsed">
             <Grid.ColumnDefinitions>
@@ -468,7 +491,7 @@
         </Grid>
 
         <Grid x:Name="ExcludedFooter"
-              Grid.Row="3"
+              Grid.Row="4"
               ColumnSpacing="16"
               Visibility="Collapsed">
             <Grid.ColumnDefinitions>

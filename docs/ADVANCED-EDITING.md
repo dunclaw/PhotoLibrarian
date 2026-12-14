@@ -96,14 +96,15 @@ documented RAW exposure and scene-white-point controls apply there.
 ## Black-and-white mix (#193)
 
 In **Adjust**, expand **Black and white** and turn on **Convert to black and white**.
-No trip back to the viewer's Effects gallery is needed, including after Revert or
+No trip back to the viewer's Effects gallery is needed, including after Restore original or
 Reset all. The eight sliders affect areas that had those colors in the original:
 move **Blue (skies)** left to darken a blue sky or **Green (foliage)** right to
 brighten green leaves. A color absent from the original photo has little effect.
 The conversion toggle's tooltip provides these examples without taking up space
 in the adjustment panel.
 **Reset mix** clears these sliders without removing black-and-white conversion
-or other adjustments; Reset all and Revert still reset the whole edit.
+or other adjustments; Reset preview resets all preview adjustments, and Restore original
+restores the backed-up raster file.
 
 The existing **Black and White** effect keeps its neutral Rec. 709 grayscale
 output. Its eight-band mix adjusts the OkLab lightness of that grayscale, using
@@ -474,7 +475,7 @@ The separate **RAW development and SDR tone-mapped export** sequence now has
 a pinned local decoder (#112), an explicitly experimental SDR tone map (#113),
 and safe, 8-bit SDR JPEG/PNG derivative export (#114). Production camera/color
 validation and raster-save expansion remain separate work.
-Keep the RAW original immutable; **Export SDR derivative** creates a separate
+Keep the RAW original immutable; **Export developed copy** creates a separate
 photo and retains the development recipe rather than clearing it as if it
 were baked into sensor data. TIFF and HDR export are not supported.
 
@@ -558,16 +559,16 @@ export does not remove the missing production camera-accuracy measurements.
 
 **Entry and safety.** Open a recognized RAW through **Adjust**. The editor
 shows RAW-only exposure/white-point controls and
-**Keep preview recipe**. Raster tone/color/detail/rotation controls and auto
+**Keep recipe**. Raster tone/color/detail/rotation controls and auto
 enhance are hidden/disabled; their pending recipe values (including crop)
 are retained, not interpreted as scene-linear controls. **Reset** resets only
 the RAW controls in this workflow. Undo/redo, clone, dirty state, missing-XMP
 defaults, reset, and reopen cover both RAW fields.
 **Save is disabled with a reason**: RAW originals cannot be overwritten.
-Use **Export SDR derivative** for a separate JPEG/PNG (see #114 below).
+Use **Export developed copy** for a separate JPEG/PNG (see #114 below).
 The viewmodel and `ImageEditService.ApplyEditsAsync` reject RAW before calling
 any supplied overwrite renderer or backup/clear flow; the raster decoder and
-renderer reject RAW too. Revert cannot overwrite a RAW original.
+renderer reject RAW too. Restore original is not available for RAW.
 
 Keeping the preview recipe writes the sibling `.xmp`, not the sensor file,
 and retains other XMP properties. Existing readable XMP is replaced atomically

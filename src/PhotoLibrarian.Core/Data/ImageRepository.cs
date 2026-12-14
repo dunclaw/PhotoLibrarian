@@ -26,11 +26,13 @@ public sealed partial class ImageRepository
                                 date_taken, date_modified, camera_make, camera_model, lens_model,
                                 focal_length, aperture, exposure_time, iso, gps_latitude, gps_longitude,
                                 place_name, rating, color_label, orientation, media_type, video_duration, is_flagged, caption, title,
-                                search_metadata_indexed, source_identity, metadata_stamp, metadata_hash)
+                                search_metadata_indexed, source_identity, metadata_stamp, metadata_hash,
+                                has_pending_edit_recipe, recipe_stamp)
             VALUES ($path, $name, $hash, $size, $w, $h, $taken, $modified,
                     $make, $model, $lens, $focal, $aperture, $exposure, $iso,
                     $lat, $lon, $place, $rating, $colorLabel, $orient, $mediatype, $duration, $flagged, $caption, $title,
-                    1, $sourceIdentity, $metadataStamp, $metadataHash)
+                    1, $sourceIdentity, $metadataStamp, $metadataHash,
+                    $hasPendingEditRecipe, $recipeStamp)
             ON CONFLICT(file_path) DO UPDATE SET
                 file_name=excluded.file_name, caption=excluded.caption, title=excluded.title,
                 search_metadata_indexed=1,
@@ -47,6 +49,8 @@ public sealed partial class ImageRepository
                 video_duration=excluded.video_duration,
                 source_identity=excluded.source_identity,
                 metadata_stamp=excluded.metadata_stamp, metadata_hash=excluded.metadata_hash,
+                has_pending_edit_recipe=excluded.has_pending_edit_recipe,
+                recipe_stamp=excluded.recipe_stamp,
                 face_scan_version=CASE
                     WHEN (excluded.source_identity IS NOT NULL AND
                           images.source_identity IS NOT excluded.source_identity)
@@ -74,6 +78,10 @@ public sealed partial class ImageRepository
         cmd.Parameters.AddWithValue("$sourceIdentity", (object?)image.SourceIdentity ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$metadataStamp", (object?)image.MetadataStamp ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$metadataHash", (object?)image.MetadataHash ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$hasPendingEditRecipe", image.HasPendingEditRecipe.HasValue
+            ? (image.HasPendingEditRecipe.Value ? 1 : 0)
+            : DBNull.Value);
+        cmd.Parameters.AddWithValue("$recipeStamp", (object?)image.RecipeStamp ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$size", image.FileSize);
         cmd.Parameters.AddWithValue("$w", image.Width);
         cmd.Parameters.AddWithValue("$h", image.Height);
@@ -131,9 +139,10 @@ public sealed partial class ImageRepository
 
         var results = new List<ImageEntry>();
         using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        var ordinals = ImageEntryOrdinals.Create(reader);
         while (await reader.ReadAsync(cancellationToken))
         {
-            results.Add(ReadImageEntry(reader));
+            results.Add(ReadImageEntry(reader, ordinals));
         }
         return results;
     }
@@ -215,9 +224,10 @@ public sealed partial class ImageRepository
 
         var results = new List<ImageEntry>();
         using var reader = await cmd.ExecuteReaderAsync();
+        var ordinals = ImageEntryOrdinals.Create(reader);
         while (await reader.ReadAsync())
         {
-            results.Add(ReadImageEntry(reader));
+            results.Add(ReadImageEntry(reader, ordinals));
         }
         return results;
     }
@@ -240,6 +250,68 @@ public sealed partial class ImageRepository
         cmd.CommandText = "DELETE FROM images WHERE file_path = $path";
         cmd.Parameters.AddWithValue("$path", filePath);
         await cmd.ExecuteNonQueryAsync();
+    }
+
+    public async Task<int> DeleteByPathIfNoPendingExportAsync(
+        string filePath,
+        CancellationToken cancellationToken = default)
+    {
+        using var conn = _db.CreateConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            DELETE FROM images
+            WHERE file_path = $path
+              AND face_metadata_export_required = 0
+            """;
+        cmd.Parameters.AddWithValue("$path", filePath);
+        return await cmd.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public async Task<int> DeleteByDirectoryPrefixIfNoPendingExportAsync(
+        string directoryPath,
+        CancellationToken cancellationToken = default)
+    {
+        var prefix = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directoryPath));
+        if (!Path.EndsInDirectorySeparator(prefix))
+            prefix += Path.DirectorySeparatorChar;
+
+        using var conn = _db.CreateConnection();
+        using var transaction = conn.BeginTransaction();
+        var idsToDelete = new List<long>();
+        using (var select = conn.CreateCommand())
+        {
+            select.Transaction = transaction;
+            select.CommandText = "SELECT id, file_path FROM images WHERE face_metadata_export_required = 0";
+            using var reader = await select.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var path = reader.GetString(1);
+                if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    idsToDelete.Add(reader.GetInt64(0));
+            }
+        }
+
+        if (idsToDelete.Count == 0)
+            return 0;
+
+        var removed = 0;
+        using (var delete = conn.CreateCommand())
+        {
+            delete.Transaction = transaction;
+            delete.CommandText = "DELETE FROM images WHERE id = $id AND face_metadata_export_required = 0";
+            var idParam = delete.CreateParameter();
+            idParam.ParameterName = "$id";
+            delete.Parameters.Add(idParam);
+            foreach (var id in idsToDelete)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                idParam.Value = id;
+                removed += await delete.ExecuteNonQueryAsync(cancellationToken);
+            }
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return removed;
     }
 
     public async Task<bool> TryRelocateAsync(
@@ -439,6 +511,8 @@ public sealed partial class ImageRepository
                 file_size = $size,
                 date_modified = $dateModified,
                 orientation = 1,
+                has_pending_edit_recipe = NULL,
+                recipe_stamp = NULL,
                 face_scan_version = CASE WHEN $invalidateFaceScan THEN NULL ELSE face_scan_version END,
                 auto_tag_scan_version = NULL
             WHERE id = $id
@@ -456,13 +530,50 @@ public sealed partial class ImageRepository
     {
         using var conn = _db.CreateConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE images SET file_path = $path, file_name = $name, face_sidecar_path = $sidecar WHERE id = $id";
+        cmd.CommandText = "UPDATE images SET file_path = $path, file_name = $name, face_sidecar_path = $sidecar, has_pending_edit_recipe = NULL, recipe_stamp = NULL WHERE id = $id";
         cmd.Parameters.AddWithValue("$id", imageId);
         cmd.Parameters.AddWithValue("$path", newPath);
         cmd.Parameters.AddWithValue("$name", System.IO.Path.GetFileName(newPath));
         cmd.Parameters.AddWithValue("$sidecar", (object?)sidecarPath ?? DBNull.Value);
         if (await cmd.ExecuteNonQueryAsync() != 1)
             throw new InvalidOperationException("The photo is no longer in the library.");
+    }
+
+    public async Task UpdateRecipeCacheBatchAsync(
+        IReadOnlyList<(long ImageId, bool HasPendingRecipe, string RecipeStamp)> updates,
+        CancellationToken cancellationToken = default)
+    {
+        if (updates.Count == 0) return;
+        using var conn = _db.CreateConnection();
+        using var transaction = conn.BeginTransaction();
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = """
+            UPDATE images
+            SET has_pending_edit_recipe = $hasRecipe,
+                recipe_stamp = $stamp
+            WHERE id = $id
+            """;
+        var idParam = cmd.CreateParameter();
+        idParam.ParameterName = "$id";
+        var hasRecipeParam = cmd.CreateParameter();
+        hasRecipeParam.ParameterName = "$hasRecipe";
+        var stampParam = cmd.CreateParameter();
+        stampParam.ParameterName = "$stamp";
+        cmd.Parameters.Add(idParam);
+        cmd.Parameters.Add(hasRecipeParam);
+        cmd.Parameters.Add(stampParam);
+
+        foreach (var (imageId, hasPendingRecipe, recipeStamp) in updates)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            idParam.Value = imageId;
+            hasRecipeParam.Value = hasPendingRecipe ? 1 : 0;
+            stampParam.Value = recipeStamp;
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task UpdateCaptionAsync(long imageId, string? caption)
@@ -485,110 +596,146 @@ public sealed partial class ImageRepository
         await cmd.ExecuteNonQueryAsync();
     }
 
-    internal static ImageEntry ReadImageEntry(SqliteDataReader reader)
+    internal readonly struct ImageEntryOrdinals
+    {
+        public readonly int Id, FilePath, FileName, Caption, Title, SearchMetadataIndexed,
+            FileHash, FileSize, SourceIdentity, MetadataStamp, MetadataHash,
+            HasPendingEditRecipe, RecipeStamp, Width, Height, DateTaken, DateModified, DateIndexed,
+            FaceScanVersion, AutoTagScanVersion, FaceMetadataImported,
+            FaceSidecarPath, FaceSidecarSize, FaceSidecarModified, FaceMetadataExportRequired,
+            CameraMake, CameraModel, LensModel, FocalLength, Aperture, ExposureTime, Iso,
+            GpsLatitude, GpsLongitude, PlaceName, Rating, ColorLabel, Orientation,
+            MediaType, VideoDuration, IsFlagged;
+
+        private ImageEntryOrdinals(Dictionary<string, int> map)
+        {
+            int Get(string name) => map.TryGetValue(name, out var ordinal) ? ordinal : -1;
+            Id = Get("id");
+            FilePath = Get("file_path");
+            FileName = Get("file_name");
+            Caption = Get("caption");
+            Title = Get("title");
+            SearchMetadataIndexed = Get("search_metadata_indexed");
+            FileHash = Get("file_hash");
+            FileSize = Get("file_size");
+            SourceIdentity = Get("source_identity");
+            MetadataStamp = Get("metadata_stamp");
+            MetadataHash = Get("metadata_hash");
+            HasPendingEditRecipe = Get("has_pending_edit_recipe");
+            RecipeStamp = Get("recipe_stamp");
+            Width = Get("width");
+            Height = Get("height");
+            DateTaken = Get("date_taken");
+            DateModified = Get("date_modified");
+            DateIndexed = Get("date_indexed");
+            FaceScanVersion = Get("face_scan_version");
+            AutoTagScanVersion = Get("auto_tag_scan_version");
+            FaceMetadataImported = Get("face_metadata_imported");
+            FaceSidecarPath = Get("face_sidecar_path");
+            FaceSidecarSize = Get("face_sidecar_size");
+            FaceSidecarModified = Get("face_sidecar_modified");
+            FaceMetadataExportRequired = Get("face_metadata_export_required");
+            CameraMake = Get("camera_make");
+            CameraModel = Get("camera_model");
+            LensModel = Get("lens_model");
+            FocalLength = Get("focal_length");
+            Aperture = Get("aperture");
+            ExposureTime = Get("exposure_time");
+            Iso = Get("iso");
+            GpsLatitude = Get("gps_latitude");
+            GpsLongitude = Get("gps_longitude");
+            PlaceName = Get("place_name");
+            Rating = Get("rating");
+            ColorLabel = Get("color_label");
+            Orientation = Get("orientation");
+            MediaType = Get("media_type");
+            VideoDuration = Get("video_duration");
+            IsFlagged = Get("is_flagged");
+        }
+
+        public static ImageEntryOrdinals Create(SqliteDataReader reader)
+        {
+            var map = new Dictionary<string, int>(reader.FieldCount, StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < reader.FieldCount; i++)
+                map[reader.GetName(i)] = i;
+            return new ImageEntryOrdinals(map);
+        }
+    }
+
+    internal static ImageEntry ReadImageEntry(SqliteDataReader reader) =>
+        ReadImageEntry(reader, ImageEntryOrdinals.Create(reader));
+
+    internal static ImageEntry ReadImageEntry(SqliteDataReader reader, in ImageEntryOrdinals o)
     {
         return new ImageEntry
         {
-            Id = reader.GetInt64(reader.GetOrdinal("id")),
-            FilePath = reader.GetString(reader.GetOrdinal("file_path")),
-            FileName = reader.GetString(reader.GetOrdinal("file_name")),
-            Caption = ReadNullableString(reader, "caption"),
-            Title = ReadNullableString(reader, "title"),
-            SearchMetadataIndexed = ReadBoolean(reader, "search_metadata_indexed"),
-            FileHash = reader.IsDBNull(reader.GetOrdinal("file_hash")) ? null : reader.GetString(reader.GetOrdinal("file_hash")),
-            FileSize = reader.GetInt64(reader.GetOrdinal("file_size")),
-            SourceIdentity = ReadNullableString(reader, "source_identity"),
-            MetadataStamp = ReadNullableString(reader, "metadata_stamp"),
-            MetadataHash = ReadNullableString(reader, "metadata_hash"),
-            Width = reader.GetInt32(reader.GetOrdinal("width")),
-            Height = reader.GetInt32(reader.GetOrdinal("height")),
-            DateTaken = reader.IsDBNull(reader.GetOrdinal("date_taken"))
-                ? null
-                : ParseStoredDateTime(reader.GetString(reader.GetOrdinal("date_taken"))),
-            DateModified = ParseStoredDateTime(reader.GetString(reader.GetOrdinal("date_modified"))),
-            DateIndexed = ParseStoredDateTime(reader.GetString(reader.GetOrdinal("date_indexed"))),
-            FaceScanVersion = ReadNullableString(reader, "face_scan_version"),
-            AutoTagScanVersion = ReadNullableString(reader, "auto_tag_scan_version"),
-            FaceMetadataImported = ReadBoolean(reader, "face_metadata_imported"),
-            FaceSidecarPath = ReadNullableString(reader, "face_sidecar_path"),
-            FaceSidecarSize = ReadNullableInt64(reader, "face_sidecar_size"),
-            FaceSidecarModified = ReadNullableDateTime(
-                reader,
-                "face_sidecar_modified"),
-            FaceMetadataExportRequired = ReadBoolean(
-                reader,
-                "face_metadata_export_required"),
-            CameraMake = reader.IsDBNull(reader.GetOrdinal("camera_make")) ? null : reader.GetString(reader.GetOrdinal("camera_make")),
-            CameraModel = reader.IsDBNull(reader.GetOrdinal("camera_model")) ? null : reader.GetString(reader.GetOrdinal("camera_model")),
-            LensModel = reader.IsDBNull(reader.GetOrdinal("lens_model")) ? null : reader.GetString(reader.GetOrdinal("lens_model")),
-            FocalLength = reader.IsDBNull(reader.GetOrdinal("focal_length")) ? null : reader.GetDouble(reader.GetOrdinal("focal_length")),
-            Aperture = reader.IsDBNull(reader.GetOrdinal("aperture")) ? null : reader.GetDouble(reader.GetOrdinal("aperture")),
-            ExposureTime = reader.IsDBNull(reader.GetOrdinal("exposure_time")) ? null : reader.GetString(reader.GetOrdinal("exposure_time")),
-            Iso = reader.IsDBNull(reader.GetOrdinal("iso")) ? null : reader.GetInt32(reader.GetOrdinal("iso")),
-            GpsLatitude = reader.IsDBNull(reader.GetOrdinal("gps_latitude")) ? null : reader.GetDouble(reader.GetOrdinal("gps_latitude")),
-            GpsLongitude = reader.IsDBNull(reader.GetOrdinal("gps_longitude")) ? null : reader.GetDouble(reader.GetOrdinal("gps_longitude")),
-            PlaceName = ReadNullableString(reader, "place_name"),
-            Rating = reader.IsDBNull(reader.GetOrdinal("rating")) ? null : reader.GetInt32(reader.GetOrdinal("rating")),
-            ColorLabel = ReadNullableString(reader, "color_label"),
-            Orientation = reader.GetInt32(reader.GetOrdinal("orientation")),
-            MediaType = (MediaType)reader.GetInt32(reader.GetOrdinal("media_type")),
-            VideoDuration = reader.IsDBNull(reader.GetOrdinal("video_duration")) ? null : reader.GetDouble(reader.GetOrdinal("video_duration")),
-            IsFlagged = ReadBoolean(reader, "is_flagged")
+            Id = reader.GetInt64(o.Id),
+            FilePath = reader.GetString(o.FilePath),
+            FileName = reader.GetString(o.FileName),
+            Caption = ReadNullableString(reader, o.Caption),
+            Title = ReadNullableString(reader, o.Title),
+            SearchMetadataIndexed = ReadBoolean(reader, o.SearchMetadataIndexed),
+            FileHash = ReadNullableString(reader, o.FileHash),
+            FileSize = reader.GetInt64(o.FileSize),
+            SourceIdentity = ReadNullableString(reader, o.SourceIdentity),
+            MetadataStamp = ReadNullableString(reader, o.MetadataStamp),
+            MetadataHash = ReadNullableString(reader, o.MetadataHash),
+            HasPendingEditRecipe = ReadNullableBoolean(reader, o.HasPendingEditRecipe),
+            RecipeStamp = ReadNullableString(reader, o.RecipeStamp),
+            Width = reader.GetInt32(o.Width),
+            Height = reader.GetInt32(o.Height),
+            DateTaken = ReadNullableDateTime(reader, o.DateTaken),
+            DateModified = ParseStoredDateTime(reader.GetString(o.DateModified)),
+            DateIndexed = ParseStoredDateTime(reader.GetString(o.DateIndexed)),
+            FaceScanVersion = ReadNullableString(reader, o.FaceScanVersion),
+            AutoTagScanVersion = ReadNullableString(reader, o.AutoTagScanVersion),
+            FaceMetadataImported = ReadBoolean(reader, o.FaceMetadataImported),
+            FaceSidecarPath = ReadNullableString(reader, o.FaceSidecarPath),
+            FaceSidecarSize = ReadNullableInt64(reader, o.FaceSidecarSize),
+            FaceSidecarModified = ReadNullableDateTime(reader, o.FaceSidecarModified),
+            FaceMetadataExportRequired = ReadBoolean(reader, o.FaceMetadataExportRequired),
+            CameraMake = ReadNullableString(reader, o.CameraMake),
+            CameraModel = ReadNullableString(reader, o.CameraModel),
+            LensModel = ReadNullableString(reader, o.LensModel),
+            FocalLength = ReadNullableDouble(reader, o.FocalLength),
+            Aperture = ReadNullableDouble(reader, o.Aperture),
+            ExposureTime = ReadNullableString(reader, o.ExposureTime),
+            Iso = ReadNullableInt32(reader, o.Iso),
+            GpsLatitude = ReadNullableDouble(reader, o.GpsLatitude),
+            GpsLongitude = ReadNullableDouble(reader, o.GpsLongitude),
+            PlaceName = ReadNullableString(reader, o.PlaceName),
+            Rating = ReadNullableInt32(reader, o.Rating),
+            ColorLabel = ReadNullableString(reader, o.ColorLabel),
+            Orientation = reader.GetInt32(o.Orientation),
+            MediaType = (MediaType)reader.GetInt32(o.MediaType),
+            VideoDuration = ReadNullableDouble(reader, o.VideoDuration),
+            IsFlagged = ReadBoolean(reader, o.IsFlagged)
         };
     }
 
-    private static bool ReadBoolean(SqliteDataReader reader, string column)
-    {
-        int ordinal;
-        try
-        {
-            ordinal = reader.GetOrdinal(column);
-        }
-        catch (Exception exception) when (
-            exception is IndexOutOfRangeException or ArgumentOutOfRangeException)
-        {
-            return false; // column added by a later migration than the one that created this reader
-        }
-        return !reader.IsDBNull(ordinal) && reader.GetInt32(ordinal) != 0;
-    }
+    private static bool ReadBoolean(SqliteDataReader reader, int ordinal) =>
+        ordinal >= 0 && !reader.IsDBNull(ordinal) && reader.GetInt32(ordinal) != 0;
 
-    private static long? ReadNullableInt64(
-        SqliteDataReader reader,
-        string column)
-    {
-        try
-        {
-            var ordinal = reader.GetOrdinal(column);
-            return reader.IsDBNull(ordinal) ? null : reader.GetInt64(ordinal);
-        }
-        catch (Exception exception) when (
-            exception is IndexOutOfRangeException or ArgumentOutOfRangeException)
-        {
-            return null;
-        }
-    }
+    private static bool? ReadNullableBoolean(SqliteDataReader reader, int ordinal) =>
+        ordinal < 0 || reader.IsDBNull(ordinal) ? null : reader.GetInt32(ordinal) != 0;
 
-    private static DateTime? ReadNullableDateTime(
-        SqliteDataReader reader,
-        string column)
+    private static int? ReadNullableInt32(SqliteDataReader reader, int ordinal) =>
+        ordinal < 0 || reader.IsDBNull(ordinal) ? null : reader.GetInt32(ordinal);
+
+    private static long? ReadNullableInt64(SqliteDataReader reader, int ordinal) =>
+        ordinal < 0 || reader.IsDBNull(ordinal) ? null : reader.GetInt64(ordinal);
+
+    private static double? ReadNullableDouble(SqliteDataReader reader, int ordinal) =>
+        ordinal < 0 || reader.IsDBNull(ordinal) ? null : reader.GetDouble(ordinal);
+
+    private static DateTime? ReadNullableDateTime(SqliteDataReader reader, int ordinal)
     {
-        var value = ReadNullableString(reader, column);
+        var value = ReadNullableString(reader, ordinal);
         return value is null ? null : ParseStoredDateTime(value);
     }
 
-    private static string? ReadNullableString(SqliteDataReader reader, string column)
-    {
-        try
-        {
-            var ordinal = reader.GetOrdinal(column);
-            return reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
-        }
-        catch (Exception exception) when (
-            exception is IndexOutOfRangeException or ArgumentOutOfRangeException)
-        {
-            return null;
-        }
-    }
+    private static string? ReadNullableString(SqliteDataReader reader, int ordinal) =>
+        ordinal < 0 || reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
 
     private static DateTime ParseStoredDateTime(string value) =>
         DateTime.Parse(

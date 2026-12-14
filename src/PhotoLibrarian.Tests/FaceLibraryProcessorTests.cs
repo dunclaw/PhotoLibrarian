@@ -242,6 +242,9 @@ public sealed class FaceLibraryProcessorTests
 
     private sealed class FakeModelProvider : IFaceModelProvider
     {
+        public Task<bool> AreModelsReadyAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
+
         public bool WasCalled { get; private set; }
 
         public Task EnsureModelsAsync(CancellationToken cancellationToken = default)

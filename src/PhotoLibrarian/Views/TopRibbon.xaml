@@ -34,14 +34,12 @@
                 </Button>
             </StackPanel>
             <StackPanel x:Name="ViewerTools" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button x:Name="MakeCopyButton" Click="OnMakeCopyClick"
+                <Button x:Name="MakeCopyButton" x:Uid="ViewerMakeCopy" Click="OnMakeCopyClick"
                         Style="{StaticResource RibbonCommandStyle}"
-                        AutomationProperties.AutomationId="RibbonMakeCopy"
-                        AutomationProperties.Name="Make a copy"
-                        ToolTipService.ToolTip="Create a separate copy of this photo to edit">
+                        AutomationProperties.AutomationId="RibbonMakeCopy">
                     <StackPanel Spacing="4">
                         <FontIcon Glyph="&#xE8C8;" Style="{StaticResource RibbonIconStyle}" />
-                        <TextBlock Text="Make a copy" Style="{StaticResource RibbonCaptionStyle}" />
+                        <TextBlock x:Uid="ViewerMakeCopyCaption" Style="{StaticResource RibbonCaptionStyle}" />
                     </StackPanel>
                 </Button>
                 <Button x:Name="CropButton" Click="OnCropClick"
@@ -414,15 +412,13 @@
 
                 <Rectangle Style="{StaticResource RibbonSeparatorStyle}" />
 
-                <Button x:Name="ApplyCropButton" Click="OnApplyCropClick"
+                <Button x:Name="ApplyCropButton" x:Uid="ViewerSaveCrop" Click="OnApplyCropClick"
                         Style="{StaticResource AccentButtonStyle}"
                         Padding="16,6" VerticalAlignment="Center" Margin="0,0,8,0"
-                        AutomationProperties.AutomationId="RibbonCropApply"
-                        AutomationProperties.Name="Apply crop"
-                        ToolTipService.ToolTip="Apply the crop to this photo (Enter)">
+                        AutomationProperties.AutomationId="RibbonCropApply">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <FontIcon Glyph="&#xE73E;" FontSize="14" />
-                        <TextBlock Text="Apply" />
+                        <TextBlock x:Uid="ViewerSaveCropCaption" />
                     </StackPanel>
                 </Button>
                 <Button x:Name="CancelCropButton" Click="OnCancelCropClick"
@@ -448,15 +444,13 @@
 
                 <Rectangle Style="{StaticResource RibbonSeparatorStyle}" />
 
-                <Button x:Name="ApplyStraightenButton" Click="OnApplyStraightenClick"
+                <Button x:Name="ApplyStraightenButton" x:Uid="ViewerSaveStraighten" Click="OnApplyStraightenClick"
                         Style="{StaticResource AccentButtonStyle}"
                         Padding="16,6" VerticalAlignment="Center" Margin="0,0,8,0"
-                        AutomationProperties.AutomationId="RibbonStraightenApply"
-                        AutomationProperties.Name="Apply straighten"
-                        ToolTipService.ToolTip="Apply straighten to this photo (Enter)">
+                        AutomationProperties.AutomationId="RibbonStraightenApply">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <FontIcon Glyph="&#xE73E;" FontSize="14" />
-                        <TextBlock Text="Apply" />
+                        <TextBlock x:Uid="ViewerSaveStraightenCaption" />
                     </StackPanel>
                 </Button>
                 <Button x:Name="CancelStraightenButton" Click="OnCancelStraightenClick"

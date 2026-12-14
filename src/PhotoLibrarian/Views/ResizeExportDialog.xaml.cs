@@ -1,6 +1,8 @@
+// Copyright (c) Duncan Lawler. All Rights Reserved.
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using PhotoLibrarian.Core.Models;
+using PhotoLibrarian.Services;
 
 namespace PhotoLibrarian.Views;
 
@@ -12,7 +14,7 @@ public sealed partial class ResizeExportDialog : ContentDialog
     public ResizeExportDialog(int imageCount)
     {
         InitializeComponent();
-        SelectionText.Text = $"Export {imageCount:N0} selected image(s) as resized copies.";
+        SelectionText.Text = ResourceStrings.Format("ResizeExportSelectionSummary", imageCount);
     }
 
     private void OnResizeModeChanged(object sender, SelectionChangedEventArgs e)

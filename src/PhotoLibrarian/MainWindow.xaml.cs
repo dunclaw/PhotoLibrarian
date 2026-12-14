@@ -173,6 +173,11 @@ public sealed partial class MainWindow : Window
     private readonly Queue<string> _detectedDeviceRoots = new();
     private string? _pendingDetectedDeviceRoot;
 
+    private async void OnPrintPhotosClicked(object sender, RoutedEventArgs e)
+    {
+        if (CanPrintPhotos()) await PrintSelectedPhotosAsync();
+    }
+
     private async void OnPrintPhotosInvoked(
         KeyboardAccelerator sender,
         KeyboardAcceleratorInvokedEventArgs args)
@@ -404,6 +409,21 @@ public sealed partial class MainWindow : Window
         AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args) =>
         await ViewModel.Search.SubmitAsync(args.QueryText);
 
+    internal void ShowAllPhotos(bool onlyIfNoSelection = false) =>
+        FolderNavPanel.ShowAllPhotos(onlyIfNoSelection);
+
+    internal bool FocusLibrarySearch(FocusState focusState) =>
+        LibrarySearchBox.Focus(focusState);
+
+    internal async Task ClearGridSearchAndFiltersAsync()
+    {
+        if (ViewModel.ImageGrid.HasAppliedSearch)
+            LibrarySearchBox.Text = "";
+        await ViewModel.Search.SubmitAsync("", clearRefinement: true);
+        if (ViewModel.ImageGrid.LibraryState == LibraryGridState.SelectFolder)
+            ShowAllPhotos();
+    }
+
     public async Task RefreshPeopleFiltersAsync()
     {
         await FolderNavPanel.RefreshPeopleTreeAsync();
@@ -498,7 +518,6 @@ public sealed partial class MainWindow : Window
         ViewModel.Settings.PropertyChanged += OnSettingsPropertyChanged;
         MetadataWriterService.SidecarFallback += OnMetadataSidecarFallback;
 
-        UpdateFaceDetectionButton();
 
         // Top-ribbon events
         TopRibbon.CropClicked += OnRibbonCropClicked;
@@ -726,10 +745,7 @@ public sealed partial class MainWindow : Window
         if (e.PropertyName == nameof(ViewModel.IsIndexing))
             UpdateBackgroundProgress();
         if (e.PropertyName == nameof(ViewModel.IsFaceDetectionRunning))
-        {
             UpdateBackgroundProgress();
-            UpdateFaceDetectionButton();
-        }
         if (e.PropertyName == nameof(ViewModel.IsAutoTaggingRunning))
             UpdateBackgroundProgress();
         if (e.PropertyName is nameof(ViewModel.ImageViewer))
@@ -857,6 +873,8 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private async void OnAppRootPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (ActiveSurface == OverlaySurface.Settings) return;
+
         // Let the slider handle its keys and Escape dismiss the flyout, not the edits.
         if (TopRibbon.IsVideoOptionsFlyoutOpen) return;
         if (_videoEditSourcePath is not null && e.Key == Windows.System.VirtualKey.Escape)
@@ -928,7 +946,7 @@ public sealed partial class MainWindow : Window
 
         switch (ActiveSurface)
         {
-            case OverlaySurface.Settings:
+            case OverlaySurface.Settings when IsWithin(GetFocusedElement(), SettingsPanel):
                 ViewModel.Settings.CloseCommand.Execute(null);
                 e.Handled = true;
                 break;
@@ -1145,15 +1163,6 @@ public sealed partial class MainWindow : Window
         KeyRoutedEventArgs e) =>
         ViewModel.NotifyUserActivity();
 
-    private void UpdateFaceDetectionButton()
-    {
-        var isRunning = ViewModel.IsFaceDetectionRunning;
-        FaceDetectionIcon.Glyph = isRunning ? "\uE769" : "\uE768";
-        var label = isRunning ? "Stop face detection" : "Start face detection";
-        AutomationProperties.SetName(FaceDetectionButton, label);
-        ToolTipService.SetToolTip(FaceDetectionButton, label);
-    }
-
     private async void OnWindowClosed(object sender, WindowEventArgs args)
     {
         _isClosing = true;
@@ -1229,12 +1238,13 @@ public sealed partial class MainWindow : Window
             _surfaceReturnFocus = GetFocusedElement() as Control;
 
         ActiveSurface = nextSurface;
+        var settingsActive = ActiveSurface == OverlaySurface.Settings;
 
         ViewerOverlay.Visibility = ViewModel.ImageViewer.IsOpen
             ? Visibility.Visible : Visibility.Collapsed;
-        EditorOverlay.Visibility = ViewModel.ImageEditor.IsOpen
+        EditorOverlay.Visibility = ViewModel.ImageEditor.IsOpen && !settingsActive
             ? Visibility.Visible : Visibility.Collapsed;
-        SettingsOverlay.Visibility = ViewModel.Settings.IsOpen
+        SettingsOverlay.Visibility = settingsActive
             ? Visibility.Visible : Visibility.Collapsed;
         PeopleReviewOverlay.Visibility = ViewModel.PeopleReview.IsOpen
             ? Visibility.Visible : Visibility.Collapsed;
@@ -1244,12 +1254,16 @@ public sealed partial class MainWindow : Window
             ? Visibility.Visible : Visibility.Collapsed;
 
         var comparisonActive = ActiveSurface == OverlaySurface.Comparison;
-        MainLayout.Visibility = comparisonActive ? Visibility.Collapsed : Visibility.Visible;
-        FooterNotifications.Visibility = comparisonActive ? Visibility.Collapsed : Visibility.Visible;
+        MainLayout.Visibility = comparisonActive || settingsActive ? Visibility.Collapsed : Visibility.Visible;
+        FooterNotifications.Visibility = MainLayout.Visibility;
         StatusBar.Visibility = comparisonActive ? Visibility.Collapsed : Visibility.Visible;
-        if (comparisonActive)
+        SettingsButton.Visibility = settingsActive ? Visibility.Collapsed : Visibility.Visible;
+        FaceDetectionButton.Visibility = SettingsButton.Visibility;
+        StatusBarText.TextWrapping = settingsActive ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        StatusBarText.MaxLines = settingsActive ? 2 : 0;
+        if (comparisonActive || settingsActive)
             TopRibbon.Visibility = Visibility.Collapsed;
-        else if (previousSurface == OverlaySurface.Comparison)
+        else if (previousSurface is OverlaySurface.Comparison or OverlaySurface.Settings)
             UpdateRibbonVisibility();
 
         if (previousSurface != ActiveSurface)
@@ -1274,6 +1288,7 @@ public sealed partial class MainWindow : Window
                 EditorOverlay.FocusEditor();
                 break;
             case OverlaySurface.Settings:
+                ViewerOverlay.StopFocusGuard();
                 SettingsPanel.FocusInitialControl();
                 break;
             case OverlaySurface.PeopleReview:
@@ -1291,7 +1306,8 @@ public sealed partial class MainWindow : Window
     private void UpdateRibbonVisibility()
     {
         TopRibbon.SetPhotoContext(ViewModel.ImageViewer.IsOpen, ViewModel.ImageEditor.IsOpen);
-        if (IsComparisonOpen) TopRibbon.Visibility = Visibility.Collapsed;
+        if (IsComparisonOpen || ActiveSurface == OverlaySurface.Settings)
+            TopRibbon.Visibility = Visibility.Collapsed;
         TopRibbon.SetContextLabel(ViewModel.ImageEditor.IsOpen ? ViewModel.ImageEditor.Title
             : ViewModel.ImageViewer.IsOpen ? ViewModel.ImageViewer.Title : "");
         if (!ViewModel.ImageViewer.IsOpen && ViewerOverlay.IsCropping)
@@ -1338,14 +1354,14 @@ public sealed partial class MainWindow : Window
         if (entry is null || entry.MediaType != Core.Models.MediaType.Image) return;
 
         TopRibbon.IsEnabled = false;
-        ViewModel.StatusText = "Creating a copy…";
+        ViewModel.StatusText = ResourceStrings.Get("ViewerCopyCreating");
         try
         {
             await ViewModel.MakeCopyForEditingAsync(entry);
         }
         catch (Exception ex)
         {
-            ViewModel.StatusText = $"Make a copy failed: {ex.Message}";
+            ViewModel.StatusText = ResourceStrings.Format("ViewerCopyFailed", ex.Message);
         }
         finally
         {
@@ -1403,7 +1419,7 @@ public sealed partial class MainWindow : Window
         ViewModel.StatusText = $"{label}...";
         var applied = await ViewModel.RunPhotoEditAsync(label, [entry.FilePath],
             copies => ViewerQuickEditService.PrepareAsync(copies[System.IO.Path.GetFullPath(entry.FilePath)], action));
-        if (applied) ViewModel.StatusText = $"{label} - {entry.FileName}";
+        if (applied) ViewModel.StatusText = ResourceStrings.Format("ViewerQuickRecipeSaved", label, entry.FileName);
     }
 
     private async void OnRibbonUndoClicked(object? sender, EventArgs e) =>
@@ -1446,7 +1462,7 @@ public sealed partial class MainWindow : Window
     private void UpdateHistoryControls()
     {
         var editor = ViewModel.ImageEditor;
-        var preview = editor.IsOpen && (editor.UndoHistory.Count > 0 || editor.RedoHistory.Count > 0);
+        var preview = editor.HasPreviewHistory;
         var available = CanUseEditHistory();
         TopRibbon.SetQuickEditAvailability(available && !editor.IsOpen &&
             ViewModel.ImageViewer.CurrentEntry is { MediaType: Core.Models.MediaType.Image } entry &&
@@ -1474,7 +1490,7 @@ public sealed partial class MainWindow : Window
             if (editor.IsOpen)
             {
                 editor.EndEdit();
-                if (editor.UndoHistory.Count > 0 || editor.RedoHistory.Count > 0)
+                if (editor.HasPreviewHistory)
                 {
                     if (undo && editor.CanUndo) editor.UndoSteps(1);
                     else if (!undo && editor.CanRedo) editor.RedoSteps(1);
@@ -1686,17 +1702,28 @@ public sealed partial class MainWindow : Window
         ViewModel.Settings.OpenCommand.Execute(null);
     }
 
+    private async void OnSettingsManageFoldersRequested(object? sender, EventArgs e) =>
+        await FolderNavPanel.ShowManageFoldersAsync(SettingsPanel.XamlRoot);
+
     private void OnIndexMaintenanceRequested(object? sender, EventArgs e)
     {
         ViewModel.Settings.OpenCommand.Execute(null);
         SettingsPanel.FocusIndexMaintenance();
     }
 
+    private void OnPeopleSuggestionsClick(object sender, RoutedEventArgs e)
+    {
+        PeopleReviewPanel.ShowReviewMode();
+        OnPeopleReviewClick(sender, e);
+    }
+
     private async void OnPeopleReviewClick(object sender, RoutedEventArgs e)
     {
         try
         {
-            await ViewModel.PeopleReview.OpenForImagesAsync(ViewModel.ImageGrid.DisplayedEntries);
+            await Task.WhenAll(
+                ViewModel.PeopleReview.OpenForImagesAsync(ViewModel.ImageGrid.DisplayedEntries),
+                ViewModel.PeopleSuggestions?.CheckModelsAsync() ?? Task.CompletedTask);
         }
         catch (Exception ex)
         {

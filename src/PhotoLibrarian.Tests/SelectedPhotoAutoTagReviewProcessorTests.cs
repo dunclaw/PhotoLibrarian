@@ -38,7 +38,7 @@ public sealed class SelectedPhotoAutoTagReviewProcessorTests
             item => Assert.Equal(
                 new TagPrediction("dog", 0.82f),
                 Assert.Single(item.Predictions)));
-        Assert.Equal(1, provider.EnsureCount);
+        Assert.Equal(1, provider.VerifyCount);
         Assert.Equal(AutoTagModelCatalog.MobileNetV2ProfileId, tagger.LoadedProfileId);
     }
 
@@ -157,6 +157,36 @@ public sealed class SelectedPhotoAutoTagReviewProcessorTests
         Assert.Equal("Model files are unavailable.", exception.Message);
     }
 
+    [Fact]
+    public async Task GenerateTrialAsync_MissingAssetsDoNotLoadModelAndRejectedProfileCannotBeTried()
+    {
+        using var files = new TemporaryPhotos();
+        var image = files.CreateImage("photo.jpg");
+        var provider = new FakeModelProvider(availability: AutoTagAssetAvailability.Missing);
+        var tagger = new FakeTagger([]);
+        var processor = new SelectedPhotoAutoTagReviewProcessor(provider, tagger);
+        var token = TestContext.Current.CancellationToken;
+        var settings = new AutoTaggingSettings(ProfileId: AutoTagModelCatalog.MobileNetV2ProfileId);
+
+        var result = await processor.GenerateTrialAsync([image], settings, cancellationToken: token);
+
+        Assert.Equal(AutoTagAssetAvailability.Missing, result.Assets);
+        Assert.Empty(result.Items);
+        Assert.Null(tagger.LoadedProfileId);
+        Assert.Empty(tagger.RequestedPaths);
+
+        var rejected = settings with
+        {
+            ProfileQualityStatuses = new()
+            {
+                [AutoTagModelCatalog.MobileNetV2.ApprovalKey] = AutoTagQualityStatus.Rejected
+            }
+        };
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            processor.GenerateTrialAsync([image], rejected, cancellationToken: token));
+        Assert.Equal(1, provider.VerifyCount);
+    }
+
     private static AutoTaggingSettings CreateApprovedSettings()
     {
         var profile = AutoTagModelCatalog.MobileNetV2;
@@ -208,17 +238,20 @@ public sealed class SelectedPhotoAutoTagReviewProcessorTests
         public void Dispose() => Directory.Delete(_directory, recursive: true);
     }
 
-    private sealed class FakeModelProvider(Exception? error = null) : IAutoTagModelProvider
+    private sealed class FakeModelProvider(Exception? error = null,
+        AutoTagAssetAvailability availability = AutoTagAssetAvailability.Ready) : IAutoTagModelProvider
     {
-        public int EnsureCount { get; private set; }
+        public int VerifyCount { get; private set; }
 
-        public Task EnsureModelAsync(
+        public Task<AutoTagAssetAvailability> VerifyProfileAssetsAsync(
             string profileId,
             string? modelDirectory,
             CancellationToken cancellationToken = default)
         {
-            EnsureCount++;
-            return error is null ? Task.CompletedTask : Task.FromException(error);
+            VerifyCount++;
+            return error is null
+                ? Task.FromResult(availability)
+                : Task.FromException<AutoTagAssetAvailability>(error);
         }
 
         public string GetAssetPath(
