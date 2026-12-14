@@ -63,6 +63,9 @@ public partial class App
                 if (element is ButtonBase or ComboBox or ToggleSwitch or NumberBox or Slider)
                     ((Control)element).IsEnabled = !preview && (element == add || element == import || element == getLatest);
             }
+            Check(!chooseFolder.IsEnabled && !resetFolder.IsEnabled && !importModel.IsEnabled &&
+                (!preview || (!add.IsEnabled && !import.IsEnabled && !getLatest.IsEnabled)),
+                "Model storage actions and preview commands are disabled before showing the fixture");
 
             ShowCopy(firstUseStatus, FixtureCopy("LibraryGridFirstUse", pseudo));
             empty.Visibility = firstUse.Visibility = Visibility.Visible;
@@ -311,6 +314,7 @@ public partial class App
         yield return element;
         IEnumerable<FrameworkElement> children = element switch
         {
+            UserControl { Content: FrameworkElement child } => [child],
             Panel panel => panel.Children.OfType<FrameworkElement>(),
             Border { Child: FrameworkElement child } => [child],
             ContentControl { Content: FrameworkElement child } => [child],
