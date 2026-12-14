@@ -26,7 +26,7 @@
     <div class="policy-heading">
       <p class="eyebrow">Your privacy matters</p>
       <h1>Privacy <span>policy.</span></h1>
-      <p>Last updated November 15, 2026</p>
+      <p>Last updated December 13, 2026</p>
     </div>
 
     <article class="policy-content">
@@ -37,10 +37,12 @@
       <p>The app keeps its settings, index, thumbnails, and face regions or recognition data in local app data on your Windows account. When supported, face-region or people metadata you choose to save may also be written into a photo or its sidecar. These files remain under your control.</p>
 
       <h2>Optional model downloads</h2>
-      <p>If you use face scanning or choose a downloadable automatic-tagging model, the app may download model files from PhotoLibrarian's Azure Blob Storage or GitHub-hosted static files. Those services receive the ordinary connection information needed to serve a download, such as your IP address and request headers. The app does not send your photos, filenames, tags, face data, or other library contents with model requests. Downloaded models are run locally.</p>
+      <p>Manual tagging works offline without models. Downloads start only when you request them. For content tags, <strong>Get latest Model</strong> requests the manifest and files for the selected compatible profile from PhotoLibrarian's Azure Blob Storage. People suggestions use separate files from GitHub after you approve the download. Some older tagging models are also hosted on GitHub. You can use compatible local files instead.</p>
+      <p>Download hosts receive ordinary connection information such as your IP address and request headers. The app does not send your photos, filenames, tags, face data, or other library contents with model requests. Verification and recognition run on this PC. Downloading files does not turn on face scanning or library-wide tagging. Those are separate choices, and background processing never downloads models.</p>
 
       <h2>Actions you choose can share information with other services</h2>
       <ul>
+        <li><strong>Help:</strong> Opening an online guide in your browser requests a fixed page on this website. PhotoLibrarian does not include photo paths, search terms, or library data in Help links.</li>
         <li><strong>Maps:</strong> If you open a map link, the selected provider receives the coordinates included in that link and ordinary browser/network information. No map link is opened until you choose to open it. See <a href="https://policies.google.com/privacy">Google's privacy policy</a> and <a href="https://www.microsoft.com/en-us/privacy/privacystatement">Microsoft's privacy statement</a> for Bing Maps.</li>
         <li><strong>Sharing:</strong> If you use Windows sharing or the email-sharing option, the app prepares local photo copies and opens the Windows share interface or your email app. Information is transferred to a recipient or service only according to your choices there. Review that service's privacy policy before sending.</li>
         <li><strong>Store and Windows:</strong> Microsoft handles app listing, purchase, download, installation, and operating-system services under <a href="https://privacy.microsoft.com/privacystatement">Microsoft's privacy statement</a>. The app itself does not receive your Microsoft account credentials.</li>

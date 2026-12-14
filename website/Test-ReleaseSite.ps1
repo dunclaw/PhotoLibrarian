@@ -36,9 +36,10 @@ foreach ($requiredText in @(
 foreach ($requiredText in @(
     '<html lang="en">',
     '<title>Privacy policy',
-    'Last updated November 15, 2026',
+    'Last updated December 13, 2026',
     'does not upload your photo or video content',
     'Optional model downloads',
+    'Downloads start only when you request them',
     'does not use advertising, analytics scripts, or tracking cookies',
     'href="help/index.html"',
     'href="index.html"'
@@ -87,6 +88,11 @@ foreach ($route in $pages.Keys) {
 
     $stylesheet = 'styles.css'
     if ($route.StartsWith('help/', [StringComparison]::Ordinal)) {
+        if ($page -cnotmatch '<body>\s*<a class="skip-link" href="#main-content">' -or
+            $page -cnotmatch '<main\b[^>]*id="main-content"[^>]*tabindex="-1"' -or
+            $page -cnotmatch '(?s)<h1\b.*?</h1>.*?<h2 id="[^"]+">') {
+            throw "Help must start with a skip link to focusable main content and have navigable headings: $route"
+        }
         if (-not $page.Contains('href="index.html">Help home</a>') -and $route -cne 'help/index.html') {
             throw "Help guide must link back to the Help home: $route"
         }

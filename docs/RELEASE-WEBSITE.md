@@ -4,7 +4,7 @@ The lightweight product/download page is `website\index.html`; the dedicated
 privacy policy is `website\privacy.html`. Both link to the Help home at
 `help/index.html`. The site uses plain HTML and CSS with no JavaScript,
 cookies, or analytics. The policy describes local photo processing,
-optional model downloads, user-initiated maps/sharing, and web hosting. Review
+optional model downloads, user-initiated Help/maps/sharing, and web hosting. Review
 its contact and service details before using its URL in the Store listing.
 
 Do not add a direct download for the unsigned CI MSIX artifacts: they are Store
@@ -97,8 +97,12 @@ existing product and privacy contract. There is no package install or build step
 ## Help routes
 
 Paths below are relative to the release site root. Keep the paths and heading
-IDs stable for future app Help links. Verify the deployed URLs before linking
-to them from the app; the static pages do not change in-app Help or F1.
+IDs stable for app Help links. Publish guide changes first, then verify each
+deployed page, heading and instruction before shipping the corresponding app
+links. In particular, check that People and suggested tags describes **Get
+latest Model**, the separate selected-photo trial and background opt-in, and
+consent for face downloads. Keep [developer model preparation](../MODEL-ASSETS.md)
+separate from end-user setup.
 
 | Guide | Path | Section anchors |
 | --- | --- | --- |

@@ -33,28 +33,31 @@
         <ul>
           <li><a href="#people">Name people and review matches</a></li>
           <li><a href="#suggested-tags">Review suggested content tags</a></li>
-          <li><a href="#offline-setup">Set up a model or work offline</a></li>
+          <li><a href="#offline-setup">Work offline or set up background tagging</a></li>
         </ul>
       </nav>
       <section>
         <h2 id="people">Name people and review matches</h2>
         <p>Open a photo, choose <strong>Add people tags</strong> in the information pane, and draw a box around a face. Choose an existing person or enter a name, then choose <strong>Save</strong>. Find named photos under <strong>Browse &gt; People</strong>.</p>
-        <p>To check suggested matches, use <strong>Review people suggestions</strong> in the grid toolbar. It works with the photos currently displayed. Select matches and choose <strong>Confirm</strong>, <strong>Not this person</strong>, or <strong>Tag as...</strong> as appropriate. A suggested face match can be wrong.</p>
+        <p>For optional face matching, open <strong>People suggestions</strong> beside Settings and go to <strong>Review</strong>. If files are missing, choose <strong>Set up suggestions</strong>, review the download and choose <strong>Download files</strong>, or choose <strong>Use local files</strong> if you already have the original model files.</p>
+        <p>Setup checks the files but does not start a scan. Choose <strong>Turn on suggestions</strong> (or <strong>Resume suggestions</strong> after a repair) to scan watched photos on this PC while the app is idle. Scans never download files. Turning suggestions off leaves saved faces available.</p>
+        <p>To check matches for the photos currently displayed, choose <strong>Review people suggestions</strong> on the grid toolbar. Select faces before choosing <strong>Confirm</strong>, <strong>Not this person</strong>, or <strong>Tag as...</strong>. With no faces selected, the action applies to the whole group.</p>
       </section>
       <section>
         <h2 id="suggested-tags">Review suggested content tags</h2>
-        <p>With a compatible, approved content-tagging model installed, select one or more photos and choose <strong>Suggest</strong> beside <strong>Descriptive tags</strong> in the information pane. Nothing from that review is saved until you choose <strong>Add suggestions</strong>. This adds the displayed suggestions together; close the review without adding them if you would rather enter your own tags.</p>
-        <p>That review is separate from background tagging. Background tagging is off by default; when enabled it can write model-generated tags under <strong>Auto</strong> while the app is idle.</p>
+        <p>Content tags use a different model from face matching. You don't need to trust a profile or enable background tagging to try it.</p>
+        <ol>
+          <li>Select one or more photos and choose <strong>Suggest</strong> beside <strong>Descriptive tags</strong> in the information pane.</li>
+          <li>If setup appears, choose <strong>Verify local files</strong> if offered. If files are missing or invalid, check the size and storage location before choosing <strong>Get latest Model</strong>. This downloads and verifies the exact version supported by your app for the selected profile. Your photos stay on this PC.</li>
+          <li>Once the files are ready, choose <strong>Try on selected photos</strong>. An already trusted model may go straight to review. Neither setup nor a trial changes your background tagging preference.</li>
+          <li>Check the results. <strong>Add suggestions</strong> saves the displayed suggestions together. Close the review without adding them to leave the photos unchanged.</li>
+        </ol>
       </section>
       <section>
-        <h2 id="offline-setup">Set up a model or work offline</h2>
-        <ol>
-          <li>In <strong>Settings &gt; Automatic content tags</strong>, pick a <strong>Model profile</strong>.</li>
-          <li>In <strong>Model storage</strong>, choose <strong>Download and verify model</strong> if available and online. If you already have the exact compatible files on a local drive, use <strong>Import model assets</strong> and select their folder. PhotoLibrarian verifies the files and copies them without changing the source.</li>
-          <li>Review the profile before choosing <strong>Trust and enable selected profile</strong>. This also turns on background tagging. If you only want on-demand suggestions, turn <strong>Automatically tag photos</strong> off afterward.</li>
-        </ol>
-        <p>Face scanning uses separate models, which the app may need to fetch the first time it scans. Model processing runs on your PC, not on a server. If models are missing and you are offline, you can still add people and <a href="find-and-organize.html#organize">descriptive tags by hand</a>.</p>
-        <p>For maintainers: <a href="https://github.com/dunclaw/PhotoLibrarian/blob/master/MODEL-ASSETS.md#preparing-and-publishing-a-release">developer model preparation and release documentation</a>. These steps are not needed to tag photos.</p>
+        <h2 id="offline-setup">Work offline or set up background tagging</h2>
+        <p><strong>No download needed:</strong> Choose <strong>Add tags by hand</strong> in setup or <a href="find-and-organize.html#organize">type descriptive tags</a> directly. Verified models also work offline.</p>
+        <p><strong>Optional setup:</strong> In <strong>Settings &gt; Recognition</strong>, choose a <strong>Tagging model</strong>. <strong>Get latest Model</strong> is available for the hosted RAM++ and TinyCLIP profiles. If you already have the exact compatible files, open <strong>Advanced model settings &gt; Import model files</strong>. The app verifies and copies the files without changing the source. <strong>Choose model folder</strong> changes the storage location without moving existing files.</p>
+        <p><strong>Optional library-wide tagging:</strong> This is off by default. Under <strong>Verify and trust the tagging model</strong>, verify the files and choose <strong>Trust this profile</strong>. Then separately turn on <strong>Enable background tagging for the library</strong>. While idle, the app can now save tags under <strong>Auto</strong> without asking you to review each photo. Leave it off for selected photos only.</p>
       </section>
     </article>
   </main>
