@@ -60,6 +60,12 @@
     <None Include="..\PhotoLibrarian\Views\ImageGridView.xaml"
           Link="TestAssets\ImageGridView.xaml"
           CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\PhotoLibrarian\Views\PhotoImportDialog.xaml"
+          Link="TestAssets\PhotoImportDialog.xaml"
+          CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\website\help\*.html"
+          Link="TestAssets\help\%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\PhotoLibrarian\Strings\en-US\Resources.resw"
           Link="TestAssets\Resources.resw"
           CopyToOutputDirectory="PreserveNewest" />

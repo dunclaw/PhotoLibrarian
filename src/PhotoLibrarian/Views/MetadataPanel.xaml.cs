@@ -58,6 +58,19 @@ public sealed partial class MetadataPanel : UserControl
 
     public bool FocusNewTagInput() => NewTagBox.Focus(FocusState.Programmatic);
 
+    internal bool CommitsOnFocusLoss(DependencyObject? focused) =>
+        focused == CaptionBox || focused == DateTakenBox || focused == GeotagCoordinatesBox;
+
+    internal HelpTopic GetHelpTopic(DependencyObject? focused)
+    {
+        if (focused == AddPeopleTagsButton || MainWindow.IsWithin(focused, PeopleTagsList))
+            return HelpTopic.People;
+        if (focused == SuggestTagsButton || MainWindow.IsWithin(focused, SuggestTagsSetup) ||
+            MainWindow.IsWithin(focused, SelectedTagReview))
+            return HelpTopic.Tags;
+        return HelpTopic.Organize;
+    }
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         if (ViewModel is null) return;

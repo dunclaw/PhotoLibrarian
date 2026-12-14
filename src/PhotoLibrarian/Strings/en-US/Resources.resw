@@ -1241,4 +1241,44 @@ Backup: {3}
   <data name="PeopleDownloadButton" xml:space="preserve"><value>Download files</value></data>
   <data name="PeopleNotNow" xml:space="preserve"><value>Not now</value></data>
   <data name="PeopleSetupError" xml:space="preserve"><value>People setup couldn't be opened</value></data>
+  <data name="AppHelpButton.Content" xml:space="preserve"><value>Help</value></data>
+  <data name="AppHelpButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Help and keyboard shortcuts (F1)</value></data>
+  <data name="ImportHelpButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Import help</value></data>
+  <data name="ImportHelpButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Import help (F1)</value></data>
+  <data name="RecognitionHelp.Content" xml:space="preserve"><value>Help with suggested tags</value></data>
+  <data name="IndexRecoveryHelp.Content" xml:space="preserve"><value>Help with backups and recovery</value></data>
+  <data name="HelpHeading.Text" xml:space="preserve"><value>PhotoLibrarian Help</value></data>
+  <data name="HelpTopics.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Help topic</value></data>
+  <data name="HelpOnline.Content" xml:space="preserve"><value>Open online guide in browser</value></data>
+  <data name="HelpBrowserUnavailable" xml:space="preserve"><value>Couldn't open the browser. Choose a topic above for offline help, or check your default browser and try again.</value></data>
+  <data name="HelpShortcutsHeading.Text" xml:space="preserve"><value>Keyboard shortcuts</value></data>
+  <data name="HelpShortcuts.Text" xml:space="preserve"><value>F1: Help for the current task&#xA;Esc: Close Help&#xA;Ctrl+T: Enter tags for selected photos&#xA;Ctrl+P: Print photos&#xA;F11: Start or exit a slideshow&#xA;Ctrl+Z / Ctrl+Y: Undo / redo edits</value></data>
+  <data name="HelpHomeTitle" xml:space="preserve"><value>Help home</value></data>
+  <data name="HelpHomeText" xml:space="preserve"><value>Choose a topic above for offline help. Use Add existing folder to browse photos in place, or Import from camera or card to copy selected files. You can tag photos by hand without downloading anything.&#xA;&#xA;Back up your photo folders, including companion XMP files. An index backup cannot restore photos.</value></data>
+  <data name="HelpAddFolderTitle" xml:space="preserve"><value>Add an existing folder</value></data>
+  <data name="HelpAddFolderText" xml:space="preserve"><value>Choose Add existing folder in the empty grid, or Manage library folders in Browse, then Add Folder. Watching a folder indexes photos and videos in place. Adding or removing it does not copy, move or delete your files.</value></data>
+  <data name="HelpImportTitle" xml:space="preserve"><value>Import from a camera or card</value></data>
+  <data name="HelpImportText" xml:space="preserve"><value>Choose a mounted drive or its DCIM folder, then Scan DCIM. Check the selection and destination outside DCIM before choosing Import selected. Leave source deletion off. Open and back up the copies before erasing a card.&#xA;&#xA;No drive letter? Copy the files with File Explorer, keeping XMP files beside the photos, then add the folder.</value></data>
+  <data name="HelpFindTitle" xml:space="preserve"><value>Find photos</value></data>
+  <data name="HelpFindText" xml:space="preserve"><value>Search current photos narrows what you see in Browse. Try rating:&gt;3 or date:2026-04 and press Enter. To search the whole library, select Photo Library and clear other Browse choices and filters.</value></data>
+  <data name="HelpOrganizeTitle" xml:space="preserve"><value>Rate, caption and tag photos</value></data>
+  <data name="HelpOrganizeText" xml:space="preserve"><value>Check the selection first. In the information pane, rate photos, write a caption or type a descriptive tag and press Enter. These changes can apply to all selected photos. Manual tags work offline without a model.</value></data>
+  <data name="HelpPeopleTitle" xml:space="preserve"><value>People and face matching</value></data>
+  <data name="HelpPeopleText" xml:space="preserve"><value>To tag by hand offline, open a photo, choose Add people tags, draw a box and save a name.&#xA;&#xA;For optional matches, open People suggestions &gt; Review. Use local files or choose Set up suggestions and approve Download files. Setup does not scan. Choose Turn on suggestions or Resume suggestions separately. Scans run locally and never download files.</value></data>
+  <data name="HelpTagsTitle" xml:space="preserve"><value>Try suggested tags</value></data>
+  <data name="HelpTagsText" xml:space="preserve"><value>Select photos and choose Suggest beside Descriptive tags. Verify local files or choose Get latest Model to download the exact supported version. Choose Try on selected photos if prompted. Only Add suggestions saves the displayed tags. No trust or background tagging is needed. You can always add tags by hand offline.</value></data>
+  <data name="HelpRecognitionTitle" xml:space="preserve"><value>Model setup and background tagging</value></data>
+  <data name="HelpRecognitionText" xml:space="preserve"><value>Manual tags work offline without a model. In Settings &gt; Recognition, Get latest Model downloads and verifies the supported version of the selected model. Advanced model settings lets you choose storage or import compatible files offline.&#xA;&#xA;To review tags without enabling background tagging, use Suggest, then Try on selected photos. Only Add suggestions saves them. For automatic tagging, open Verify and trust the tagging model, choose Trust this profile, then turn on Enable background tagging for the library separately.</value></data>
+  <data name="HelpEditTitle" xml:space="preserve"><value>Edit without losing originals</value></data>
+  <data name="HelpEditText" xml:space="preserve"><value>Use Make a copy in the viewer before editing to preserve the original file. Rewrite photo changes pixels. Keep recipe saves instructions in metadata or a companion XMP file. For RAW, Export developed copy creates a JPEG or PNG and keeps the recipe in XMP. Undo history ends when you close the app.</value></data>
+  <data name="HelpExportTitle" xml:space="preserve"><value>Export JPEG copies</value></data>
+  <data name="HelpExportText" xml:space="preserve"><value>Right-click a selected photo and choose Export resized copy. Set the folder, size and quality. Choose Remove descriptive metadata if needed, then Export JPEG copies. Existing files are not replaced.</value></data>
+  <data name="HelpShareTitle" xml:space="preserve"><value>Share or email</value></data>
+  <data name="HelpShareText" xml:space="preserve"><value>Share selected photos prepares smaller JPEGs. Check the copies before sending: they can include tags and captions. Choose an app in Windows Share, or attach the copies yourself when using Email (attach manually).</value></data>
+  <data name="HelpPrintTitle" xml:space="preserve"><value>Print photos</value></data>
+  <data name="HelpPrintText" xml:space="preserve"><value>Select JPEG, PNG, TIFF or BMP photos. Choose Print photos on the grid toolbar or press Ctrl+P. Fit keeps the whole photo; Fill frame can crop edges. Check Windows print preview. Only saved pixels print, not recipes. For RAW, export a developed copy first.</value></data>
+  <data name="HelpRecoveryTitle" xml:space="preserve"><value>Missing photos and index repair</value></data>
+  <data name="HelpRecoveryText" xml:space="preserve"><value>Reconnect drives and check File Explorer. Restore missing photos and XMP files from the Recycle Bin or your own backup. An index backup cannot restore photos.&#xA;&#xA;In Settings &gt; Library &gt; Index maintenance, start with Check library index. Repair library index updates the index, not your files.</value></data>
+  <data name="HelpIndexBackupTitle" xml:space="preserve"><value>Save or check an index backup</value></data>
+  <data name="HelpIndexBackupText" xml:space="preserve"><value>Settings &gt; Library &gt; Index maintenance saves or checks a private database snapshot. It may contain paths, locations and people information. Checking it does not restore anything or verify that your photos exist. Back up photos and XMP files separately.</value></data>
 </root>

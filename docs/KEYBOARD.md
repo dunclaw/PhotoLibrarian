@@ -6,6 +6,7 @@ Shortcuts and mouse interactions.
 
 | Action | Shortcut |
 |---|---|
+| Open local Help for the current task | F1 |
 | Select item | Click |
 | Range select | Shift+Click |
 | Toggle item in selection | Ctrl+Click |
@@ -31,6 +32,14 @@ Shortcuts and mouse interactions.
 | Undo / redo pending editor changes | Ctrl+Z / Ctrl+Y |
 | Print selected photos | Ctrl+P |
 | Confirm / reject selected people suggestions | C / R (People review) |
+
+In Help, use Tab to reach the topic list and arrow keys to choose a guide.
+Press Esc to dismiss the flyout. The status bar's **Help** button opens Help
+home. F1 uses the current view and focused control, with Help home as the
+fallback. Import handles F1 inside its dialog; other dialogs keep their own
+keys. F1 leaves caption, capture date and coordinate fields alone so opening
+Help won't commit an edit. Only **Open online guide in browser** needs an
+internet connection.
 
 People review keeps the next remaining face selected after confirmation or rejection,
 so repeated C/R presses can review a group without selecting each face again.

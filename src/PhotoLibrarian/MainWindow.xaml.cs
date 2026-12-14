@@ -1132,7 +1132,7 @@ public sealed partial class MainWindow : Window
         (InputKeyboardSource.GetKeyStateForCurrentThread(key) &
          Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
 
-    private static bool IsWithin(DependencyObject? element, DependencyObject ancestor)
+    internal static bool IsWithin(DependencyObject? element, DependencyObject ancestor)
     {
         for (var current = element; current is not null; current = VisualTreeHelper.GetParent(current))
         {
@@ -1687,6 +1687,45 @@ public sealed partial class MainWindow : Window
             TopRibbon.IsEnabled = true;
             UpdateHistoryControls();
         }
+    }
+
+    private void OnHelpClick(object sender, RoutedEventArgs e)
+    {
+        ViewerOverlay.StopFocusGuard();
+        HelpView.ShowAt(HelpButton, HelpTopic.Home);
+    }
+
+    private void OnHelpInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (_isClosing || _slideshow is not null || AppRoot.XamlRoot is not { } root) return;
+
+        // Don't steal focus from a popup or commit a pending metadata edit on focus loss.
+        var focused = GetFocusedElement();
+        if ((focused is not null && !IsWithin(focused, AppRoot)) ||
+            MetadataDetailPanel.CommitsOnFocusLoss(focused) ||
+            VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(popup => popup.Child is not ToolTip))
+            return;
+
+        args.Handled = true;
+        ViewerOverlay.StopFocusGuard();
+        var topic = HelpService.Resolve(ActiveSurface, GetFocusedHelpTopic(focused),
+            ActiveSurface == OverlaySurface.Library && ViewModel.ImageGrid.LibraryState == LibraryGridState.FirstUse);
+        HelpView.ShowAt(IsComparisonOpen ? ComparisonOverlay : HelpButton, topic);
+    }
+
+    private HelpTopic? GetFocusedHelpTopic(DependencyObject? focused)
+    {
+        if (focused == HelpButton) return HelpTopic.Home;
+        if (ActiveSurface == OverlaySurface.Settings) return SettingsPanel.GetHelpTopic(focused);
+        if (ActiveSurface is not (OverlaySurface.Library or OverlaySurface.Viewer)) return null;
+
+        if (ViewerOverlay.IsManualFaceTagging || focused == FaceDetectionButton) return HelpTopic.People;
+        if (ViewerOverlay.IsCropping || ViewerOverlay.IsStraightening || ViewerOverlay.IsRedEyeRemoving)
+            return HelpTopic.Edit;
+        if (IsWithin(focused, MetadataDetailPanel)) return MetadataDetailPanel.GetHelpTopic(focused);
+        if (IsWithin(focused, LibrarySearchBox) || IsWithin(focused, FolderNavPanel)) return HelpTopic.Find;
+        if (IsWithin(focused, ImageGridPanel)) return ImageGridPanel.GetHelpTopic(focused);
+        return null;
     }
 
     private void OnSettingsClick(object sender, RoutedEventArgs e)

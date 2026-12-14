@@ -50,6 +50,16 @@ public sealed partial class ImageGridView : UserControl
     private void OnPrintClick(object sender, RoutedEventArgs e) =>
         PrintRequested?.Invoke(sender, e);
 
+    internal HelpTopic? GetHelpTopic(DependencyObject? focused)
+    {
+        if (focused == ImportButton || focused == FirstUseImportButton) return HelpTopic.Import;
+        if (focused == AddExistingFolderButton) return HelpTopic.AddFolder;
+        if (focused == PeopleReviewButton) return HelpTopic.People;
+        if (focused == PrintButton) return HelpTopic.Print;
+        if (focused == ShareButton) return HelpTopic.Share;
+        return null;
+    }
+
     /// <summary>Highlights the given face's rectangle over its image's grid thumbnail, if
     /// currently rendered. Pass null to clear. Forwarded from the Browse panel on hover.</summary>
     public void SetFaceHighlight(ImageThumbnailViewModel? item, Core.Models.FaceRegion? region) =>

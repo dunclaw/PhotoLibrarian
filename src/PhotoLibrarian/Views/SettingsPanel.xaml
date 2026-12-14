@@ -70,7 +70,7 @@
                 <StackPanel x:Name="LibrarySection" Spacing="8">
                     <TextBlock x:Uid="SettingsLibraryHeading"
                                Style="{StaticResource SettingsSectionHeadingStyle}" />
-                    <Button x:Uid="SettingsManageFoldersButton"
+                    <Button x:Name="ManageFoldersButton" x:Uid="SettingsManageFoldersButton"
                             AutomationProperties.AutomationId="SettingsManageFoldersButton"
                             Style="{StaticResource SettingsActionStyle}"
                             Click="OnManageFolders" />
@@ -102,6 +102,10 @@
                                     AutomationProperties.AutomationId="CheckIndexBackupButton"
                                     Style="{StaticResource SettingsActionStyle}"
                                     Click="OnCheckIndexBackup" />
+                            <Button x:Uid="IndexRecoveryHelp"
+                                    AutomationProperties.AutomationId="IndexRecoveryHelp"
+                                    Style="{StaticResource SettingsActionStyle}"
+                                    Click="OnRecoveryHelp" />
                             <TextBlock x:Name="CacheSizeText"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                        Style="{StaticResource CaptionTextBlockStyle}"
@@ -226,6 +230,10 @@
                     <TextBlock x:Uid="TagBackgroundDescription"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                TextWrapping="Wrap" />
+                    <Button x:Uid="RecognitionHelp"
+                            AutomationProperties.AutomationId="RecognitionHelp"
+                            Style="{StaticResource SettingsActionStyle}"
+                            Click="OnRecognitionHelp" />
                     <ProgressBar x:Name="AutoTaggingProgress"
                                  x:Uid="SettingsAutoTaggingProgress"
                                  AutomationProperties.AutomationId="AutoTaggingProgress"

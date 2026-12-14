@@ -58,6 +58,22 @@ public sealed partial class SettingsPanel : UserControl
         }
     }
 
+    internal HelpTopic GetHelpTopic(DependencyObject? focused)
+    {
+        if (MainWindow.IsWithin(focused, RecognitionSection)) return HelpTopic.Recognition;
+        if (focused == SaveIndexBackupButton || focused == CheckIndexBackupButton) return HelpTopic.IndexBackup;
+        if (MainWindow.IsWithin(focused, IndexMaintenanceSection) || focused == CancelIndexMaintenanceButton)
+            return HelpTopic.Recovery;
+        if (focused == ManageFoldersButton) return HelpTopic.AddFolder;
+        return HelpTopic.Home;
+    }
+
+    private void OnRecoveryHelp(object sender, RoutedEventArgs e) =>
+        HelpView.ShowAt((FrameworkElement)sender, HelpTopic.Recovery);
+
+    private void OnRecognitionHelp(object sender, RoutedEventArgs e) =>
+        HelpView.ShowAt((FrameworkElement)sender, HelpTopic.Recognition);
+
     internal void FocusIndexMaintenance()
     {
         if (!IsLoaded)

@@ -1,6 +1,7 @@
 // Copyright (c) Duncan Lawler. All Rights Reserved.
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.Windows.Storage.Pickers;
 using PhotoLibrarian.Core.Models;
 using PhotoLibrarian.Core.Services;
@@ -44,6 +45,16 @@ public sealed partial class PhotoImportDialog : ContentDialog
         if (!string.IsNullOrWhiteSpace(destinationRoot))
             DestinationFolderBox.Text = destinationRoot;
         UpdateSelectionStatus();
+    }
+
+    private void OnImportHelpClick(object sender, RoutedEventArgs e) =>
+        HelpView.ShowAt(ImportHelpButton, HelpTopic.Import);
+
+    private void OnImportHelpInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (!MainWindow.IsWithin(FocusManager.GetFocusedElement(XamlRoot) as DependencyObject, this)) return;
+        args.Handled = true;
+        HelpView.ShowAt(ImportHelpButton, HelpTopic.Import);
     }
 
     private async void OnBrowseSourceClick(object sender, RoutedEventArgs e)

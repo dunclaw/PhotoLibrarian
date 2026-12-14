@@ -1,0 +1,28 @@
+<UserControl
+    x:Class="PhotoLibrarian.Views.HelpView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer MaxWidth="384" MaxHeight="440"
+                  HorizontalScrollMode="Disabled"
+                  VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="12">
+            <TextBlock x:Uid="HelpHeading"
+                       AutomationProperties.HeadingLevel="Level1"
+                       Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap" />
+            <ComboBox x:Name="Topics" x:Uid="HelpTopics"
+                      AutomationProperties.AutomationId="HelpTopics"
+                      HorizontalAlignment="Stretch"
+                      SelectionChanged="OnTopicChanged" />
+            <TextBlock x:Name="Guidance" AutomationProperties.LiveSetting="Polite"
+                       TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+            <HyperlinkButton x:Uid="HelpOnline" AutomationProperties.AutomationId="HelpOnline"
+                             Click="OnOpenOnline" />
+            <InfoBar x:Name="LaunchError" AutomationProperties.AutomationId="HelpLaunchError"
+                     IsOpen="False" />
+            <TextBlock x:Uid="HelpShortcutsHeading"
+                       AutomationProperties.HeadingLevel="Level2"
+                       Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+            <TextBlock x:Uid="HelpShortcuts" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

@@ -83,18 +83,29 @@ public sealed class KeyboardShortcutTests
     }
 
     [Fact]
-    public void ExistingWindowAcceleratorsRemainTheOnlyF11AndPrintBindings()
+    public void HelpHasAnUnmodifiedShortcutWithoutReplacingSlideshowOrPrint()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "TestAssets", "MainWindow.xaml");
-        var accelerators = XDocument.Load(path)
-            .Descendants()
-            .Where(element => element.Name.LocalName == "KeyboardAccelerator")
-            .ToArray();
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var assets = Path.Combine(AppContext.BaseDirectory, "TestAssets");
+        var window = XDocument.Load(Path.Combine(assets, "MainWindow.xaml"));
+        var import = XDocument.Load(Path.Combine(assets, "PhotoImportDialog.xaml"));
+        foreach (var surface in new[] { window, import })
+        {
+            var help = Assert.Single(surface.Descendants(), element =>
+                element.Name.LocalName == "KeyboardAccelerator" && (string?)element.Attribute("Key") == "F1");
+            Assert.Null(help.Attribute("Modifiers"));
+            Assert.Equal(surface == window ? "OnHelpInvoked" : "OnImportHelpInvoked", (string?)help.Attribute("Invoked"));
+            Assert.Contains(surface.Descendants(), element =>
+                element.Name.LocalName == "Button" &&
+                (string?)element.Attribute("AutomationProperties.AcceleratorKey") == "F1" &&
+                element.Attribute(x + "Uid") is not null);
+        }
 
-        Assert.Contains(accelerators, element =>
+        var accelerators = window.Descendants().Where(element => element.Name.LocalName == "KeyboardAccelerator");
+        Assert.Single(accelerators, element =>
             (string?)element.Attribute("Key") == "F11" &&
             (string?)element.Attribute("Invoked") == "OnSlideshowInvoked");
-        Assert.Contains(accelerators, element =>
+        Assert.Single(accelerators, element =>
             (string?)element.Attribute("Key") == "P" &&
             (string?)element.Attribute("Modifiers") == "Control" &&
             (string?)element.Attribute("Invoked") == "OnPrintPhotosInvoked");

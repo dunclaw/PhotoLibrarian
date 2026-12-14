@@ -6,6 +6,10 @@
     PrimaryButtonClick="OnPrimaryButtonClick"
     CloseButtonClick="OnCloseButtonClick">
 
+    <ContentDialog.KeyboardAccelerators>
+        <KeyboardAccelerator Key="F1" Invoked="OnImportHelpInvoked" />
+    </ContentDialog.KeyboardAccelerators>
+
     <ContentDialog.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
@@ -52,8 +56,20 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <TextBlock x:Uid="PhotoImportDescription"
-                   TextWrapping="Wrap" />
+        <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Uid="PhotoImportDescription" TextWrapping="Wrap" />
+            <Button x:Name="ImportHelpButton" x:Uid="ImportHelpButton"
+                    AutomationProperties.AutomationId="ImportHelpButton"
+                    AutomationProperties.AcceleratorKey="F1"
+                    Grid.Column="1" VerticalAlignment="Top"
+                    Click="OnImportHelpClick">
+                <SymbolIcon Symbol="Help" />
+            </Button>
+        </Grid>
 
         <StackPanel Grid.Row="1" Style="{StaticResource FormSection}">
             <StackPanel Style="{StaticResource SettingRow}">

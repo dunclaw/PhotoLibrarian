@@ -4,6 +4,8 @@ Detailed feature descriptions and behavior. See the [README](../README.md) for t
 
 ## Highlights
 
+- **Help** in the status bar opens local instructions and [keyboard shortcuts](KEYBOARD.md). Press **F1** for the current task, or use the help buttons in Import, **Settings > Recognition** and **Settings > Library > Index maintenance**. Choose another topic, including Help home, without going online. Only **Open online guide in browser** opens the public website; the link contains no photo paths, search terms or library data.
+
 - **Compare selected photos** fills the existing window with synchronized zoom/pan and source-pixel 100% inspection. One command adapts automatically: two photos side by side, or a grid for larger selections. Temporarily remove candidates and restore them without deleting files or changing selection, ratings, recipes or edit history; **Back to library** returns to the original grid. Uses recipe-aware raster loading and local RAW development; see [media, controls and resource limits](COMPARE-AND-SURVEY.md).
 
 - 🚀 **Custom virtualized grid** that handles 18 000+ items per folder smoothly. No `ItemsRepeater` layout cycles, no per-item bindings — just a `Canvas` with a recycled element pool.

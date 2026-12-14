@@ -1,5 +1,6 @@
 // Copyright (c) Duncan Lawler. All Rights Reserved.
 using System.Xml.Linq;
+using PhotoLibrarian.Services;
 using Xunit;
 
 namespace PhotoLibrarian.Tests;
@@ -32,6 +33,48 @@ public sealed class OverlayNavigationStateTests
             viewer);
 
         Assert.Equal((OverlaySurface)expected, actual);
+    }
+
+    [Fact]
+    public void ContextHelpUsesTheActiveTaskAndFallsBackToHome()
+    {
+        Assert.Equal(HelpTopic.AddFolder, HelpService.Resolve(OverlaySurface.Library, null, firstUse: true));
+        Assert.Equal(HelpTopic.Import, HelpService.Resolve(OverlaySurface.Library, HelpTopic.Import, firstUse: true));
+        Assert.Equal(HelpTopic.Find, HelpService.Resolve(OverlaySurface.Library, null, firstUse: false));
+        Assert.Equal(HelpTopic.Edit, HelpService.Resolve(OverlaySurface.Editor, HelpTopic.Find, false));
+        Assert.Equal(HelpTopic.People, HelpService.Resolve(OverlaySurface.PeopleReview, HelpTopic.Tags, false));
+        Assert.Equal(HelpTopic.Recovery, HelpService.Resolve(OverlaySurface.Settings, HelpTopic.Recovery, false));
+        Assert.Equal(HelpTopic.Home, HelpService.Resolve(OverlaySurface.Comparison, HelpTopic.Edit, false));
+        Assert.Equal(HelpService.GetUri(HelpTopic.Home), HelpService.GetUri((HelpTopic)(-1)));
+    }
+
+    [Fact]
+    public void EveryHelpTopicHasLocalGuidanceAndAPublicGuideWithoutQueryData()
+    {
+        var assets = Path.Combine(AppContext.BaseDirectory, "TestAssets");
+        var resources = XDocument.Load(Path.Combine(assets, "Resources.resw")).Descendants("data")
+            .Where(entry => !string.IsNullOrWhiteSpace(entry.Element("value")?.Value))
+            .Select(entry => (string)entry.Attribute("name")!)
+            .ToHashSet(StringComparer.Ordinal);
+        var destinations = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var topic in Enum.GetValues<HelpTopic>())
+        {
+            Assert.Contains($"Help{topic}Title", resources);
+            Assert.Contains($"Help{topic}Text", resources);
+            var uri = HelpService.GetUri(topic);
+            Assert.Matches(
+                @"^https://white-river-0e3c4521e\.4\.azurestaticapps\.net/help/[a-z-]+\.html(#[a-z-]+)?$",
+                uri.AbsoluteUri);
+            Assert.True(destinations.Add(uri.AbsoluteUri));
+            var page = File.ReadAllText(Path.Combine(assets, "help", uri.Segments[^1]));
+            if (topic == HelpTopic.Home)
+                Assert.Equal("/help/index.html", uri.AbsolutePath);
+            else
+            {
+                Assert.NotEmpty(uri.Fragment);
+                Assert.Contains($"<h2 id=\"{uri.Fragment[1..]}\">", page);
+            }
+        }
     }
 
     [Fact]
