@@ -1,4 +1,5 @@
 // Copyright (c) Duncan Lawler. All Rights Reserved.
+using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.Storage.Pickers;
 using PhotoLibrarian.Core.Models;
@@ -60,16 +61,24 @@ public sealed partial class ImageViewerOverlay
             !ReferenceEquals(player.Source, _videoSource.Source))
             return null;
 
-        var session = player.PlaybackSession;
-        if (!session.CanPause || !session.CanSeek || session.IsProtected ||
-            session.NaturalVideoWidth == 0 || session.NaturalVideoHeight == 0)
+        try
+        {
+            var session = player.PlaybackSession;
+            var state = session.PlaybackState;
+            var position = session.Position;
+            if (!current.Frames.TryGetRevision(state, position, out long revision) ||
+                !session.CanPause || !session.CanSeek || session.IsProtected ||
+                session.NaturalVideoWidth == 0 || session.NaturalVideoHeight == 0 ||
+                position < TimeSpan.Zero || position > session.NaturalDuration ||
+                session.PlaybackState != state || position != session.Position)
+                return null;
+            return new PausedFrame(current, position, revision);
+        }
+        catch (COMException ex)
+        {
+            DebugLog.WriteLine($"Video: playback session unavailable for frame capture (0x{ex.HResult:X8})");
             return null;
-        var position = session.Position;
-        if (position < TimeSpan.Zero || position > session.NaturalDuration ||
-            !current.Frames.TryGetRevision(session.PlaybackState, position, out long revision) ||
-            position != session.Position)
-            return null;
-        return new PausedFrame(current, position, revision);
+        }
     }
 
     private bool IsCurrentFrame(FrameSave save) => GetPausedFrame() == save.Frame;
