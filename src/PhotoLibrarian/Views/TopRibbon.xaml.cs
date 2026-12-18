@@ -285,7 +285,50 @@ public sealed partial class TopRibbon : UserControl
     public bool HasVideoEditPreview => _videoEditPreviewReady;
 
     internal bool IsVideoAudioFlyoutOpen => VideoAudioFlyout.IsOpen;
-    internal bool IsVideoOptionsFlyoutOpen => IsVideoAudioFlyoutOpen || VideoColorFlyout.IsOpen;
+    internal bool IsVideoOptionsFlyoutOpen => IsVideoAudioFlyoutOpen || VideoColorFlyout.IsOpen ||
+        VideoEditSpeedBox.IsDropDownOpen;
+
+    internal IEnumerable<VideoContextCommand> GetVideoContextCommands(bool isViewer)
+    {
+        if (!IsEnabled || (isViewer && !_videoEditActive)) yield break;
+
+        // Grid commands start a new session. Never borrow checked states or track
+        // capabilities from a video that was previously open in the viewer.
+        if (!isViewer || TrimVideoButton.IsEnabled)
+            yield return new("VideoTrim", TrimVideoButton.Label,
+                () => TrimVideoButton.IsChecked = TrimVideoButton.IsChecked != true,
+                isViewer && TrimVideoButton.IsChecked == true);
+        if (!isViewer || StabilizeVideoButton.IsEnabled)
+            yield return new("VideoStabilize", StabilizeVideoButton.Label,
+                () => StabilizeVideoButton.IsChecked = StabilizeVideoButton.IsChecked != true,
+                isViewer && StabilizeVideoButton.IsChecked == true);
+        if (!isViewer || RotateVideoLeftButton.IsEnabled)
+            yield return new("VideoRotateLeft", RotateVideoLeftButton.Label, () => ChangeVideoRotation(-1));
+        if (!isViewer || RotateVideoRightButton.IsEnabled)
+            yield return new("VideoRotateRight", RotateVideoRightButton.Label, () => ChangeVideoRotation(1));
+        if (!isViewer || VideoColorButton.IsEnabled)
+            yield return new("VideoColor", VideoColorButton.Label, ShowVideoColor);
+        if (!isViewer || VideoEditSpeedBox.IsEnabled)
+            yield return new("VideoSpeed", VideoEditStrings.Get("VideoEditSpeedLabel/Text"), ShowVideoSpeed);
+        if (isViewer && VideoAudioButton.IsEnabled)
+            yield return new("VideoAudio", VideoAudioButton.Label, ShowVideoAudio);
+        if (isViewer && RemoveAudioBox.IsEnabled && _videoTrimInfo is { HasAudio: true })
+            yield return new("VideoRemoveAudio", RemoveAudioBox.Label,
+                () => RemoveAudioBox.IsChecked = RemoveAudioBox.IsChecked != true, RemoveAudioBox.IsChecked == true);
+        if (!isViewer || VideoSoundtrackButton.IsEnabled)
+            yield return new("VideoSoundtrack", isViewer && _videoSoundtrackPath is not null
+                ? VideoEditStrings.Get("VideoEditChooseSoundtrack/Text") : _addSoundtrackLabel,
+                () => VideoSoundtrackPickerClicked?.Invoke(this, EventArgs.Empty));
+        if (!isViewer) yield break;
+        if (ClearVideoSoundtrackItem.IsEnabled)
+            yield return new("VideoClearSoundtrack", ClearVideoSoundtrackItem.Text, () => SetVideoSoundtrackPath(null));
+        if (ExportVideoEditButton.IsEnabled)
+            yield return new("VideoExport", ExportVideoEditButton.Label,
+                () => VideoEditExportClicked?.Invoke(this, EventArgs.Empty));
+        if (HasVideoEditChanges && !_videoEditBusy)
+            yield return new("VideoReset", CancelVideoEditButton.Label,
+                () => VideoEditCancelClicked?.Invoke(this, EventArgs.Empty));
+    }
 
     public void SetVideoEditProgress(double progress)
     {
@@ -449,17 +492,27 @@ public sealed partial class TopRibbon : UserControl
             VideoAudioFlyout.Hide();
     }
 
-    private void OnVideoAudioClick(object sender, RoutedEventArgs args)
+    private void OnVideoAudioClick(object sender, RoutedEventArgs args) => ShowVideoAudio();
+
+    private void ShowVideoAudio()
     {
         // Anchor to the toolbar, not to the overflow popup that is closing.
         VideoEditTools.IsOpen = false;
         VideoAudioFlyout.ShowAt(VideoEditTools);
     }
 
-    private void OnVideoColorClick(object sender, RoutedEventArgs args)
+    private void OnVideoColorClick(object sender, RoutedEventArgs args) => ShowVideoColor();
+
+    private void ShowVideoColor()
     {
         VideoEditTools.IsOpen = false;
         VideoColorFlyout.ShowAt(VideoEditTools);
+    }
+
+    private void ShowVideoSpeed()
+    {
+        VideoEditSpeedBox.Focus(FocusState.Keyboard);
+        VideoEditSpeedBox.IsDropDownOpen = true;
     }
 
     private void OnVideoRotateLeftClick(object sender, RoutedEventArgs args) =>

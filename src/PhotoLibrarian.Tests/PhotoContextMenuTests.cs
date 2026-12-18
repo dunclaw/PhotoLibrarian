@@ -79,15 +79,37 @@ public sealed class PhotoContextMenuTests
         await viewer.PreviousImageCommand.ExecuteAsync(null);
 
         var target = PhotoContextMenuTarget.Create(viewer.CurrentEntry, false)!;
+        var command = new VideoContextCommand("VideoTrim", "Trim",
+            () => throw new InvalidOperationException("Must not edit a different video."));
 
         Assert.Same(third, target.Entry);
         Assert.True(target.IsCurrent(viewer.CurrentEntry));
         Assert.Equal(new[] { first, second }, gridSelection);
         await viewer.NextImageCommand.ExecuteAsync(null);
         Assert.False(target.IsCurrent(viewer.CurrentEntry));
+        Assert.False(command.TryExecute(target, viewer.CurrentEntry, [command]));
         Assert.Same(first, viewer.CurrentEntry);
         viewer.CloseCommand.Execute(null);
         Assert.False(target.IsCurrent(viewer.CurrentEntry));
+        Assert.False(command.TryExecute(target, viewer.CurrentEntry, [command]));
+    }
+
+    [Fact]
+    public void GridMenuRejectsReplacedSelectionOrReusedThumbnail()
+    {
+        var clip = Video("clip.mp4");
+        var photo = Photo("first.jpg");
+        var menu = new MediaMenuSelection([clip, photo]);
+        var first = new ImageThumbnailViewModel(clip, captureRecipeStamp: false);
+        var second = new ImageThumbnailViewModel(photo, captureRecipeStamp: false);
+
+        Assert.True(menu.IsCurrent([first, second]));
+        Assert.False(menu.IsCurrent([first]));
+        second.UpdateEntry(Photo("second.jpg"));
+        Assert.False(menu.IsCurrent([first, second]));
+        second.UpdateEntry(photo);
+        clip.MediaType = MediaType.Image;
+        Assert.False(menu.IsCurrent([first, second]));
     }
 
     [Fact]
@@ -138,6 +160,24 @@ public sealed class PhotoContextMenuTests
 
         Assert.Equal(ConfirmedPhotoActionResult.Stale, result);
         Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task VideoEditsBlockFileChangesBeforeAndDuringConfirmation()
+    {
+        var clip = Video("source.mp4");
+        bool editing = false;
+        var target = PhotoContextMenuTarget.Create(clip, false, () => editing)!;
+        Task ChangeFile() => throw new InvalidOperationException("Must not change the video source.");
+        var result = await target.ExecuteConfirmedAsync(() => clip, () =>
+        {
+            editing = true;
+            return Task.FromResult(true);
+        }, ChangeFile);
+        Assert.Equal(ConfirmedPhotoActionResult.Stale, result);
+        Assert.True(target.IsCurrent(clip));
+        Assert.Equal(ConfirmedPhotoActionResult.Stale, await target.ExecuteConfirmedAsync(() => clip,
+            () => throw new InvalidOperationException("Must not confirm a protected file change."), ChangeFile));
     }
 
     [Fact]
@@ -231,8 +271,8 @@ public sealed class PhotoContextMenuTests
         foreach (var id in new[] { "CopyEditSettings", "PasteEditSettings", "SyncEditSettings" })
             Assert.Contains($"\"{id}\");", source);
         Assert.Contains("CopyEditGroupsAsync(primary.Entry, groups.Groups)", source);
-        Assert.Contains("PasteEditGroupsAsync(selectedEntriesForEdit, groups.Groups)", source);
-        Assert.Contains("SyncEditGroupsAsync(primary.Entry, selectedEntriesForEdit, groups.Groups)", source);
+        Assert.Contains("PasteEditGroupsAsync(selectedEntries, groups.Groups)", source);
+        Assert.Contains("SyncEditGroupsAsync(primary.Entry, selectedEntries, groups.Groups)", source);
         Assert.Contains("clipboard.Groups", source);
         Assert.Contains("EditSettingGroupDialog.ShowAsync(", source);
     }

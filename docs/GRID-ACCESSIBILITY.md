@@ -97,6 +97,15 @@ Narrator speech, context-menu keyboard opening/dismissal, or edit/save operation
 The separate `-ViewerContextMenu` suite tests physical menu-key and Shift+F10
 delivery in the foreground synthetic host, including Escape and focus return.
 
+To check grid and viewer menus and video toolbar routing without activating a
+window, build the x64 Release accessibility host as in [BUILD.md](BUILD.md)
+and run this unpackaged fixture. Read `accessibility-results.json` in the
+host's build output (not `AppX`); `failure` should be null.
+
+```powershell
+dotnet run --no-build --no-restore --project .\src\PhotoLibrarian.AccessibilityTests\PhotoLibrarian.AccessibilityTests.csproj -c Release --property:Platform=x64 -- --video-context-menu
+```
+
 The keyboard ownership policy and contrast-resource contracts have focused xUnit
 regressions (the repository uses the executable runner with .NET 10):
 

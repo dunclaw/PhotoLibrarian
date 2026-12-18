@@ -723,6 +723,8 @@ public sealed partial class ImageGridView : UserControl
     public event EventHandler<IReadOnlyList<Core.Models.ImageEntry>?>? SlideshowRequested;
 
     internal event EventHandler<PhotoFuseSelection>? SelectedPhotoFuseRequested;
+    internal Func<PhotoContextMenuTarget, bool, IEnumerable<VideoContextCommand>>? VideoContextCommands { get; set; }
+    internal Func<PhotoContextMenuTarget, bool, VideoContextCommand, Task>? InvokeVideoContextCommandAsync { get; set; }
 
     private void OnSlideshowClick(object sender, RoutedEventArgs e) =>
         SlideshowRequested?.Invoke(this, null);
@@ -769,7 +771,7 @@ public sealed partial class ImageGridView : UserControl
 
     private void OnContextMenuRequested(object? sender, Controls.ContextMenuRequestedEventArgs e)
     {
-        if (ViewModel is null) return;
+        if (ViewModel is null || _isContextOperationRunning) return;
 
         var primary = e.PrimaryItem;
         var selected = ViewModel.SelectedImages.Count > 0
@@ -777,42 +779,51 @@ public sealed partial class ImageGridView : UserControl
             : new List<ImageThumbnailViewModel> { primary };
         var menu = new MenuFlyout();
         PopulatePhotoContextMenu(menu, primary, selected);
-        menu.ShowAt(e.Source, e.Position);
+        if (menu.Items.Count > 0)
+            menu.ShowAt(e.Source, e.Position);
+        else
+            App.ViewModel.StatusText = PhotoContextMenuStrings.Get("PhotoContextStale");
     }
 
     public void PopulateViewerContextMenu(MenuFlyout menu, PhotoContextMenuTarget target)
     {
+        if (ViewModel is null || _isContextOperationRunning) return;
         var primary = new ImageThumbnailViewModel(target.Entry);
         PopulatePhotoContextMenu(menu, primary, [primary], target);
     }
 
     private bool _isContextOperationRunning;
 
-    private void PopulatePhotoContextMenu(
+    internal void PopulatePhotoContextMenu(
         MenuFlyout menu,
         ImageThumbnailViewModel primary,
         List<ImageThumbnailViewModel> selected,
         PhotoContextMenuTarget? viewerTarget = null)
     {
-        if (ViewModel is null) return;
+        menu.Items.Clear();
+        if (!selected.Contains(primary)) return;
         bool isMulti = selected.Count > 1;
         bool isViewer = viewerTarget is not null;
-        var ops = App.ViewModel.PhotoOps;
-        menu.Items.Clear();
+        var selectedEntries = selected.Select(vm => vm.Entry).ToArray();
+        var selection = new MediaMenuSelection(selectedEntries);
+        string prefix = isViewer ? "Viewer" : "Grid";
+        if (!selection.IsCurrent(selected)) return;
 
         bool CanExecute()
         {
-            if (_isContextOperationRunning) return false;
-            if (viewerTarget is null || viewerTarget.IsCurrent(App.ViewModel.ImageViewer.CurrentEntry))
-                return true;
+            if (_isContextOperationRunning || ViewModel is null) return false;
+            bool current = viewerTarget is not null
+                ? viewerTarget.IsCurrent(App.ViewModel.ImageViewer.CurrentEntry)
+                : !App.ViewModel.ImageViewer.IsOpen && selection.IsCurrent(selected) &&
+                    selection.IsCurrent(GetSelectedItems());
+            if (current) return true;
             App.ViewModel.StatusText = PhotoContextMenuStrings.Get("PhotoContextStale");
             return false;
         }
 
-        void AddAction(MenuFlyoutItem item, Func<Task> action, string id)
+        void AddAction(MenuFlyoutItem item, Func<Task> action, string id, MenuFlyoutSubItem? parent = null)
         {
-            AutomationProperties.SetAutomationId(item, (isViewer ? "Viewer" : "Grid") + id);
-            item.IsEnabled &= !_isContextOperationRunning;
+            AutomationProperties.SetAutomationId(item, prefix + id);
             item.Click += async (_, _) =>
             {
                 if (!CanExecute()) return;
@@ -831,7 +842,7 @@ public sealed partial class ImageGridView : UserControl
                     _isContextOperationRunning = false;
                 }
             };
-            menu.Items.Add(item);
+            (parent?.Items ?? menu.Items).Add(item);
         }
 
         void AddSyncAction(MenuFlyoutItem item, Action action, string id)
@@ -843,221 +854,274 @@ public sealed partial class ImageGridView : UserControl
             }, id);
         }
 
-        if (!isViewer)
+        if (!isViewer && !isMulti)
         {
-            AddSyncAction(new MenuFlyoutItem { Text = "View file", IsEnabled = !isMulti }, () =>
+            AddSyncAction(new MenuFlyoutItem { Text = PhotoContextMenuStrings.Get("PhotoContextViewFile") }, () =>
             {
-                ViewModel.SelectedImage = primary;
-                ViewModel.OpenViewerCommand.Execute(null);
+                App.ViewModel.ImageGrid.SelectedImage = primary;
+                App.ViewModel.ImageGrid.OpenViewerCommand.Execute(null);
             }, "ViewFile");
-            var comparisonEntries = selected.Select(item => item.Entry).ToArray();
-            AddSyncAction(new MenuFlyoutItem
+        }
+        if (selection.SingleVideo is { } video && VideoContextCommands is { } commands &&
+            InvokeVideoContextCommandAsync is { } invoke)
+        {
+            var edit = new MenuFlyoutSubItem
             {
-                Text = ComparisonStrings.Get("ComparisonCompareMenu/Text"),
-                IsEnabled = PhotoComparisonSession.CanOpen(comparisonEntries)
-            }, OpenComparison, "Compare");
+                Text = PhotoContextMenuStrings.Get("VideoContextEdit"),
+                Icon = new SymbolIcon(Symbol.Edit)
+            };
+            AutomationProperties.SetAutomationId(edit, prefix + "EditVideo");
+            foreach (var command in commands(video, isViewer))
+            {
+                MenuFlyoutItem item = command.IsChecked is bool value
+                    ? new ToggleMenuFlyoutItem { IsChecked = value }
+                    : new MenuFlyoutItem();
+                item.Text = command.Text;
+                AutomationProperties.SetName(item, command.Text);
+                AddAction(item, () => invoke(video, isViewer, command), command.Id, edit);
+            }
+            if (edit.Items.Count > 0) menu.Items.Add(edit);
         }
 
-        var slideshowItem = new MenuFlyoutItem
+        if (selection.PhotosOnly)
         {
-            Text = isMulti ? $"Slideshow ({selected.Count})" : "Slideshow from here",
-            Icon = new FontIcon { Glyph = "\uE786" },
-            KeyboardAcceleratorTextOverride = "F11"
-        };
-        var selectedEntries = selected.Select(vm => vm.Entry).ToArray();
-        AddSyncAction(slideshowItem, () => SlideshowRequested?.Invoke(this, selectedEntries), "ContextSlideshow");
+            if (!isViewer)
+            {
+                AddSyncAction(new MenuFlyoutItem
+                {
+                    Text = ComparisonStrings.Get("ComparisonCompareMenu/Text"),
+                    IsEnabled = PhotoComparisonSession.CanOpen(selectedEntries)
+                }, OpenComparison, "Compare");
+            }
+            var slideshowItem = new MenuFlyoutItem
+            {
+                Text = isMulti ? $"Slideshow ({selected.Count})" : "Slideshow from here",
+                Icon = new FontIcon { Glyph = "\uE786" },
+                KeyboardAcceleratorTextOverride = "F11"
+            };
+            AddSyncAction(slideshowItem, () => SlideshowRequested?.Invoke(this, selectedEntries), "ContextSlideshow");
+        }
 
         // Open with default
-        var openWith = new MenuFlyoutItem { Text = "Open with default app" };
+        var openWith = new MenuFlyoutItem { Text = PhotoContextMenuStrings.Get("PhotoContextOpenDefault") };
         AddAction(openWith, async () =>
         {
             foreach (var vm in selected) await Services.PhotoOperationsService.OpenWithDefaultAsync(vm.Entry.FilePath);
         }, "OpenDefault");
 
         // Open with → submenu of registered handlers for this extension
-        BuildOpenWithSubMenu(menu, primary, selected, CanExecute, isViewer ? "Viewer" : "Grid");
+        if (selection.PhotosOnly || selection.HasCommonExtension)
+            BuildOpenWithSubMenu(menu, primary, selected, CanExecute, prefix);
 
         // Open file location
-        var reveal = new MenuFlyoutItem { Text = "Open file location" };
+        var reveal = new MenuFlyoutItem { Text = PhotoContextMenuStrings.Get("PhotoContextOpenLocation") };
         AddSyncAction(reveal, () => Services.PhotoOperationsService.RevealInExplorer(primary.Entry.FilePath), "OpenLocation");
 
         menu.Items.Add(new MenuFlyoutSeparator());
 
-        // Set as desktop background — single only
-        var wallpaper = new MenuFlyoutItem { Text = "Set as desktop background" };
-        wallpaper.IsEnabled = !isMulti && PhotoContextMenuTarget.SupportsWallpaper(primary.Entry);
-        AddSyncAction(wallpaper, () =>
+        if (selection.PhotosOnly)
         {
-            if (!Services.PhotoOperationsService.SetAsDesktopBackground(primary.Entry.FilePath))
-                App.ViewModel.StatusText = PhotoContextMenuStrings.Get("PhotoContextWallpaperFailed");
-        }, "Wallpaper");
-
-        bool canRotate = viewerTarget?.CanRotate ??
-            selected.All(vm => PhotoContextMenuTarget.SupportsRotation(vm.Entry));
-        var rotateRight = new MenuFlyoutItem { Text = "Rotate right", IsEnabled = canRotate };
-        AddAction(rotateRight, () => RotateItemsAsync(selected, clockwise: true), "RotateRight");
-
-        var rotateLeft = new MenuFlyoutItem { Text = "Rotate left", IsEnabled = canRotate };
-        AddAction(rotateLeft, () => RotateItemsAsync(selected, clockwise: false), "RotateLeft");
-
-        var resize = new MenuFlyoutItem
-        {
-            Text = isMulti ? ResourceStrings.Format("ResizeExportCopiesMenuCount", selected.Count)
-                : ResourceStrings.Get("ResizeExportCopiesMenu"),
-            IsEnabled = !_isExporting && selected.All(vm => vm.Entry.MediaType == MediaType.Image)
-        };
-        AddAction(resize, () => ShowResizeExportAsync(selected), "ResizeExportSelection");
-        if (!isViewer) AutomationProperties.SetAutomationId(resize, "ResizeExportSelection");
-
-        var stitch = new MenuFlyoutItem
-        {
-            Text = PanoramaStrings.Get("PanoramaMenuAction"),
-            Icon = new FontIcon { Glyph = "\uE91B" },
-            IsEnabled = selected.Count >= 2 &&
-                selected.Count <= Core.Services.PanoramaStitchingService.MaximumSourceCount &&
-                selected.All(vm => vm.Entry.MediaType == MediaType.Image) &&
-                !_isStitching
-        };
-        AutomationProperties.SetAutomationId(stitch, "StitchPanoramaSelection");
-        stitch.Click += async (_, _) => await ShowPanoramaPreviewAsync(selected.ToArray());
-        menu.Items.Add(stitch);
-
-        if (!isViewer && isMulti && selected.Contains(primary))
-        {
-            AddAction(new MenuFlyoutItem { Text = PhotoFuseStrings.Get("FuseSelectedMenu") }, async () =>
+            // Set as desktop background — single only
+            var wallpaper = new MenuFlyoutItem { Text = "Set as desktop background" };
+            wallpaper.IsEnabled = !isMulti && PhotoContextMenuTarget.SupportsWallpaper(primary.Entry);
+            AddSyncAction(wallpaper, () =>
             {
-                var selection = new PhotoFuseSelection(primary.Entry, selectedEntries);
-                var prompt = new TextBlock
+                if (!Services.PhotoOperationsService.SetAsDesktopBackground(primary.Entry.FilePath))
+                    App.ViewModel.StatusText = PhotoContextMenuStrings.Get("PhotoContextWallpaperFailed");
+            }, "Wallpaper");
+
+            bool canRotate = viewerTarget?.CanRotate ??
+                selected.All(vm => PhotoContextMenuTarget.SupportsRotation(vm.Entry));
+            var rotateRight = new MenuFlyoutItem { Text = "Rotate right", IsEnabled = canRotate };
+            AddAction(rotateRight, () => RotateItemsAsync(selected, clockwise: true), "RotateRight");
+
+            var rotateLeft = new MenuFlyoutItem { Text = "Rotate left", IsEnabled = canRotate };
+            AddAction(rotateLeft, () => RotateItemsAsync(selected, clockwise: false), "RotateLeft");
+
+            var resize = new MenuFlyoutItem
+            {
+                Text = isMulti ? ResourceStrings.Format("ResizeExportCopiesMenuCount", selected.Count)
+                    : ResourceStrings.Get("ResizeExportCopiesMenu"),
+                IsEnabled = !_isExporting
+            };
+            AddAction(resize, () => ShowResizeExportAsync(selected), "ResizeExportSelection");
+            if (!isViewer) AutomationProperties.SetAutomationId(resize, "ResizeExportSelection");
+
+            var stitch = new MenuFlyoutItem
+            {
+                Text = PanoramaStrings.Get("PanoramaMenuAction"),
+                Icon = new FontIcon { Glyph = "\uE91B" },
+                IsEnabled = selected.Count >= 2 &&
+                    selected.Count <= Core.Services.PanoramaStitchingService.MaximumSourceCount &&
+                    !_isStitching
+            };
+            AddAction(stitch, () => ShowPanoramaPreviewAsync(selected), "StitchPanoramaSelection");
+            AutomationProperties.SetAutomationId(stitch, "StitchPanoramaSelection");
+
+            if (!isViewer && isMulti)
+            {
+                AddAction(new MenuFlyoutItem { Text = PhotoFuseStrings.Get("FuseSelectedMenu") }, async () =>
                 {
-                    Text = PhotoFuseStrings.Format("FuseSelectedConfirm", selection.Basis.FileName, selection.Donors.Count),
-                    TextWrapping = TextWrapping.Wrap
-                };
-                var result = await DialogService.Instance.ConfirmAsync(this, PhotoFuseStrings.Get("FuseSelectedTitle"),
-                    prompt, PhotoFuseStrings.Get("FuseSelectedStart"), PhotoFuseStrings.Get("FuseSelectedCancel"));
-                if (result == ContentDialogResult.Primary)
-                    SelectedPhotoFuseRequested?.Invoke(this, selection);
-            }, "SelectedPhotoFuse");
-        }
+                    var fuse = new PhotoFuseSelection(primary.Entry, selectedEntries);
+                    var prompt = new TextBlock
+                    {
+                        Text = PhotoFuseStrings.Format("FuseSelectedConfirm", fuse.Basis.FileName, fuse.Donors.Count),
+                        TextWrapping = TextWrapping.Wrap
+                    };
+                    var result = await DialogService.Instance.ConfirmAsync(this, PhotoFuseStrings.Get("FuseSelectedTitle"),
+                        prompt, PhotoFuseStrings.Get("FuseSelectedStart"), PhotoFuseStrings.Get("FuseSelectedCancel"));
+                    if (result == ContentDialogResult.Primary)
+                        SelectedPhotoFuseRequested?.Invoke(this, fuse);
+                }, "SelectedPhotoFuse");
+            }
 
-        var share = new MenuFlyoutItem
-        {
-            Text = ShareStrings.Get("ShareAction"),
-            Icon = new FontIcon { Glyph = "\uE72D" },
-            IsEnabled = !_isSharing && selected.All(vm => vm.Entry.MediaType == MediaType.Image)
-        };
-        AutomationProperties.SetName(share, ShareStrings.Get("ShareAction"));
-        AddAction(share, () => ShowPhotoShareAsync(selected), "ShareSelection");
-        if (!isViewer) AutomationProperties.SetAutomationId(share, "ShareSelection");
-
-        menu.Items.Add(new MenuFlyoutSeparator());
-
-        var editViewModel = App.ViewModel;
-        var selectedEntriesForEdit = selected.Select(item => item.Entry).ToArray();
-        bool canEditSelection = selectedEntriesForEdit.Length > 0 &&
-            selectedEntriesForEdit.All(entry => entry.MediaType == MediaType.Image);
-        if (!isViewer && isMulti && selectedEntriesForEdit.Any(entry => entry.MediaType == MediaType.Image))
-        {
-            AddAction(new MenuFlyoutItem
+            var share = new MenuFlyoutItem
             {
-                Text = PhotoContextMenuStrings.Get("BatchAutoAdjustAction"),
-                IsEnabled = !editViewModel.EditHistory.IsBusy
-            }, () => ShowAutoAdjustAsync(editViewModel, selectedEntriesForEdit), "AutoAdjust");
+                Text = ShareStrings.Get("ShareAction"),
+                Icon = new FontIcon { Glyph = "\uE72D" },
+                IsEnabled = !_isSharing
+            };
+            AutomationProperties.SetName(share, ShareStrings.Get("ShareAction"));
+            AddAction(share, () => ShowPhotoShareAsync(selected), "ShareSelection");
+            if (!isViewer) AutomationProperties.SetAutomationId(share, "ShareSelection");
+
+            menu.Items.Add(new MenuFlyoutSeparator());
+
+            var editViewModel = App.ViewModel;
+            if (!isViewer && isMulti)
+            {
+                AddAction(new MenuFlyoutItem
+                {
+                    Text = PhotoContextMenuStrings.Get("BatchAutoAdjustAction"),
+                    IsEnabled = editViewModel?.EditHistory.IsBusy == false
+                }, () => ShowAutoAdjustAsync(App.ViewModel, selectedEntries), "AutoAdjust");
+            }
+            var copyEdits = new MenuFlyoutItem
+            {
+                Text = PhotoContextMenuStrings.Get("EditCopySettings")
+            };
+            AddAction(copyEdits, async () =>
+            {
+                if (editViewModel is null) return;
+                var groups = await EditSettingGroupDialog.ShowAsync(
+                    XamlRoot, ActualTheme,
+                    PhotoContextMenuStrings.Get("EditChooseGroupsTitle"),
+                    EditSettingGroupDialog.AvailableForPhoto(primary.Entry.FilePath),
+                    includeName: false);
+                if (groups is not null)
+                    await editViewModel.CopyEditGroupsAsync(primary.Entry, groups.Groups);
+            }, "CopyEditSettings");
+
+            var pasteEdits = new MenuFlyoutItem
+            {
+                Text = PhotoContextMenuStrings.Get("EditPasteSettings"),
+                IsEnabled = editViewModel?.EditClipboard is not null
+            };
+            AddAction(pasteEdits, async () =>
+            {
+                if (editViewModel?.EditClipboard is not { } clipboard) return;
+                var groups = await EditSettingGroupDialog.ShowAsync(
+                    XamlRoot, ActualTheme,
+                    PhotoContextMenuStrings.Get("EditChooseGroupsTitle"),
+                    clipboard.Groups,
+                    includeName: false);
+                if (groups is not null)
+                    await editViewModel.PasteEditGroupsAsync(selectedEntries, groups.Groups);
+            }, "PasteEditSettings");
+
+            var syncEdits = new MenuFlyoutItem
+            {
+                Text = PhotoContextMenuStrings.Get("EditSyncSettings"),
+                IsEnabled = isMulti
+            };
+            AddAction(syncEdits, async () =>
+            {
+                if (editViewModel is null) return;
+                var groups = await EditSettingGroupDialog.ShowAsync(
+                    XamlRoot, ActualTheme,
+                    PhotoContextMenuStrings.Get("EditChooseGroupsTitle"),
+                    EditSettingGroupDialog.AvailableForPhoto(primary.Entry.FilePath),
+                    includeName: false);
+                if (groups is not null)
+                    await editViewModel.SyncEditGroupsAsync(primary.Entry, selectedEntries, groups.Groups);
+            }, "SyncEditSettings");
+
+            menu.Items.Add(new MenuFlyoutSeparator());
         }
-        var copyEdits = new MenuFlyoutItem
-        {
-            Text = PhotoContextMenuStrings.Get("EditCopySettings"),
-            IsEnabled = primary.Entry.MediaType == MediaType.Image
-        };
-        AddAction(copyEdits, async () =>
-        {
-            if (editViewModel is null) return;
-            var groups = await EditSettingGroupDialog.ShowAsync(
-                XamlRoot, ActualTheme,
-                PhotoContextMenuStrings.Get("EditChooseGroupsTitle"),
-                EditSettingGroupDialog.AvailableForPhoto(primary.Entry.FilePath),
-                includeName: false);
-            if (groups is not null)
-                await editViewModel.CopyEditGroupsAsync(primary.Entry, groups.Groups);
-        }, "CopyEditSettings");
-
-        var pasteEdits = new MenuFlyoutItem
-        {
-            Text = PhotoContextMenuStrings.Get("EditPasteSettings"),
-            IsEnabled = editViewModel?.EditClipboard is not null && canEditSelection
-        };
-        AddAction(pasteEdits, async () =>
-        {
-            if (editViewModel?.EditClipboard is not { } clipboard) return;
-            var groups = await EditSettingGroupDialog.ShowAsync(
-                XamlRoot, ActualTheme,
-                PhotoContextMenuStrings.Get("EditChooseGroupsTitle"),
-                clipboard.Groups,
-                includeName: false);
-            if (groups is not null)
-                await editViewModel.PasteEditGroupsAsync(selectedEntriesForEdit, groups.Groups);
-        }, "PasteEditSettings");
-
-        var syncEdits = new MenuFlyoutItem
-        {
-            Text = PhotoContextMenuStrings.Get("EditSyncSettings"),
-            IsEnabled = selectedEntriesForEdit.Length > 1 && canEditSelection &&
-                primary.Entry.MediaType == MediaType.Image
-        };
-        AddAction(syncEdits, async () =>
-        {
-            if (editViewModel is null) return;
-            var groups = await EditSettingGroupDialog.ShowAsync(
-                XamlRoot, ActualTheme,
-                PhotoContextMenuStrings.Get("EditChooseGroupsTitle"),
-                EditSettingGroupDialog.AvailableForPhoto(primary.Entry.FilePath),
-                includeName: false);
-            if (groups is not null)
-                await editViewModel.SyncEditGroupsAsync(primary.Entry, selectedEntriesForEdit, groups.Groups);
-        }, "SyncEditSettings");
-
-        menu.Items.Add(new MenuFlyoutSeparator());
 
         // Flag / Unflag — mirrors the F shortcut. A mixed selection is flagged first.
         bool allFlagged = selected.All(vm => vm.Entry.IsFlagged);
+        string flagKey = allFlagged ? "PhotoContextUnflag" : "PhotoContextFlag";
         var flagItem = new MenuFlyoutItem
         {
-            Text = allFlagged
-                ? (isMulti ? $"Unflag ({selected.Count})" : "Unflag")
-                : (isMulti ? $"Flag ({selected.Count})" : "Flag"),
+            Text = isMulti ? PhotoContextMenuStrings.Format(flagKey + "Count", selected.Count)
+                : PhotoContextMenuStrings.Get(flagKey),
             Icon = new FontIcon { Glyph = "\uE129" },
             KeyboardAcceleratorTextOverride = "F"
         };
-        AddAction(flagItem, () => ViewModel.SetFlagAsync(selected, !allFlagged), "Flag");
+        AddAction(flagItem, () => App.ViewModel.ImageGrid.SetFlagAsync(selected, !allFlagged), "Flag");
 
         menu.Items.Add(new MenuFlyoutSeparator());
 
         // Copy
-        var copy = new MenuFlyoutItem { Text = isMulti ? $"Copy ({selected.Count} files)" : "Copy" };
+        var copy = new MenuFlyoutItem
+        {
+            Text = isMulti ? PhotoContextMenuStrings.Format("PhotoContextCopyCount", selected.Count)
+                : PhotoContextMenuStrings.Get("PhotoContextCopy")
+        };
         AddAction(copy, async () =>
         {
             await Services.PhotoOperationsService.CopyFilesToClipboardAsync(selected.Select(vm => vm.Entry.FilePath));
         }, "Copy");
 
-        var copyFullPath = new MenuFlyoutItem
+        if (!isMulti && !string.IsNullOrWhiteSpace(primary.Entry.FilePath))
         {
-            Text = "Copy full path",
-            Icon = new FontIcon { Glyph = "\uE8C8" },
-            IsEnabled = !isMulti && !string.IsNullOrWhiteSpace(primary.Entry.FilePath)
-        };
-        AddSyncAction(copyFullPath, () =>
-            App.ViewModel.StatusText = Services.PhotoClipboardService.CopyText(
-                primary.Entry.FilePath, "full path"), "CopyFullPath");
+            var copyFullPath = new MenuFlyoutItem
+            {
+                Text = PhotoContextMenuStrings.Get("PhotoContextCopyFullPath"),
+                Icon = new FontIcon { Glyph = "\uE8C8" }
+            };
+            AddSyncAction(copyFullPath, () =>
+                App.ViewModel.StatusText = Services.PhotoClipboardService.CopyText(
+                    primary.Entry.FilePath, "full path"), "CopyFullPath");
+        }
 
-        // Delete
-        var delete = new MenuFlyoutItem { Text = isMulti ? $"Delete ({selected.Count})" : "Delete" };
-        AddAction(delete, async () =>
+        if (viewerTarget?.CanRenameOrDelete != false)
+        {
+            var delete = new MenuFlyoutItem
+            {
+                Text = isMulti ? PhotoContextMenuStrings.Format("PhotoContextDeleteCount", selected.Count)
+                    : PhotoContextMenuStrings.Get("PhotoContextDelete")
+            };
+            AddAction(delete, DeleteAsync, "Delete");
+
+            var rename = new MenuFlyoutItem
+            {
+                Text = isMulti ? PhotoContextMenuStrings.Format("PhotoContextRenameCount", selected.Count)
+                    : PhotoContextMenuStrings.Get("PhotoContextRename")
+            };
+            AddAction(rename, () => viewerTarget is null
+                ? RenameEntriesAsync(selectedEntries)
+                : ShowRenameDialogAsync(primary.Entry, viewerTarget), "Rename");
+        }
+
+        // Properties — single only (shell dialog is one-file-at-a-time)
+        if (!isMulti)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            var props = new MenuFlyoutItem { Text = PhotoContextMenuStrings.Get("PhotoContextProperties") };
+            AddSyncAction(props, () => Services.PhotoOperationsService.ShowPropertiesDialog(primary.Entry.FilePath), "Properties");
+        }
+
+        async Task DeleteAsync()
         {
             async Task RecycleAsync()
             {
+                var ops = App.ViewModel.PhotoOps;
                 var deleted = await ops.DeleteToRecycleBinAsync(selected.Select(vm => vm.Entry));
                 if (deleted.Count > 0)
                 {
-                    await ViewModel.LoadImagesAsync();
+                    await App.ViewModel.ImageGrid.LoadImagesAsync();
                     if (isViewer)
                         App.ViewModel.StatusText = PhotoContextMenuStrings.Get("PhotoContextRecycled");
                 }
@@ -1084,30 +1148,18 @@ public sealed partial class ImageGridView : UserControl
                     () => App.ViewModel.ImageViewer.CurrentEntry, ConfirmAsync, RecycleAsync);
                 if (result != ConfirmedPhotoActionResult.Completed)
                 {
-                    App.ViewModel.StatusText = PhotoContextMenuStrings.Get(
-                        result == ConfirmedPhotoActionResult.Stale ? "PhotoContextStale" : "PhotoContextCancelled");
+                    App.ViewModel.StatusText = result == ConfirmedPhotoActionResult.Stale
+                        ? FileChangeUnavailableMessage(viewerTarget)
+                        : PhotoContextMenuStrings.Get("PhotoContextCancelled");
                 }
                 return;
             }
             await RecycleAsync();
-        }, "Delete");
-
-        var rename = new MenuFlyoutItem { Text = isMulti ? $"Rename ({selected.Count})…" : "Rename…" };
-        AddAction(rename, async () =>
-        {
-            await RenameEntriesAsync(selectedEntries);
-            if (isViewer && App.ViewModel.ImageViewer.CurrentEntry is { } current &&
-                string.Equals(current.FilePath, primary.Entry.FilePath, StringComparison.OrdinalIgnoreCase))
-                await App.ViewModel.ImageViewer.ReloadCurrentImageAsync();
-        }, "Rename");
-
-        menu.Items.Add(new MenuFlyoutSeparator());
-
-        // Properties — single only (shell dialog is one-file-at-a-time)
-        var props = new MenuFlyoutItem { Text = "Properties" };
-        props.IsEnabled = !isMulti;
-        AddSyncAction(props, () => Services.PhotoOperationsService.ShowPropertiesDialog(primary.Entry.FilePath), "Properties");
+        }
     }
+
+    private static string FileChangeUnavailableMessage(PhotoContextMenuTarget target) =>
+        PhotoContextMenuStrings.Get(target.CanRenameOrDelete ? "PhotoContextStale" : "VideoContextFileBusy");
 
     private async Task ShowPanoramaPreviewAsync(
         IReadOnlyList<ImageThumbnailViewModel> selected)
@@ -1627,7 +1679,7 @@ public sealed partial class ImageGridView : UserControl
         string automationPrefix)
     {
         var ext = System.IO.Path.GetExtension(primary.Entry.FilePath);
-        var subFlyout = new MenuFlyoutSubItem { Text = "Open with", IsEnabled = canExecute() };
+        var subFlyout = new MenuFlyoutSubItem { Text = PhotoContextMenuStrings.Get("PhotoContextOpenWith") };
         AutomationProperties.SetAutomationId(subFlyout, automationPrefix + "OpenWith");
 
         try
@@ -1657,7 +1709,7 @@ public sealed partial class ImageGridView : UserControl
         if (subFlyout.Items.Count > 0)
             subFlyout.Items.Add(new MenuFlyoutSeparator());
 
-        var chooseAnother = new MenuFlyoutItem { Text = "Choose another app…" };
+        var chooseAnother = new MenuFlyoutItem { Text = PhotoContextMenuStrings.Get("PhotoContextChooseApp") };
         AutomationProperties.SetAutomationId(chooseAnother, automationPrefix + "ChooseAnotherApp");
         chooseAnother.Click += (_, _) =>
         {
@@ -1706,7 +1758,7 @@ public sealed partial class ImageGridView : UserControl
         }
     }
 
-    private async Task ShowRenameDialogAsync(Core.Models.ImageEntry entry)
+    private async Task ShowRenameDialogAsync(Core.Models.ImageEntry entry, PhotoContextMenuTarget? viewerTarget = null)
     {
         if (ViewModel is null) return;
 
@@ -1735,10 +1787,25 @@ public sealed partial class ImageGridView : UserControl
             XamlRoot = this.XamlRoot
         };
 
-        var result = await dialog.ShowAsync();
-        if (result != ContentDialogResult.Primary) return;
+        async Task<bool> ConfirmAsync() => await dialog.ShowAsync() == ContentDialogResult.Primary;
+        if (viewerTarget is not null)
+        {
+            var result = await viewerTarget.ExecuteConfirmedAsync(
+                () => App.ViewModel.ImageViewer.CurrentEntry, ConfirmAsync,
+                () => RenameFileAsync(entry, box.Text, isViewer: true));
+            if (result == ConfirmedPhotoActionResult.Stale)
+                App.ViewModel.StatusText = FileChangeUnavailableMessage(viewerTarget);
+        }
+        else if (await ConfirmAsync())
+        {
+            await RenameFileAsync(entry, box.Text, isViewer: false);
+        }
+    }
 
-        var newName = box.Text?.Trim();
+    private async Task RenameFileAsync(ImageEntry entry, string name, bool isViewer)
+    {
+        if (ViewModel is null) return;
+        var newName = name.Trim();
         if (string.IsNullOrWhiteSpace(newName)) return;
 
         var ops = App.ViewModel.PhotoOps;
@@ -1760,5 +1827,8 @@ public sealed partial class ImageGridView : UserControl
         }
         ViewModel.UpdateSelection(ViewModel.SelectedImages.ToArray(), ViewModel.SelectedImage);
         await ViewModel.LoadImagesAsync();
+        if (isViewer && App.ViewModel.ImageViewer.CurrentEntry is { } current &&
+            string.Equals(current.FilePath, entry.FilePath, StringComparison.OrdinalIgnoreCase))
+            await App.ViewModel.ImageViewer.ReloadCurrentImageAsync();
     }
 }
