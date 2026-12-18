@@ -1056,19 +1056,22 @@ public sealed partial class MainWindow : Window
                     return true;
             }
         }
-        else if (modifiers == Windows.System.VirtualKeyModifiers.None)
+        else if (modifiers == Windows.System.VirtualKeyModifiers.None && hasSelection &&
+            e.Key is Windows.System.VirtualKey.F2 or Windows.System.VirtualKey.Delete)
         {
-            switch (e.Key)
+            e.Handled = true;
+            if (VideoEdit is { } edit)
             {
-                case Windows.System.VirtualKey.F2 when hasSelection:
-                    e.Handled = true;
-                    await ImageGridPanel.RenameSelectedAsync();
-                    return true;
-                case Windows.System.VirtualKey.Delete when hasSelection:
-                    e.Handled = true;
-                    await ImageGridPanel.DeleteSelectedAsync();
-                    return true;
+                ViewModel.ReportStatusOutcome(VideoEditStrings.Get(edit.IsExporting
+                    ? "VideoEditWaitBeforeFileAction" : "VideoEditFinishBeforeFileAction"));
+                return true;
             }
+
+            if (e.Key == Windows.System.VirtualKey.F2)
+                await ImageGridPanel.RenameSelectedAsync();
+            else
+                await ImageGridPanel.DeleteSelectedAsync();
+            return true;
         }
 
         return false;

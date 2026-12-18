@@ -20,7 +20,8 @@ public sealed class VideoWorkflowTests
         string rotation = (string)get.Invoke(null, ["VideoEditRotationStatus"])!;
         Assert.Equal("Reset rotation; currently 90 degrees", string.Format(rotation, 90));
         foreach (var key in new[] { "VideoEditPendingTitle", "VideoEditPendingReady", "VideoEditPendingNotReady",
-            "VideoEditExport/Label", "EditorDiscardChanges", "VideoEditKeepEditing" })
+            "VideoEditExport/Label", "EditorDiscardChanges", "VideoEditKeepEditing",
+            "VideoEditFinishBeforeFileAction", "VideoEditWaitBeforeFileAction" })
             Assert.False(string.IsNullOrWhiteSpace(VideoEditStrings.Get(key)), key);
     }
 

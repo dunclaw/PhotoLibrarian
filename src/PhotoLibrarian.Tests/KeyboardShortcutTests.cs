@@ -169,8 +169,13 @@ public sealed class KeyboardShortcutTests
         var router = source[routerStart..routerEnd];
         Assert.Contains("IsInputOrDialogFocused(focused)", router);
         Assert.Contains("CanRunPhotoLibraryShortcut()", router);
-        Assert.Contains("DeleteSelectedAsync()", router);
-        Assert.Contains("RenameSelectedAsync()", router);
         Assert.Contains("SetRatingFromShortcutAsync(rating)", router);
+        var fileActions = router[router.IndexOf("VirtualKey.F2", StringComparison.Ordinal)..];
+        Assert.Contains("VirtualKey.Delete", fileActions);
+        foreach (string action in new[] { "RenameSelectedAsync()", "DeleteSelectedAsync()" })
+        {
+            var beforeAction = fileActions[..fileActions.IndexOf(action, StringComparison.Ordinal)];
+            Assert.Matches(@"(?s)e\.Handled = true;.*if \(VideoEdit is .*ReportStatusOutcome\(.*return true;", beforeAction);
+        }
     }
 }
