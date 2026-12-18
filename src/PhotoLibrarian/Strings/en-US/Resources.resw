@@ -1081,9 +1081,28 @@ Backup: {3}
   <data name="PhotoImportDeviceInfoMessage" xml:space="preserve"><value>A mounted device with a DCIM folder is available at {0}. Choose Import to review files; no files are copied automatically.</value></data>
   <data name="PhotoImportDeleteResultTitle" xml:space="preserve"><value>Source cleanup results</value></data>
   <data name="PhotoImportUnverifiedSource" xml:space="preserve"><value>The source was preserved because it could not be verified.</value></data>
+  <data name="VideoContextEdit" xml:space="preserve"><value>Edit video</value></data>
+  <data name="VideoContextUnavailable" xml:space="preserve"><value>This video action is no longer available. Check the video toolbar.</value></data>
+  <data name="PhotoContextViewFile" xml:space="preserve"><value>View file</value></data>
+  <data name="PhotoContextOpenDefault" xml:space="preserve"><value>Open with default app</value></data>
+  <data name="PhotoContextOpenWith" xml:space="preserve"><value>Open with</value></data>
+  <data name="PhotoContextChooseApp" xml:space="preserve"><value>Choose another app…</value></data>
+  <data name="PhotoContextOpenLocation" xml:space="preserve"><value>Open file location</value></data>
+  <data name="PhotoContextFlag" xml:space="preserve"><value>Flag</value></data>
+  <data name="PhotoContextFlagCount" xml:space="preserve"><value>Flag ({0})</value></data>
+  <data name="PhotoContextUnflag" xml:space="preserve"><value>Unflag</value></data>
+  <data name="PhotoContextUnflagCount" xml:space="preserve"><value>Unflag ({0})</value></data>
+  <data name="PhotoContextCopy" xml:space="preserve"><value>Copy</value></data>
+  <data name="PhotoContextCopyCount" xml:space="preserve"><value>Copy ({0} files)</value></data>
+  <data name="PhotoContextCopyFullPath" xml:space="preserve"><value>Copy full path</value></data>
+  <data name="PhotoContextDelete" xml:space="preserve"><value>Delete</value></data>
+  <data name="PhotoContextDeleteCount" xml:space="preserve"><value>Delete ({0})</value></data>
+  <data name="PhotoContextRename" xml:space="preserve"><value>Rename…</value></data>
+  <data name="PhotoContextRenameCount" xml:space="preserve"><value>Rename ({0})…</value></data>
+  <data name="PhotoContextProperties" xml:space="preserve"><value>Properties</value></data>
   <data name="PhotoContextUnavailable" xml:space="preserve"><value>No file actions available</value></data>
   <data name="ViewerPhotoSurface.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Full photo viewer</value></data>
-  <data name="PhotoContextStale" xml:space="preserve"><value>The displayed file has changed. Open the menu again.</value></data>
+  <data name="PhotoContextStale" xml:space="preserve"><value>The file or selection has changed. Open the menu again.</value></data>
   <data name="PhotoContextFailed" xml:space="preserve"><value>{0} failed: {1}</value></data>
   <data name="PhotoContextWallpaperFailed" xml:space="preserve"><value>Could not set the desktop background.</value></data>
   <data name="PhotoContextRecycleTitle" xml:space="preserve"><value>Move file to Recycle Bin?</value></data>

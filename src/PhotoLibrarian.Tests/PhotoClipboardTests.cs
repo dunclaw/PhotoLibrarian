@@ -80,7 +80,8 @@ public sealed class PhotoClipboardTests
         Assert.Equal("OnPhotoContextMenuClosed", (string?)menu.Attribute("Closed"));
         Assert.Empty(menu.Elements()); // Populated by the same builder as the grid.
         var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "TestAssets", "ImageGridView.xaml.cs"));
-        Assert.Contains("Text = \"Copy full path\"", source);
+        Assert.Contains("PhotoContextMenuStrings.Get(\"PhotoContextCopyFullPath\")", source);
+        Assert.Equal("Copy full path", PhotoContextMenuStrings.Get("PhotoContextCopyFullPath"));
         Assert.Contains("PhotoClipboardService.CopyText(", source);
         Assert.Contains("\"CopyFullPath\");", source);
     }

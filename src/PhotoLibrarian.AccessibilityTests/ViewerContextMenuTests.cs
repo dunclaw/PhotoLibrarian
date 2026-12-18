@@ -3,13 +3,117 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using PhotoLibrarian.Core.Models;
+using PhotoLibrarian.Core.Services;
+using PhotoLibrarian.Services;
+using PhotoLibrarian.ViewModels;
 using PhotoLibrarian.Views;
 
 namespace PhotoLibrarian.AccessibilityTests;
 
 public partial class App
 {
+    // This suite inspects real WinUI controls without activating a window or using a library.
+    private void RunVideoContextMenuTests()
+    {
+        var ribbon = new TopRibbon();
+        var grid = new ImageGridView
+        {
+            VideoContextCommands = (_, viewer) => ribbon.GetVideoContextCommands(viewer),
+            InvokeVideoContextCommandAsync = (_, _, _) => throw new InvalidOperationException("Unexpected menu click.")
+        };
+        var clip = Item("clip.mp4", MediaType.Video);
+        var other = Item("other.MP4", MediaType.Video);
+        var photo = Item("photo.jpg", MediaType.Image);
+        var target = PhotoContextMenuTarget.Create(clip.Entry, false)!;
+        var gridItems = Menu(false, clip);
+        var gridEdits = ((MenuFlyoutSubItem)gridItems["GridEditVideo"]).Items.ToDictionary(AutomationProperties.GetAutomationId);
+        Check(gridItems.ContainsKey("GridViewFile") && gridItems.ContainsKey("GridCopyFullPath") &&
+            gridEdits.ContainsKey("GridVideoRotateRight") && gridEdits.ContainsKey("GridVideoTrim") &&
+            gridEdits.ContainsKey("GridVideoStabilize") && !gridEdits.ContainsKey("GridVideoExport"),
+            "A single grid clip offers viewing, editing and file actions");
+        var rotate = ribbon.GetVideoContextCommands(false).Single(item => item.Id == "VideoRotateRight");
+
+        ribbon.SetPhotoContext(true, false);
+        ribbon.SetVideoMode(true);
+        ribbon.SetVideoTrimInfo(new VideoTrimInfo(TimeSpan.FromSeconds(2), 24, HasAudio: false));
+        var viewerItems = Menu(true, clip);
+        var edits = ((MenuFlyoutSubItem)viewerItems["ViewerEditVideo"]).Items.ToDictionary(AutomationProperties.GetAutomationId);
+        Check(!viewerItems.ContainsKey("ViewerViewFile") && edits.ContainsKey("ViewerVideoTrim") &&
+            edits.ContainsKey("ViewerVideoStabilize") && edits.ContainsKey("ViewerVideoRotateRight") &&
+            !edits.ContainsKey("ViewerVideoRemoveAudio") && !edits.ContainsKey("ViewerVideoAudio") &&
+            !edits.ContainsKey("ViewerVideoExport") && !edits.ContainsKey("ViewerVideoReset"),
+            "The viewer omits unavailable audio, export and reset commands");
+        Check(edits.Values.All(item => item is MenuFlyoutItem { IsEnabled: true } menuItem &&
+            !string.IsNullOrWhiteSpace(menuItem.Text) && AutomationProperties.GetName(item) == menuItem.Text),
+            "Video menu commands have localized text and matching accessible names");
+
+        int changes = 0, exports = 0;
+        ribbon.VideoEditOptionsChanged += (_, _) => changes++;
+        ribbon.VideoEditExportClicked += (_, _) => exports++;
+        Check(rotate.TryExecute(target, clip.Entry, ribbon.GetVideoContextCommands(true)) &&
+            ribbon.TryGetVideoEditOptions(out var options) && options.ClockwiseQuarterTurns == 1 && changes == 1,
+            "A grid rotation changes the viewer's video preview options exactly once");
+        ribbon.SetVideoEditState(false, false, true, 100, "");
+        var export = ribbon.GetVideoContextCommands(true).Single(item => item.Id == "VideoExport");
+        Check(export.TryExecute(target, clip.Entry, ribbon.GetVideoContextCommands(true)) && exports == 1,
+            "Export copy invokes the prepared-preview export event");
+        var trim = ribbon.GetVideoContextCommands(true).Single(item => item.Id == "VideoTrim");
+        Check(trim.TryExecute(target, clip.Entry, ribbon.GetVideoContextCommands(true)) &&
+            ribbon.TryGetVideoEditOptions(out options) && options.TrimEnd == TimeSpan.FromSeconds(2) &&
+            options.ClockwiseQuarterTurns == 1 && changes == 2 &&
+            !export.TryExecute(target, clip.Entry, ribbon.GetVideoContextCommands(true)) && exports == 1 &&
+            !trim.TryExecute(target, clip.Entry, ribbon.GetVideoContextCommands(true)),
+            "Trim composes with rotation and invalidates stale toggle and export actions");
+        ribbon.SetVideoTrimInfo(new VideoTrimInfo(TimeSpan.FromSeconds(2), 24, HasAudio: true));
+        var changed = ((MenuFlyoutSubItem)Menu(true, clip)["ViewerEditVideo"]).Items.ToDictionary(AutomationProperties.GetAutomationId);
+        Check(changed["ViewerVideoTrim"] is ToggleMenuFlyoutItem { IsChecked: true } &&
+            changed.ContainsKey("ViewerVideoAudio") && changed.ContainsKey("ViewerVideoRemoveAudio") &&
+            changed.ContainsKey("ViewerVideoReset"), "Reopening reflects the active edits and audio track");
+        ribbon.SetVideoEditState(true, false, true, 0, "");
+        Check(!Menu(true, clip).ContainsKey("ViewerEditVideo"), "Exporting leaves no empty or disabled edit submenu");
+
+        foreach (var items in new[] { Menu(false, clip, other), Menu(false, photo, clip), Menu(false, clip, photo) })
+        {
+            Check(!items.ContainsKey("GridEditVideo") && !items.ContainsKey("GridViewFile") &&
+                !items.ContainsKey("GridProperties") && !items.ContainsKey("GridCopyFullPath") &&
+                items.ContainsKey("GridFlag") && items.ContainsKey("GridRename") && items.ContainsKey("GridDelete"),
+                "Multi-selection keeps shared actions and omits single-file tools");
+        }
+        var photos = Menu(false, photo, Item("another.jpg", MediaType.Image));
+        Check(photos.ContainsKey("GridAutoAdjust") && photos.ContainsKey("GridSelectedPhotoFuse") &&
+            photos.ContainsKey("GridRotateRight") && !photos.ContainsKey("GridEditVideo"),
+            "All-photo selections retain their editing workflows");
+
+        Dictionary<string, MenuFlyoutItemBase> Menu(bool viewer, params ImageThumbnailViewModel[] items)
+        {
+            var menu = new MenuFlyout();
+            grid.PopulatePhotoContextMenu(menu, items[0], [.. items], viewer ? target : null);
+            var commands = menu.Items.Where(item => item is not MenuFlyoutSeparator)
+                .ToDictionary(AutomationProperties.GetAutomationId);
+            if (items.Any(item => item.IsVideo))
+            {
+                string prefix = viewer ? "Viewer" : "Grid";
+                Check(commands.Values.All(item => item.IsEnabled) && commands.Keys.All(id =>
+                    id.StartsWith(prefix, StringComparison.Ordinal) && id[prefix.Length..] is
+                        "ViewFile" or "EditVideo" or "OpenDefault" or "OpenWith" or "OpenLocation" or
+                        "Flag" or "Copy" or "CopyFullPath" or "Delete" or "Rename" or "Properties"),
+                    "Video selections have no disabled or photo-only actions");
+                Check(menu.Items[0] is not MenuFlyoutSeparator && menu.Items[^1] is not MenuFlyoutSeparator &&
+                    !menu.Items.Zip(menu.Items.Skip(1)).Any(pair =>
+                        pair.First is MenuFlyoutSeparator && pair.Second is MenuFlyoutSeparator),
+                    "No empty video menu groups");
+            }
+            return commands;
+        }
+
+        static ImageThumbnailViewModel Item(string name, MediaType type) =>
+            new(new ImageEntry { FileName = name, FilePath = Path.Combine(@"C:\SyntheticMenu", name), MediaType = type },
+                captureRecipeStamp: false);
+    }
+
     [DllImport("user32.dll")]
     private static extern nint GetForegroundWindow();
 

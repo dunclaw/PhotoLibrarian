@@ -169,6 +169,10 @@ public partial class App : Application
                 await RunVideoColorTestsAsync(preview);
                 if (preview) return;
             }
+            else if (Environment.GetCommandLineArgs().Contains("--video-context-menu"))
+            {
+                RunVideoContextMenuTests();
+            }
             else if (Environment.GetCommandLineArgs().Contains("--viewer-context-menu"))
             {
                 await RunViewerContextMenuTestsAsync();

@@ -538,6 +538,8 @@ public sealed partial class MainWindow : Window
         ImageGridPanel.SlideshowRequested += (_, selection) => StartSlideshow(selection);
         ImageGridPanel.SelectedPhotoFuseRequested += OnSelectedPhotoFuseRequested;
         ViewerOverlay.PhotoContextMenuOpening += ImageGridPanel.PopulateViewerContextMenu;
+        ImageGridPanel.VideoContextCommands = GetVideoContextCommands;
+        ImageGridPanel.InvokeVideoContextCommandAsync = InvokeVideoContextCommandAsync;
         ImageGridPanel.PeopleReviewRequested += OnPeopleReviewClick;
         ImageGridPanel.DuplicateReviewRequested += OnDuplicateReviewClick;
         ImageGridPanel.ImportRequested += OnImportRequested;

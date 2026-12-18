@@ -280,20 +280,29 @@ are logged and retried later. Save copies elsewhere for drafts kept longer.
 Only generated batches are cleaned; unrelated folders and nested content are
 never recursively deleted.
 
-### Full-photo context menu
+### Photo and video context menus
 
 Right-click a photo in the full viewer, or press **Shift+F10** / the **Menu key**,
 to access the same applicable single-file actions as the grid: open with,
 file location, slideshow, wallpaper, rotation, resize/export, sharing, flag,
 copy, copy full path, rename, delete and properties. Actions target the file on
-screen, not a previous grid multiselection. Image-only actions are disabled for
-videos; rotation is limited to supported still-image formats. Finish or cancel
+screen, not a previous grid multiselection. Photo rotation is limited to
+supported still-image formats. Finish or cancel
 an active crop, straighten, red-eye or people-tagging operation before using
 file actions.
 
 Viewer deletion requires confirmation and moves the file to the Recycle Bin;
 Cancel leaves it unchanged. Rotation uses the existing original-backup path,
 and export/share continue to create copies rather than overwrite the source.
+
+Right-click one video in the grid or viewer and choose **Edit video** to
+trim, stabilize, rotate, change color or speed, or add music. A grid command
+opens that clip in the viewer. The menu uses the video toolbar's controls and
+preview; **Export copy** appears when the preview is ready. Audio options
+depend on the available tracks. Video rotation never runs a photo edit or
+overwrites the original. If a grid selection contains videos and more than
+one file, the menu keeps shared actions such as flag, copy, rename and
+delete, without applying edits to just part of the selection.
 
 ### Slideshow
 
