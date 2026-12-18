@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Xml.Linq;
 using PhotoLibrarian.Core.Models;
 using PhotoLibrarian.Core.Services;
+using PhotoLibrarian.Services;
 using PhotoLibrarian.ViewModels;
 using Xunit;
 
@@ -18,10 +19,99 @@ public sealed class VideoWorkflowTests
         Assert.Equal("Reset edits", (string)get.Invoke(null, ["VideoEditReset"])!);
         string rotation = (string)get.Invoke(null, ["VideoEditRotationStatus"])!;
         Assert.Equal("Reset rotation; currently 90 degrees", string.Format(rotation, 90));
+        foreach (var key in new[] { "VideoEditPendingTitle", "VideoEditPendingReady", "VideoEditPendingNotReady",
+            "VideoEditExport/Label", "EditorDiscardChanges", "VideoEditKeepEditing" })
+            Assert.False(string.IsNullOrWhiteSpace(VideoEditStrings.Get(key)), key);
     }
 
     [Fact]
-    public void ExportedVideoOpensImmediatelyAndRemainsNavigableWithoutIndexing()
+    public async Task PendingEditsSurviveRefreshObsoletePreviewsAndCompetingExitRequests()
+    {
+        var source = new ImageEntry { FilePath = @"D:\source.mp4", FileName = "source.mp4", MediaType = MediaType.Video };
+        var next = new ImageEntry { FilePath = @"D:\next.mp4", FileName = "next.mp4", MediaType = MediaType.Video };
+        var viewer = new ImageViewerViewModel();
+        viewer.OpenImage(source, [source, next]);
+        var prompt = new TaskCompletionSource<PendingEditDecision>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var offeredExport = new List<bool>();
+        var edit = viewer.VideoEdit = new VideoEditSession(source.FilePath, canExport =>
+        {
+            offeredExport.Add(canExport);
+            return prompt.Task;
+        }, () =>
+        {
+            viewer.VideoEdit = null;
+            return Task.CompletedTask;
+        }, () => throw new InvalidOperationException("Only the latest reviewed preview can be exported."));
+        int previous = edit.ChangeOptions(hasChanges: true);
+        Assert.True(edit.AcceptPreview(previous));
+        int latest = edit.ChangeOptions(hasChanges: true);
+        Assert.False(edit.AcceptPreview(previous));
+        viewer.UpdateLibraryImages([]);
+        await viewer.NextImageCommand.ExecuteAsync(null);
+        viewer.UpdateLibraryImages([next]);
+        viewer.OpenImage(source, [source]);
+        Assert.Empty(offeredExport);
+        Assert.Same(source, viewer.CurrentEntry);
+
+        Task<bool> closing = viewer.TryCloseAsync();
+        await viewer.PreviousImageCommand.ExecuteAsync(null);
+        viewer.OpenImage(next, [next]);
+        Assert.False(await edit.TryLeaveAsync(closingApp: true));
+        Assert.False(await edit.TryExportAsync());
+        Assert.Equal([false], offeredExport);
+        Assert.True(edit.AcceptPreview(latest));
+        Assert.False(await edit.TryExportAsync());
+        prompt.SetResult(PendingEditDecision.Cancel);
+        Assert.False(await closing);
+        Assert.Same(source, viewer.CurrentEntry);
+        Assert.True(edit.HasPreview);
+
+        prompt = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task moving = viewer.NextImageCommand.ExecuteAsync(null);
+        edit.ChangeOptions(hasChanges: true);
+        prompt.SetResult(PendingEditDecision.Save);
+        await moving;
+        Assert.Equal([false, true], offeredExport);
+        Assert.Same(source, viewer.CurrentEntry);
+
+        edit.ChangeOptions(hasChanges: false);
+        await viewer.NextImageCommand.ExecuteAsync(null);
+        Assert.Same(next, viewer.CurrentEntry);
+        Assert.Equal(2, offeredExport.Count);
+    }
+
+    [Fact]
+    public async Task AppCloseRequiresSuccessfulExportOrExplicitDiscard()
+    {
+        var exporting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int attempts = 0;
+        var edit = new VideoEditSession(@"D:\source.mp4",
+            ready => Task.FromResult(ready ? PendingEditDecision.Save : PendingEditDecision.Cancel),
+            () => throw new InvalidOperationException("Export must not discard edits."),
+            () =>
+            {
+                attempts++;
+                return exporting.Task;
+            });
+        int revision = edit.ChangeOptions(hasChanges: true);
+        Assert.False(await edit.TryLeaveAsync(closingApp: true));
+        Assert.True(edit.AcceptPreview(revision));
+        var closing = edit.TryLeaveAsync(closingApp: true);
+        Assert.False(await edit.TryLeaveAsync(closingApp: true));
+        Assert.False(await edit.TryExportAsync());
+        Assert.Equal(1, attempts);
+        exporting.SetResult(false);
+        Assert.False(await closing);
+        Assert.True(edit.HasChanges);
+        Assert.True(edit.HasPreview);
+        exporting = new();
+        exporting.SetResult(true);
+        Assert.True(await edit.TryLeaveAsync(closingApp: true));
+        Assert.Equal(2, attempts);
+    }
+
+    [Fact]
+    public async Task ExportedVideoOpensImmediatelyAndRemainsNavigableWithoutIndexing()
     {
         var original = new ImageEntry { FilePath = @"D:\original.mp4", FileName = "original.mp4", MediaType = MediaType.Video };
         var next = new ImageEntry { FilePath = @"D:\next.mp4", FileName = "next.mp4", MediaType = MediaType.Video };
@@ -32,7 +122,20 @@ public sealed class VideoWorkflowTests
         {
             Id = 3, FilePath = @"D:\elsewhere\result.mp4", FileName = "result.mp4", MediaType = MediaType.Video
         };
-        viewer.OpenExportedVideo(copy);
+        var edit = viewer.VideoEdit = new VideoEditSession(original.FilePath,
+            _ => Task.FromResult(PendingEditDecision.Save),
+            () => throw new InvalidOperationException("Export must not discard edits."),
+            () =>
+            {
+                viewer.OpenExportedVideo(next);
+                Assert.Same(original, viewer.CurrentEntry);
+                viewer.VideoEdit!.MarkPublished(copy.FilePath);
+                viewer.OpenExportedVideo(copy);
+                viewer.VideoEdit = null;
+                return Task.FromResult(true);
+            });
+        Assert.True(edit.AcceptPreview(edit.ChangeOptions(hasChanges: true)));
+        await viewer.NextImageCommand.ExecuteAsync(null);
 
         Assert.True(viewer.IsOpen);
         Assert.True(viewer.IsVideo);

@@ -161,6 +161,7 @@ public partial class ImageViewerViewModel : ObservableObject
     /// </summary>
     public event Action<ImageEntry?>? CurrentEntryChanged;
     public bool IsPhotoFuseActive { get; set; }
+    internal VideoEditSession? VideoEdit { get; set; }
 
     private void RaiseCurrentEntryChanged()
     {
@@ -176,14 +177,38 @@ public partial class ImageViewerViewModel : ObservableObject
         ZoomFactor = 1.0;
     }
 
-    public void OpenImage(ImageEntry entry, List<ImageEntry> allImages)
+    public void OpenImage(ImageEntry entry, List<ImageEntry> allImages) =>
+        OpenImage(entry, allImages, exported: false);
+
+    private void OpenImage(ImageEntry entry, List<ImageEntry> allImages, bool exported)
     {
         if (IsPhotoFuseActive)
         {
             App.ViewModel.StatusText = PhotoFuseStrings.Get("FuseExitBeforeNavigate");
             return;
         }
-        _allImages = allImages.ToList();
+        if (VideoEdit is { } edit &&
+            !(exported && string.Equals(edit.PublishedPath, entry.FilePath, StringComparison.OrdinalIgnoreCase)))
+        {
+            if (string.Equals(entry.FilePath, edit.SourcePath, StringComparison.OrdinalIgnoreCase)) return;
+            _ = OpenAfterVideoEditAsync(edit, entry, allImages.ToList(), exported);
+            return;
+        }
+
+        OpenImageCore(entry, allImages.ToList(), exported);
+    }
+
+    private async Task OpenAfterVideoEditAsync(
+        VideoEditSession edit, ImageEntry entry, List<ImageEntry> images, bool exported)
+    {
+        if (await edit.TryLeaveAsync())
+            OpenImageCore(entry, images, exported);
+    }
+
+    private void OpenImageCore(ImageEntry entry, List<ImageEntry> images, bool exported)
+    {
+        if (exported) _pendingExportPath = entry.FilePath;
+        _allImages = images;
         _currentIndex = _allImages.FindIndex(image =>
             string.Equals(image.FilePath, entry.FilePath, StringComparison.OrdinalIgnoreCase));
         if (_currentIndex < 0)
@@ -209,8 +234,7 @@ public partial class ImageViewerViewModel : ObservableObject
             entries[index] = exportedEntry;
         else
             entries.Insert(Math.Min(_currentIndex + 1, entries.Count), exportedEntry);
-        _pendingExportPath = path;
-        OpenImage(exportedEntry, entries);
+        OpenImage(exportedEntry, entries, exported: true);
     }
 
     public void UpdateLibraryImages(List<ImageEntry> images)
@@ -226,9 +250,9 @@ public partial class ImageViewerViewModel : ObservableObject
         if (_currentIndex >= 0 && isPendingExport)
             _pendingExportPath = null;
 
-        if (_currentIndex < 0 && isPendingExport)
+        if (_currentIndex < 0 && (isPendingExport || VideoEdit is not null))
         {
-            // A just-exported copy stays open until the library index catches up with it.
+            // Filters and background indexing must not replace pending work or a just-exported copy.
             _currentIndex = _allImages.Count;
             _allImages.Add(current);
         }
@@ -249,13 +273,16 @@ public partial class ImageViewerViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void Close()
+    private void Close() => _ = TryCloseAsync();
+
+    internal async Task<bool> TryCloseAsync()
     {
         if (IsPhotoFuseActive)
         {
             App.ViewModel.StatusText = PhotoFuseStrings.Get("FuseExitBeforeNavigate");
-            return;
+            return false;
         }
+        if (VideoEdit is { } edit && !await edit.TryLeaveAsync()) return false;
         _loadVersion++;
         _pendingExportPath = null;
         IsOpen = false;
@@ -265,6 +292,7 @@ public partial class ImageViewerViewModel : ObservableObject
         VideoPath = null;
         IsVideo = false;
         RaiseCurrentEntryChanged();
+        return true;
     }
 
     /// <summary>
@@ -339,20 +367,17 @@ public partial class ImageViewerViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task NextImageAsync()
-    {
-        if (IsPhotoFuseActive) return;
-        if (_allImages.Count == 0) return;
-        _currentIndex = (_currentIndex + 1) % _allImages.Count;
-        await LoadCurrentImageAsync();
-    }
+    private Task NextImageAsync() => NavigateAsync(1);
 
     [RelayCommand]
-    private async Task PreviousImageAsync()
+    private Task PreviousImageAsync() => NavigateAsync(-1);
+
+    private async Task NavigateAsync(int direction)
     {
-        if (IsPhotoFuseActive) return;
-        if (_allImages.Count == 0) return;
-        _currentIndex = (_currentIndex - 1 + _allImages.Count) % _allImages.Count;
+        if (IsPhotoFuseActive || _allImages.Count == 0) return;
+        if (VideoEdit is { } edit && (_allImages.Count == 1 || !await edit.TryLeaveAsync())) return;
+        if (!IsOpen || _allImages.Count == 0) return;
+        _currentIndex = (_currentIndex + direction + _allImages.Count) % _allImages.Count;
         await LoadCurrentImageAsync();
     }
 

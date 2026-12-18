@@ -163,6 +163,15 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (VideoEdit is { } edit)
+        {
+            args.Cancel = true;
+            if (_videoEditExitInProgress || _videoSoundtrackPickerOpen) return;
+            if (await edit.TryLeaveAsync(closingApp: true) && VideoEdit is null)
+                Close();
+            return;
+        }
+
         if (!_photoFuseOpen) return;
         args.Cancel = true;
         if (_photoFuseFinishing) return;
@@ -524,7 +533,7 @@ public sealed partial class MainWindow : Window
         TopRibbon.PhotoFuseClicked += OnPhotoFuseClick;
         ViewerOverlay.PhotoFuseExitRequested += OnPhotoFuseClick;
         ViewerOverlay.PhotoFuseDiscardRequested += async (_, _) => await FinishPhotoFuseAsync(discard: true);
-        ViewerOverlay.VideoEditCancelRequested += OnVideoEditCancelClicked;
+        ViewerOverlay.VideoEditCancelRequested += OnVideoEditEscape;
         TopRibbon.VideoEditOptionsChanged += OnVideoEditOptionsChanged;
         TopRibbon.VideoSoundtrackPickerClicked += OnVideoSoundtrackPickerClicked;
         TopRibbon.VideoEditPrepareClicked += OnVideoEditPrepareClicked;
@@ -877,10 +886,16 @@ public sealed partial class MainWindow : Window
 
         // Let the slider handle its keys and Escape dismiss the flyout, not the edits.
         if (TopRibbon.IsVideoOptionsFlyoutOpen) return;
-        if (_videoEditSourcePath is not null && e.Key == Windows.System.VirtualKey.Escape)
+        if (ViewerOverlay.IsPhotoContextMenuOpen) return;
+        if (VideoEdit is { IsResolving: true, IsExporting: false }) return;
+        if (ActiveSurface == OverlaySurface.Viewer && VideoEdit is not null &&
+            e.Key == Windows.System.VirtualKey.Escape)
         {
+            if (e.Handled || HasNativeHistoryOrDialog(GetFocusedElement()) ||
+                VisualTreeHelper.GetOpenPopupsForXamlRoot(AppRoot.XamlRoot).Any(popup => popup.Child is not ToolTip))
+                return;
             e.Handled = true;
-            OnVideoEditCancelClicked(null, EventArgs.Empty);
+            OnVideoEditEscape(null, EventArgs.Empty);
             return;
         }
         if (IsComparisonOpen)
@@ -900,7 +915,6 @@ public sealed partial class MainWindow : Window
         // Deliberate keyboard navigation must end the short opening-time focus recovery.
         if (e.Key == Windows.System.VirtualKey.Tab)
             ViewerOverlay.StopFocusGuard();
-        if (ViewerOverlay.IsPhotoContextMenuOpen) return;
         var focus = Content?.XamlRoot is { } historyRoot
             ? FocusManager.GetFocusedElement(historyRoot) as DependencyObject : null;
         if (!e.Handled && TryGetEditorHistoryShortcut(e.Key, GetCurrentModifiers(),
