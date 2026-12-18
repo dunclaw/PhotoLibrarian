@@ -163,6 +163,24 @@ public sealed class PhotoContextMenuTests
     }
 
     [Fact]
+    public async Task VideoEditsBlockFileChangesBeforeAndDuringConfirmation()
+    {
+        var clip = Video("source.mp4");
+        bool editing = false;
+        var target = PhotoContextMenuTarget.Create(clip, false, () => editing)!;
+        Task ChangeFile() => throw new InvalidOperationException("Must not change the video source.");
+        var result = await target.ExecuteConfirmedAsync(() => clip, () =>
+        {
+            editing = true;
+            return Task.FromResult(true);
+        }, ChangeFile);
+        Assert.Equal(ConfirmedPhotoActionResult.Stale, result);
+        Assert.True(target.IsCurrent(clip));
+        Assert.Equal(ConfirmedPhotoActionResult.Stale, await target.ExecuteConfirmedAsync(() => clip,
+            () => throw new InvalidOperationException("Must not confirm a protected file change."), ChangeFile));
+    }
+
+    [Fact]
     public async Task AlreadyStaleTargetNeverConfirmsOrExecutes()
     {
         var target = PhotoContextMenuTarget.Create(Photo("first.jpg"), false)!;

@@ -299,8 +299,9 @@ Right-click one video in the grid or viewer and choose **Edit video** to
 trim, stabilize, rotate, change color or speed, or add music. A grid command
 opens that clip in the viewer. The menu uses the video toolbar's controls and
 preview; **Export copy** appears when the preview is ready. Audio options
-depend on the available tracks. Video rotation never runs a photo edit or
-overwrites the original. If a grid selection contains videos and more than
+depend on the available tracks. While editing or exporting a video, the viewer
+omits **Rename** and **Delete** to protect the source. Video rotation never
+runs a photo edit or overwrites the original. If a grid selection contains videos and more than
 one file, the menu keeps shared actions such as flag, copy, rename and
 delete, without applying edits to just part of the selection.
 

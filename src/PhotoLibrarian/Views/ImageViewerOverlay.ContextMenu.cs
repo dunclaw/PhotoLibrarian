@@ -2,6 +2,7 @@
 
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Automation;
+using PhotoLibrarian.Core.Models;
 using PhotoLibrarian.Services;
 
 namespace PhotoLibrarian.Views;
@@ -13,15 +14,18 @@ public sealed partial class ImageViewerOverlay
 
     public event Action<MenuFlyout, PhotoContextMenuTarget>? PhotoContextMenuOpening;
 
+    internal PhotoContextMenuTarget? CreateContextMenuTarget(ImageEntry? entry) =>
+        PhotoContextMenuTarget.Create(entry,
+            IsPhotoFusing || IsCropping || IsStraightening || IsRedEyeRemoving || IsManualFaceTagging ||
+            App.ViewModel?.ImageEditor.IsOpen == true,
+            () => _isVideoEditing);
+
     private void OnPhotoContextMenuOpening(object sender, object e)
     {
         StopFocusGuard();
         _isPhotoContextMenuOpen = true;
         PhotoContextMenu.Items.Clear();
-        var target = PhotoContextMenuTarget.Create(
-            ViewModel?.CurrentEntry,
-            IsPhotoFusing || IsCropping || IsStraightening || IsRedEyeRemoving || IsManualFaceTagging ||
-            App.ViewModel?.ImageEditor.IsOpen == true);
+        var target = CreateContextMenuTarget(ViewModel?.CurrentEntry);
         if (target is not null)
             PhotoContextMenuOpening?.Invoke(PhotoContextMenu, target);
 

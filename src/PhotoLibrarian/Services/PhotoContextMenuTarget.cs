@@ -10,21 +10,27 @@ public sealed class PhotoContextMenuTarget
 {
     private readonly string _filePath;
     private readonly MediaType _mediaType;
+    private readonly Func<bool>? _isVideoEditing;
 
     public ImageEntry Entry { get; }
     public bool CanRotate => SupportsRotation(Entry);
+    internal bool CanRenameOrDelete => _mediaType != MediaType.Video || _isVideoEditing?.Invoke() != true;
 
-    private PhotoContextMenuTarget(ImageEntry entry)
+    private PhotoContextMenuTarget(ImageEntry entry, Func<bool>? isVideoEditing)
     {
         Entry = entry;
         _filePath = entry.FilePath;
         _mediaType = entry.MediaType;
+        _isVideoEditing = isVideoEditing;
     }
 
     public static PhotoContextMenuTarget? Create(ImageEntry? entry, bool isEditing) =>
+        Create(entry, isEditing, null);
+
+    internal static PhotoContextMenuTarget? Create(ImageEntry? entry, bool isEditing, Func<bool>? isVideoEditing) =>
         isEditing || entry is null || string.IsNullOrWhiteSpace(entry.FilePath)
             ? null
-            : new PhotoContextMenuTarget(entry);
+            : new PhotoContextMenuTarget(entry, isVideoEditing);
 
     public bool IsCurrent(ImageEntry? current) =>
         current is not null && current.MediaType == _mediaType && Entry.MediaType == _mediaType &&
@@ -43,9 +49,9 @@ public sealed class PhotoContextMenuTarget
         Func<Task<bool>> confirm,
         Func<Task> execute)
     {
-        if (!IsCurrent(getCurrent())) return ConfirmedPhotoActionResult.Stale;
+        if (!CanRenameOrDelete || !IsCurrent(getCurrent())) return ConfirmedPhotoActionResult.Stale;
         if (!await confirm()) return ConfirmedPhotoActionResult.Cancelled;
-        if (!IsCurrent(getCurrent())) return ConfirmedPhotoActionResult.Stale;
+        if (!CanRenameOrDelete || !IsCurrent(getCurrent())) return ConfirmedPhotoActionResult.Stale;
         await execute();
         return ConfirmedPhotoActionResult.Completed;
     }

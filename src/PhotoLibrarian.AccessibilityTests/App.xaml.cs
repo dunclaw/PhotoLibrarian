@@ -171,7 +171,7 @@ public partial class App : Application
             }
             else if (Environment.GetCommandLineArgs().Contains("--video-context-menu"))
             {
-                RunVideoContextMenuTests();
+                await RunVideoContextMenuTestsAsync();
             }
             else if (Environment.GetCommandLineArgs().Contains("--viewer-context-menu"))
             {

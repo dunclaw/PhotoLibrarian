@@ -1082,6 +1082,7 @@ Backup: {3}
   <data name="PhotoImportDeleteResultTitle" xml:space="preserve"><value>Source cleanup results</value></data>
   <data name="PhotoImportUnverifiedSource" xml:space="preserve"><value>The source was preserved because it could not be verified.</value></data>
   <data name="VideoContextEdit" xml:space="preserve"><value>Edit video</value></data>
+  <data name="VideoContextFileBusy" xml:space="preserve"><value>Finish editing the video before renaming or deleting it.</value></data>
   <data name="VideoContextUnavailable" xml:space="preserve"><value>This video action is no longer available. Check the video toolbar.</value></data>
   <data name="PhotoContextViewFile" xml:space="preserve"><value>View file</value></data>
   <data name="PhotoContextOpenDefault" xml:space="preserve"><value>Open with default app</value></data>

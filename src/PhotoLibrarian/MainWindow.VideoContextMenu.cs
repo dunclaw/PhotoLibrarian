@@ -1,6 +1,9 @@
 // Copyright (c) Duncan Lawler. All Rights Reserved.
 
+using PhotoLibrarian.Core.Models;
 using PhotoLibrarian.Services;
+using PhotoLibrarian.ViewModels;
+using PhotoLibrarian.Views;
 
 namespace PhotoLibrarian;
 
@@ -24,7 +27,7 @@ public sealed partial class MainWindow
     private async Task InvokeVideoContextCommandAsync(
         PhotoContextMenuTarget target, bool isViewer, VideoContextCommand command)
     {
-        int version = _videoOptionsVersion;
+        Task loading = Task.CompletedTask;
         if (!isViewer)
         {
             if (!IsVideoMenuTargetCurrent(target, false))
@@ -43,18 +46,43 @@ public sealed partial class MainWindow
             // Its source-path guard coalesces those notifications with this load.
             UpdateViewerVisibility();
             TopRibbon.SetVideoMode(ViewModel.ImageViewer.IsVideo);
-            var loading = UpdateVideoToolbarAsync();
-            version = _videoOptionsVersion;
-            await loading;
+            loading = UpdateVideoToolbarAsync();
         }
 
-        // Let the context flyout release keyboard focus before opening a toolbar flyout.
-        await Task.Yield();
-        if (version != _videoOptionsVersion || !IsVideoMenuTargetCurrent(target, true)) return;
+        if (!await WaitForVideoMenuAsync(loading, ViewModel.ImageViewer, TopRibbon) ||
+            !IsVideoMenuTargetCurrent(target, true)) return;
         ViewerOverlay.StopFocusGuard();
         bool applied = command.TryExecute(target, ViewModel.ImageViewer.CurrentEntry, TopRibbon.GetVideoContextCommands(true));
         // A failed grid trim already has the toolbar's specific track-read error.
         if (!applied && (isViewer || command.Id != "VideoTrim"))
             ViewModel.StatusText = PhotoContextMenuStrings.Get("VideoContextUnavailable");
+    }
+
+    internal static async Task<bool> WaitForVideoMenuAsync(
+        Task loading, ImageViewerViewModel viewer, TopRibbon ribbon)
+    {
+        // Even a round trip back to the same file or option value supersedes a pending click.
+        bool stale = false;
+        void OnEntryChanged(ImageEntry? entry) => stale = true;
+        void OnEditChanged(object? sender, EventArgs args) => stale = true;
+
+        viewer.CurrentEntryChanged += OnEntryChanged;
+        ribbon.VideoEditOptionsChanged += OnEditChanged;
+        ribbon.VideoEditCancelClicked += OnEditChanged;
+        ribbon.VideoEditExportClicked += OnEditChanged;
+        try
+        {
+            await loading;
+            // Let the context flyout release keyboard focus before opening a toolbar flyout.
+            await Task.Yield();
+            return !stale;
+        }
+        finally
+        {
+            viewer.CurrentEntryChanged -= OnEntryChanged;
+            ribbon.VideoEditOptionsChanged -= OnEditChanged;
+            ribbon.VideoEditCancelClicked -= OnEditChanged;
+            ribbon.VideoEditExportClicked -= OnEditChanged;
+        }
     }
 }

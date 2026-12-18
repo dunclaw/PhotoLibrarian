@@ -16,9 +16,10 @@ namespace PhotoLibrarian.AccessibilityTests;
 public partial class App
 {
     // This suite inspects real WinUI controls without activating a window or using a library.
-    private void RunVideoContextMenuTests()
+    private async Task RunVideoContextMenuTestsAsync()
     {
         var ribbon = new TopRibbon();
+        var overlay = new ImageViewerOverlay();
         var grid = new ImageGridView
         {
             VideoContextCommands = (_, viewer) => ribbon.GetVideoContextCommands(viewer),
@@ -27,7 +28,7 @@ public partial class App
         var clip = Item("clip.mp4", MediaType.Video);
         var other = Item("other.MP4", MediaType.Video);
         var photo = Item("photo.jpg", MediaType.Image);
-        var target = PhotoContextMenuTarget.Create(clip.Entry, false)!;
+        var target = overlay.CreateContextMenuTarget(clip.Entry)!;
         var gridItems = Menu(false, clip);
         var gridEdits = ((MenuFlyoutSubItem)gridItems["GridEditVideo"]).Items.ToDictionary(AutomationProperties.GetAutomationId);
         Check(gridItems.ContainsKey("GridViewFile") && gridItems.ContainsKey("GridCopyFullPath") &&
@@ -41,7 +42,8 @@ public partial class App
         ribbon.SetVideoTrimInfo(new VideoTrimInfo(TimeSpan.FromSeconds(2), 24, HasAudio: false));
         var viewerItems = Menu(true, clip);
         var edits = ((MenuFlyoutSubItem)viewerItems["ViewerEditVideo"]).Items.ToDictionary(AutomationProperties.GetAutomationId);
-        Check(!viewerItems.ContainsKey("ViewerViewFile") && edits.ContainsKey("ViewerVideoTrim") &&
+        Check(viewerItems.ContainsKey("ViewerRename") && viewerItems.ContainsKey("ViewerDelete") &&
+            !viewerItems.ContainsKey("ViewerViewFile") && edits.ContainsKey("ViewerVideoTrim") &&
             edits.ContainsKey("ViewerVideoStabilize") && edits.ContainsKey("ViewerVideoRotateRight") &&
             !edits.ContainsKey("ViewerVideoRemoveAudio") && !edits.ContainsKey("ViewerVideoAudio") &&
             !edits.ContainsKey("ViewerVideoExport") && !edits.ContainsKey("ViewerVideoReset"),
@@ -53,10 +55,28 @@ public partial class App
         int changes = 0, exports = 0;
         ribbon.VideoEditOptionsChanged += (_, _) => changes++;
         ribbon.VideoEditExportClicked += (_, _) => exports++;
+        var viewer = new ImageViewerViewModel();
+        viewer.OpenImage(clip.Entry, [clip.Entry, other.Entry]);
+        var loading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = MainWindow.WaitForVideoMenuAsync(loading.Task, viewer, ribbon);
+        await viewer.NextImageCommand.ExecuteAsync(null);
+        await viewer.PreviousImageCommand.ExecuteAsync(null);
+        loading.SetResult();
+        Check(!await pending && target.IsCurrent(viewer.CurrentEntry),
+            "Leaving and returning to the same video while the toolbar loads supersedes the command");
+        Check(await MainWindow.WaitForVideoMenuAsync(Task.CompletedTask, viewer, ribbon),
+            "A fresh command survives the flyout focus handoff");
+        var yielding = MainWindow.WaitForVideoMenuAsync(Task.CompletedTask, viewer, ribbon);
         Check(rotate.TryExecute(target, clip.Entry, ribbon.GetVideoContextCommands(true)) &&
             ribbon.TryGetVideoEditOptions(out var options) && options.ClockwiseQuarterTurns == 1 && changes == 1,
             "A grid rotation changes the viewer's video preview options exactly once");
+        Check(!await yielding, "Changing toolbar options while the menu yields supersedes its command");
+        overlay.SetVideoEditingMode(true);
         ribbon.SetVideoEditState(false, false, true, 100, "");
+        var editing = Menu(true, clip);
+        Check(!editing.ContainsKey("ViewerDelete") && !editing.ContainsKey("ViewerRename") &&
+            editing.ContainsKey("ViewerEditVideo") && editing.ContainsKey("ViewerCopy"),
+            "A pending preview protects its source without hiding edit and copy commands");
         var export = ribbon.GetVideoContextCommands(true).Single(item => item.Id == "VideoExport");
         Check(export.TryExecute(target, clip.Entry, ribbon.GetVideoContextCommands(true)) && exports == 1,
             "Export copy invokes the prepared-preview export event");
@@ -73,7 +93,15 @@ public partial class App
             changed.ContainsKey("ViewerVideoAudio") && changed.ContainsKey("ViewerVideoRemoveAudio") &&
             changed.ContainsKey("ViewerVideoReset"), "Reopening reflects the active edits and audio track");
         ribbon.SetVideoEditState(true, false, true, 0, "");
-        Check(!Menu(true, clip).ContainsKey("ViewerEditVideo"), "Exporting leaves no empty or disabled edit submenu");
+        var exporting = Menu(true, clip);
+        Check(!exporting.ContainsKey("ViewerEditVideo") && !exporting.ContainsKey("ViewerRename") &&
+            !exporting.ContainsKey("ViewerDelete") && exporting.ContainsKey("ViewerProperties"),
+            "Export protects its source without leaving an empty edit submenu");
+        overlay.SetVideoEditingMode(false);
+        ribbon.EnterVideoEditMode();
+        var reset = Menu(true, clip);
+        Check(reset.ContainsKey("ViewerRename") && reset.ContainsKey("ViewerDelete"),
+            "Leaving video editing restores file commands");
 
         foreach (var items in new[] { Menu(false, clip, other), Menu(false, photo, clip), Menu(false, clip, photo) })
         {

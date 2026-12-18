@@ -1086,13 +1086,34 @@ public sealed partial class ImageGridView : UserControl
                     primary.Entry.FilePath, "full path"), "CopyFullPath");
         }
 
-        // Delete
-        var delete = new MenuFlyoutItem
+        if (viewerTarget?.CanRenameOrDelete != false)
         {
-            Text = isMulti ? PhotoContextMenuStrings.Format("PhotoContextDeleteCount", selected.Count)
-                : PhotoContextMenuStrings.Get("PhotoContextDelete")
-        };
-        AddAction(delete, async () =>
+            var delete = new MenuFlyoutItem
+            {
+                Text = isMulti ? PhotoContextMenuStrings.Format("PhotoContextDeleteCount", selected.Count)
+                    : PhotoContextMenuStrings.Get("PhotoContextDelete")
+            };
+            AddAction(delete, DeleteAsync, "Delete");
+
+            var rename = new MenuFlyoutItem
+            {
+                Text = isMulti ? PhotoContextMenuStrings.Format("PhotoContextRenameCount", selected.Count)
+                    : PhotoContextMenuStrings.Get("PhotoContextRename")
+            };
+            AddAction(rename, () => viewerTarget is null
+                ? RenameEntriesAsync(selectedEntries)
+                : ShowRenameDialogAsync(primary.Entry, viewerTarget), "Rename");
+        }
+
+        // Properties — single only (shell dialog is one-file-at-a-time)
+        if (!isMulti)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            var props = new MenuFlyoutItem { Text = PhotoContextMenuStrings.Get("PhotoContextProperties") };
+            AddSyncAction(props, () => Services.PhotoOperationsService.ShowPropertiesDialog(primary.Entry.FilePath), "Properties");
+        }
+
+        async Task DeleteAsync()
         {
             async Task RecycleAsync()
             {
@@ -1127,35 +1148,18 @@ public sealed partial class ImageGridView : UserControl
                     () => App.ViewModel.ImageViewer.CurrentEntry, ConfirmAsync, RecycleAsync);
                 if (result != ConfirmedPhotoActionResult.Completed)
                 {
-                    App.ViewModel.StatusText = PhotoContextMenuStrings.Get(
-                        result == ConfirmedPhotoActionResult.Stale ? "PhotoContextStale" : "PhotoContextCancelled");
+                    App.ViewModel.StatusText = result == ConfirmedPhotoActionResult.Stale
+                        ? FileChangeUnavailableMessage(viewerTarget)
+                        : PhotoContextMenuStrings.Get("PhotoContextCancelled");
                 }
                 return;
             }
             await RecycleAsync();
-        }, "Delete");
-
-        var rename = new MenuFlyoutItem
-        {
-            Text = isMulti ? PhotoContextMenuStrings.Format("PhotoContextRenameCount", selected.Count)
-                : PhotoContextMenuStrings.Get("PhotoContextRename")
-        };
-        AddAction(rename, async () =>
-        {
-            await RenameEntriesAsync(selectedEntries);
-            if (isViewer && App.ViewModel.ImageViewer.CurrentEntry is { } current &&
-                string.Equals(current.FilePath, primary.Entry.FilePath, StringComparison.OrdinalIgnoreCase))
-                await App.ViewModel.ImageViewer.ReloadCurrentImageAsync();
-        }, "Rename");
-
-        // Properties — single only (shell dialog is one-file-at-a-time)
-        if (!isMulti)
-        {
-            menu.Items.Add(new MenuFlyoutSeparator());
-            var props = new MenuFlyoutItem { Text = PhotoContextMenuStrings.Get("PhotoContextProperties") };
-            AddSyncAction(props, () => Services.PhotoOperationsService.ShowPropertiesDialog(primary.Entry.FilePath), "Properties");
         }
     }
+
+    private static string FileChangeUnavailableMessage(PhotoContextMenuTarget target) =>
+        PhotoContextMenuStrings.Get(target.CanRenameOrDelete ? "PhotoContextStale" : "VideoContextFileBusy");
 
     private async Task ShowPanoramaPreviewAsync(
         IReadOnlyList<ImageThumbnailViewModel> selected)
@@ -1754,7 +1758,7 @@ public sealed partial class ImageGridView : UserControl
         }
     }
 
-    private async Task ShowRenameDialogAsync(Core.Models.ImageEntry entry)
+    private async Task ShowRenameDialogAsync(Core.Models.ImageEntry entry, PhotoContextMenuTarget? viewerTarget = null)
     {
         if (ViewModel is null) return;
 
@@ -1783,10 +1787,25 @@ public sealed partial class ImageGridView : UserControl
             XamlRoot = this.XamlRoot
         };
 
-        var result = await dialog.ShowAsync();
-        if (result != ContentDialogResult.Primary) return;
+        async Task<bool> ConfirmAsync() => await dialog.ShowAsync() == ContentDialogResult.Primary;
+        if (viewerTarget is not null)
+        {
+            var result = await viewerTarget.ExecuteConfirmedAsync(
+                () => App.ViewModel.ImageViewer.CurrentEntry, ConfirmAsync,
+                () => RenameFileAsync(entry, box.Text, isViewer: true));
+            if (result == ConfirmedPhotoActionResult.Stale)
+                App.ViewModel.StatusText = FileChangeUnavailableMessage(viewerTarget);
+        }
+        else if (await ConfirmAsync())
+        {
+            await RenameFileAsync(entry, box.Text, isViewer: false);
+        }
+    }
 
-        var newName = box.Text?.Trim();
+    private async Task RenameFileAsync(ImageEntry entry, string name, bool isViewer)
+    {
+        if (ViewModel is null) return;
+        var newName = name.Trim();
         if (string.IsNullOrWhiteSpace(newName)) return;
 
         var ops = App.ViewModel.PhotoOps;
@@ -1808,5 +1827,8 @@ public sealed partial class ImageGridView : UserControl
         }
         ViewModel.UpdateSelection(ViewModel.SelectedImages.ToArray(), ViewModel.SelectedImage);
         await ViewModel.LoadImagesAsync();
+        if (isViewer && App.ViewModel.ImageViewer.CurrentEntry is { } current &&
+            string.Equals(current.FilePath, entry.FilePath, StringComparison.OrdinalIgnoreCase))
+            await App.ViewModel.ImageViewer.ReloadCurrentImageAsync();
     }
 }
