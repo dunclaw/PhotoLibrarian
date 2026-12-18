@@ -2,6 +2,8 @@
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Security.Cryptography;
 using PhotoLibrarian.Core.Services;
+using PhotoLibrarian.Services;
+using PhotoLibrarian.ViewModels;
 using Windows.Graphics.Imaging;
 using Windows.Media.Core;
 using Windows.Media.Editing;
@@ -234,6 +236,60 @@ public sealed class VideoEditingTests : IDisposable
         editing.Dispose();
         Assert.False(File.Exists(previewPath));
         AssertNoTemporaryFiles();
+    }
+
+    [Fact]
+    public async Task KeepThenDiscardRotatedPreviewReopensTheOriginalFromTheGrid()
+    {
+        await CreateFixtureAsync(0, withAudio: false);
+        await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync();
+        var main = library.Main;
+        string path = Path.Combine(library.Photos, "original.mp4");
+        File.Move(Source, path);
+        byte[] original = await File.ReadAllBytesAsync(path, Token);
+        await main.IndexDerivativeAsync(path);
+        await main.ImageGrid.FilterByFolderAsync(library.Photos);
+        var entry = Assert.Single(main.ImageGrid.Images).Entry;
+        var viewer = main.ImageViewer;
+        viewer.OpenImage(entry, main.ImageGrid.GetViewerImages());
+        using var editing = await VideoEditingService.CreateAsync(path, new(ClockwiseQuarterTurns: 3), Token);
+        var decision = PendingEditDecision.Cancel;
+        var edit = viewer.VideoEdit = new VideoEditSession(path, ready =>
+        {
+            Assert.True(ready);
+            return Task.FromResult(decision);
+        }, () =>
+        {
+            editing.Dispose();
+            viewer.VideoEdit = null;
+            return Task.CompletedTask;
+        }, () => throw new InvalidOperationException("No export requested."));
+        int revision = edit.ChangeOptions(hasChanges: true);
+        Assert.Equal(VideoPreviewPreparationResult.Ready, await editing.PreparePreviewAsync(token: Token));
+        string preview = Assert.IsType<string>(editing.PreviewPath);
+        var prepared = await StorageFile.GetFileFromPathAsync(preview);
+        Assert.Equal(270u, (uint)(await prepared.Properties.GetVideoPropertiesAsync()).Orientation);
+        Assert.True(edit.AcceptPreview(revision));
+
+        viewer.CloseCommand.Execute(null);
+        await main.Search.SubmitAsync("no-matches");
+        Assert.True(File.Exists(preview));
+        Assert.Same(edit, viewer.VideoEdit);
+        Assert.Equal(path, viewer.VideoPath);
+        Assert.Same(entry, Assert.Single(main.ImageGrid.Images).Entry);
+
+        decision = PendingEditDecision.Discard;
+        Assert.True(await viewer.TryCloseAsync());
+        Assert.False(File.Exists(preview));
+        Assert.Equal([path], Directory.GetFiles(library.Photos, "*.mp4"));
+        Assert.Same(entry, main.ImageGrid.SelectedImage?.Entry);
+        var thumbnail = await RecipeThumbnailService.GetThumbnailForEntryAsync(entry, 180, true, Token);
+        Assert.NotNull(thumbnail.PixelData);
+        Assert.True(thumbnail.PixelData.Value.Width > thumbnail.PixelData.Value.Height);
+        main.ImageGrid.OpenViewerCommand.Execute(null);
+        Assert.Null(viewer.VideoEdit);
+        Assert.Equal(path, viewer.VideoPath);
+        Assert.Equal(original, await File.ReadAllBytesAsync(viewer.VideoPath!, Token));
     }
 
     [Fact]
@@ -1265,6 +1321,9 @@ public sealed class VideoEditingTests : IDisposable
         File.Delete(Path.ChangeExtension(Output, ".xmp"));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => editing.ExportAsync(Output, canceled.Token));
         Assert.False(File.Exists(Output));
+        byte[] preview = await File.ReadAllBytesAsync(editing.PreviewPath!, Token);
+        await editing.ExportAsync(Output, Token);
+        Assert.Equal(preview, await File.ReadAllBytesAsync(Output, Token));
         Assert.Equal(source, await File.ReadAllBytesAsync(Source, Token));
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => VideoEditingService.CreateAsync(Source, new(4), Token));
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>

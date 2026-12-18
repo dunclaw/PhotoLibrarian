@@ -980,7 +980,17 @@ Backup: {3}
   <data name="VideoEditPreviewFailed" xml:space="preserve"><value>Windows could not preview this video: {0}</value></data>
   <data name="VideoEditPreviewOpenFailed" xml:space="preserve"><value>Windows could not open the prepared preview.</value></data>
   <data name="VideoEditPreviewRequired" xml:space="preserve"><value>Prepare and review the edited preview before exporting.</value></data>
-  <data name="VideoEditExporting" xml:space="preserve"><value>Exporting edited video...</value></data>
+  <data name="VideoEditPendingTitle" xml:space="preserve"><value>Export your video edits?</value></data>
+  <data name="VideoEditPendingReady" xml:space="preserve"><value>These edits are only in the preview. Export a copy to keep them. Discard removes the edits without changing the original video.</value></data>
+  <data name="VideoEditPendingNotReady" xml:space="preserve"><value>The latest preview isn't ready. Choose Keep editing to wait, adjust your edits or retry the preview. Then choose Export copy to save them. Discard removes the edits without changing the original video.</value></data>
+  <data name="VideoEditKeepEditing" xml:space="preserve"><value>Keep editing</value></data>
+  <data name="VideoEditFinishBeforeFileAction" xml:space="preserve"><value>Choose Export copy or Reset edits before renaming or deleting this video.</value></data>
+  <data name="VideoEditWaitBeforeFileAction" xml:space="preserve"><value>Wait for the export to finish before renaming or deleting this video.</value></data>
+  <data name="VideoEditConfirmFailed" xml:space="preserve"><value>Your video edits are still open. Could not show the export options: {0}</value></data>
+  <data name="VideoEditPreparationCanceled" xml:space="preserve"><value>Preview canceled. Choose Retry preview to prepare your edits for export.</value></data>
+  <data name="VideoEditRetryPreview" xml:space="preserve"><value>Edits kept. Choose Retry preview before exporting.</value></data>
+  <data name="VideoEditRetryExport" xml:space="preserve"><value>Edits kept. Choose Export copy to try again.</value></data>
+  <data name="VideoEditExporting" xml:space="preserve"><value>Exporting edited video. Wait for the copy or choose Cancel to keep editing.</value></data>
   <data name="VideoEditExportFailed" xml:space="preserve"><value>Could not save edited video: {0}</value></data>
   <data name="VideoEditCanceled" xml:space="preserve"><value>Export canceled. No copy was saved.</value></data>
   <data name="VideoEditCanceling" xml:space="preserve"><value>Canceling video edit...</value></data>

@@ -163,6 +163,15 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (VideoEdit is { } edit)
+        {
+            args.Cancel = true;
+            if (_videoEditExitInProgress || _videoSoundtrackPickerOpen) return;
+            if (await edit.TryLeaveAsync(closingApp: true) && VideoEdit is null)
+                Close();
+            return;
+        }
+
         if (!_photoFuseOpen) return;
         args.Cancel = true;
         if (_photoFuseFinishing) return;
@@ -524,7 +533,7 @@ public sealed partial class MainWindow : Window
         TopRibbon.PhotoFuseClicked += OnPhotoFuseClick;
         ViewerOverlay.PhotoFuseExitRequested += OnPhotoFuseClick;
         ViewerOverlay.PhotoFuseDiscardRequested += async (_, _) => await FinishPhotoFuseAsync(discard: true);
-        ViewerOverlay.VideoEditCancelRequested += OnVideoEditCancelClicked;
+        ViewerOverlay.VideoEditCancelRequested += OnVideoEditEscape;
         TopRibbon.VideoEditOptionsChanged += OnVideoEditOptionsChanged;
         TopRibbon.VideoSoundtrackPickerClicked += OnVideoSoundtrackPickerClicked;
         TopRibbon.VideoEditPrepareClicked += OnVideoEditPrepareClicked;
@@ -879,10 +888,16 @@ public sealed partial class MainWindow : Window
 
         // Let the slider handle its keys and Escape dismiss the flyout, not the edits.
         if (TopRibbon.IsVideoOptionsFlyoutOpen) return;
-        if (_videoEditSourcePath is not null && e.Key == Windows.System.VirtualKey.Escape)
+        if (ViewerOverlay.IsPhotoContextMenuOpen) return;
+        if (VideoEdit is { IsResolving: true, IsExporting: false }) return;
+        if (ActiveSurface == OverlaySurface.Viewer && VideoEdit is not null &&
+            e.Key == Windows.System.VirtualKey.Escape)
         {
+            if (e.Handled || HasNativeHistoryOrDialog(GetFocusedElement()) ||
+                VisualTreeHelper.GetOpenPopupsForXamlRoot(AppRoot.XamlRoot).Any(popup => popup.Child is not ToolTip))
+                return;
             e.Handled = true;
-            OnVideoEditCancelClicked(null, EventArgs.Empty);
+            OnVideoEditEscape(null, EventArgs.Empty);
             return;
         }
         if (IsComparisonOpen)
@@ -902,7 +917,6 @@ public sealed partial class MainWindow : Window
         // Deliberate keyboard navigation must end the short opening-time focus recovery.
         if (e.Key == Windows.System.VirtualKey.Tab)
             ViewerOverlay.StopFocusGuard();
-        if (ViewerOverlay.IsPhotoContextMenuOpen) return;
         var focus = Content?.XamlRoot is { } historyRoot
             ? FocusManager.GetFocusedElement(historyRoot) as DependencyObject : null;
         if (!e.Handled && TryGetEditorHistoryShortcut(e.Key, GetCurrentModifiers(),
@@ -1044,19 +1058,22 @@ public sealed partial class MainWindow : Window
                     return true;
             }
         }
-        else if (modifiers == Windows.System.VirtualKeyModifiers.None)
+        else if (modifiers == Windows.System.VirtualKeyModifiers.None && hasSelection &&
+            e.Key is Windows.System.VirtualKey.F2 or Windows.System.VirtualKey.Delete)
         {
-            switch (e.Key)
+            e.Handled = true;
+            if (VideoEdit is { } edit)
             {
-                case Windows.System.VirtualKey.F2 when hasSelection:
-                    e.Handled = true;
-                    await ImageGridPanel.RenameSelectedAsync();
-                    return true;
-                case Windows.System.VirtualKey.Delete when hasSelection:
-                    e.Handled = true;
-                    await ImageGridPanel.DeleteSelectedAsync();
-                    return true;
+                ViewModel.ReportStatusOutcome(VideoEditStrings.Get(edit.IsExporting
+                    ? "VideoEditWaitBeforeFileAction" : "VideoEditFinishBeforeFileAction"));
+                return true;
             }
+
+            if (e.Key == Windows.System.VirtualKey.F2)
+                await ImageGridPanel.RenameSelectedAsync();
+            else
+                await ImageGridPanel.DeleteSelectedAsync();
+            return true;
         }
 
         return false;

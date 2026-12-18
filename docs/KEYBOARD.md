@@ -55,6 +55,10 @@ Tab and Enter/Space; A and I apply when viewer focus is outside text inputs.
 Opening a photo from the grid transfers keyboard focus to the viewer, so Left,
 Right and Escape work without clicking a navigation button. Clicking the image
 or its title restores viewer focus; input controls keep their own keyboard behavior.
+For a video with pending edits, Escape asks before leaving. Escape in the prompt
+keeps the edits, in an open menu or flyout it dismisses that popup, and during
+export it cancels the pending copy without resetting the edits.
+F2 and Delete are unavailable until you export a copy or reset the video edits.
 To check these paths without a live library, build
 `src\PhotoLibrarian.AccessibilityTests\PhotoLibrarian.AccessibilityTests.csproj`
 with Visual Studio MSBuild (`/p:Platform=x64 /restore`), then run

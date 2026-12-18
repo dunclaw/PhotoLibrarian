@@ -91,12 +91,20 @@ public partial class LibrarySearchViewModel : ObservableObject
             return;
         }
 
+        if (_viewer.VideoEdit is { IsResolving: true } or { IsExporting: true }) return;
         await _submitGate.WaitAsync();
         try
         {
             ErrorMessage = "";
             IsError = false;
-            _viewer.CloseCommand.Execute(null);
+            if (_viewer.VideoEdit is not null)
+            {
+                if (!await _viewer.TryCloseAsync()) return;
+            }
+            else
+            {
+                _viewer.CloseCommand.Execute(null);
+            }
             await _grid.ApplySearchAsync(text, clearRefinement);
         }
         catch (Exception exception)
