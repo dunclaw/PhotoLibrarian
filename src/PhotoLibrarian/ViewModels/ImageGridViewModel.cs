@@ -75,7 +75,10 @@ public partial class ImageGridViewModel : ObservableObject
     private readonly ThumbnailLoadScheduler<ImageThumbnailViewModel> _thumbnailScheduler;
     private readonly ThumbnailLruCache<ImageThumbnailViewModel> _thumbnailLru = new(MaxCachedThumbnails);
     private readonly ConcurrentQueue<(long ImageId, bool HasPendingRecipe, string RecipeStamp)> _pendingRecipeUpdates = new();
-    private int _recipeCacheFlushScheduled;
+    private readonly object _recipeCacheSync = new();
+    private Task _recipeCacheFlushTask = Task.CompletedTask;
+    private bool _recipeCacheFlushScheduled;
+    private bool _recipeCacheStopping;
     private volatile int _targetThumbnailSizeBucket = 180;
     private readonly HashSet<string> _revealedImportedPaths =
         new(StringComparer.OrdinalIgnoreCase);
@@ -257,6 +260,19 @@ public partial class ImageGridViewModel : ObservableObject
         _loadCts?.Cancel();
         _thumbnailScheduler.CancelAll();
         _thumbnailLru.Clear();
+    }
+
+    internal async Task ShutdownAsync()
+    {
+        Task flush;
+        lock (_recipeCacheSync)
+        {
+            _recipeCacheStopping = true;
+            flush = _recipeCacheFlushTask;
+        }
+        Cleanup();
+        await _thumbnailScheduler.ResetAsync();
+        await flush;
     }
 
     public void InvalidateWatchedFolders()
@@ -903,38 +919,46 @@ public partial class ImageGridViewModel : ObservableObject
         }
     }
 
-    private void QueueRecipeCacheUpdate(long imageId, bool hasPendingRecipe, string recipeStamp)
+    internal void QueueRecipeCacheUpdate(long imageId, bool hasPendingRecipe, string recipeStamp)
     {
-        _pendingRecipeUpdates.Enqueue((imageId, hasPendingRecipe, recipeStamp));
-        if (Interlocked.CompareExchange(ref _recipeCacheFlushScheduled, 1, 0) == 0)
+        lock (_recipeCacheSync)
         {
-            _ = FlushRecipeCacheUpdatesAsync();
+            if (_recipeCacheStopping) return;
+            _pendingRecipeUpdates.Enqueue((imageId, hasPendingRecipe, recipeStamp));
+            if (!_recipeCacheFlushScheduled)
+            {
+                _recipeCacheFlushScheduled = true;
+                _recipeCacheFlushTask = FlushRecipeCacheUpdatesAsync();
+            }
         }
     }
 
     private async Task FlushRecipeCacheUpdatesAsync()
     {
-        try
+        while (true)
         {
             await Task.Delay(500);
             var batch = new List<(long ImageId, bool HasPendingRecipe, string RecipeStamp)>();
             while (batch.Count < 250 && _pendingRecipeUpdates.TryDequeue(out var item))
                 batch.Add(item);
 
-            if (batch.Count > 0)
-                await _imageRepo.UpdateRecipeCacheBatchAsync(batch);
-        }
-        catch (Exception ex)
-        {
-            DebugLog.WriteDebugLine($"[RECIPE CACHE] Batch update skipped: {ex.Message}");
-        }
-        finally
-        {
-            Interlocked.Exchange(ref _recipeCacheFlushScheduled, 0);
-            if (!_pendingRecipeUpdates.IsEmpty &&
-                Interlocked.CompareExchange(ref _recipeCacheFlushScheduled, 1, 0) == 0)
+            try
             {
-                _ = FlushRecipeCacheUpdatesAsync();
+                if (batch.Count > 0)
+                    await _imageRepo.UpdateRecipeCacheBatchAsync(batch);
+            }
+            catch (Exception ex)
+            {
+                DebugLog.WriteDebugLine($"[RECIPE CACHE] Batch update skipped: {ex.Message}");
+            }
+
+            lock (_recipeCacheSync)
+            {
+                if (_pendingRecipeUpdates.IsEmpty)
+                {
+                    _recipeCacheFlushScheduled = false;
+                    return;
+                }
             }
         }
     }

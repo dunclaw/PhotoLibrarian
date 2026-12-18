@@ -12,6 +12,22 @@ namespace PhotoLibrarian.Tests;
 public sealed class UnifiedEditPersistenceTests
 {
     [Fact]
+    public async Task ShutdownDrainsQueuedThumbnailRecipeCacheUpdates()
+    {
+        await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync();
+        var photo = await library.AddPhotoAsync("recipe-cache.png");
+        for (var index = 0; index <= 250; index++)
+            library.Main.ImageGrid.QueueRecipeCacheUpdate(photo.Id, true, $"stamp-{index}");
+
+        await library.Main.CleanupAsync();
+
+        var cached = await library.Images.GetByPathAsync(photo.FilePath);
+        Assert.NotNull(cached);
+        Assert.True(cached.HasPendingEditRecipe);
+        Assert.Equal("stamp-250", cached.RecipeStamp);
+    }
+
+    [Fact]
     public async Task ShutdownDrainsViewerDecoderLease()
     {
         await using var library = await StabilizedVideoLibraryTests.LibraryFixture.CreateAsync();

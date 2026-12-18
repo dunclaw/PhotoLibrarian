@@ -1711,6 +1711,7 @@ public partial class MainViewModel : ObservableObject
         _recognitionPipeline.Progress -= OnRecognitionProgress;
         Settings.AutoTaggingSettingsChanged -= OnAutoTaggingSettingsChanged;
         Settings.ModelAssetsPrepared -= StartBackgroundAutoTagging;
+        await ImageGrid.ShutdownAsync();
         _faceResources.Dispose();
         EditHistory.Clear();
         _scanner.Dispose();
